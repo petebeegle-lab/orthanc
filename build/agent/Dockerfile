@@ -1,0 +1,32 @@
+# The agent image: Claude Code, git, and the orthanc-agent steps (prepare,
+# claude, finish). It also carries Go, golangci-lint and ko, because the first
+# repository orthanc works on is orthanc itself; per-repo images come with
+# .github/orthanc.yaml (#12).
+
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath \
+      -ldflags "-s -w -X github.com/petebeegle-lab/orthanc/internal/version.Version=${VERSION}" \
+      -o /out/orthanc-agent ./cmd/orthanc-agent
+RUN GOBIN=/out go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 \
+ && GOBIN=/out go install github.com/google/ko@v0.19.2
+
+FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
+ARG CLAUDE_CODE_VERSION=2.1.353
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl git jq make \
+ && rm -rf /var/lib/apt/lists/* \
+ && npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
+ && npm cache clean --force
+COPY --from=build /usr/local/go /usr/local/go
+COPY --from=build /out/ /usr/local/bin/
+ENV PATH=/usr/local/go/bin:$PATH \
+    DISABLE_AUTOUPDATER=1
+# uid 1000 is the image's "node" user; the Job runs as it.
+USER 1000:1000
+WORKDIR /workspace
+ENTRYPOINT ["/usr/local/bin/orthanc-agent"]

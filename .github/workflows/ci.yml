@@ -28,3 +28,7 @@ jobs:
         run: make image
         env:
           VERSION: ci-${{ github.sha }}
+      - name: Build the agent image without pushing
+        run: make agent-image
+        env:
+          VERSION: ci-${{ github.sha }}

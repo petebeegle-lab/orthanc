@@ -2,8 +2,11 @@ package gh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"time"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
 )
@@ -39,7 +42,70 @@ func NewAppClient(ctx context.Context, a AppAuth) (*Client, error) {
 
 	itr := ghinstallation.NewFromAppsTransport(atr, inst.ID)
 	itr.BaseURL = base
-	return NewClient(&http.Client{Transport: itr}, base), nil
+	c := NewClient(&http.Client{Transport: itr}, base)
+	c.app = &appInstall{apps: appClient, id: inst.ID, owner: a.Owner}
+	return c, nil
+}
+
+// appInstall is what an App client needs to act as the App itself (with its
+// JWT) rather than as the installation.
+type appInstall struct {
+	apps  *Client
+	id    int64
+	owner string
+}
+
+// RepoToken mints an installation token that can only write the contents of
+// one repository (owner/name). It is the push token an agent Job's finish step
+// uses; GitHub expires it after an hour.
+func (c *Client) RepoToken(ctx context.Context, repo string) (string, time.Time, error) {
+	if c.app == nil {
+		return "", time.Time{}, errors.New("minting a repository token needs App credentials")
+	}
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || !strings.EqualFold(owner, c.app.owner) {
+		return "", time.Time{}, fmt.Errorf("%s is not in %s, the organization this App client acts for", repo, c.app.owner)
+	}
+	req := map[string]any{
+		"repositories": []string{name},
+		"permissions":  map[string]string{"contents": "write"},
+	}
+	var resp struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", c.app.id)
+	if _, err := c.app.apps.rest(ctx, "POST", path, req, &resp); err != nil {
+		return "", time.Time{}, fmt.Errorf("mint a push token for %s: %w", repo, err)
+	}
+	return resp.Token, resp.ExpiresAt, nil
+}
+
+// Identity is the App's bot user, as commits should name it.
+type Identity struct {
+	Login string // e.g. orthanc-petebeegle-labs[bot]
+	Email string // the noreply address GitHub links to the bot
+}
+
+// BotIdentity returns the App's bot user.
+func (c *Client) BotIdentity(ctx context.Context) (Identity, error) {
+	if c.app == nil {
+		return Identity{}, errors.New("the bot identity needs App credentials")
+	}
+	var app struct {
+		Slug string `json:"slug"`
+	}
+	if _, err := c.app.apps.rest(ctx, "GET", "/app", nil, &app); err != nil {
+		return Identity{}, fmt.Errorf("read the App: %w", err)
+	}
+	login := app.Slug + "[bot]"
+	var user struct {
+		ID int64 `json:"id"`
+	}
+	if _, err := c.rest(ctx, "GET", "/users/"+login, nil, &user); err != nil {
+		return Identity{}, fmt.Errorf("read the bot user: %w", err)
+	}
+	return Identity{Login: login, Email: fmt.Sprintf("%d+%s@users.noreply.github.com", user.ID, login)}, nil
 }
 
 // NewTokenClient returns a client that sends token as a bearer token. It is

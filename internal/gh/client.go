@@ -21,6 +21,7 @@ const DefaultBaseURL = "https://api.github.com"
 type Client struct {
 	http    *http.Client
 	baseURL string
+	app     *appInstall // set for clients made by NewAppClient
 }
 
 // NewClient returns a client using hc for every request. baseURL is the API
