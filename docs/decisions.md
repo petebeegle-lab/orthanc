@@ -1,0 +1,175 @@
+# Decisions
+
+These are the choices that shape orthanc and that the code doesn't explain on
+its own. Each entry says what was chosen, why, and what it rules out. When a
+decision changes, edit its entry. Git history keeps the old wording. The design
+these come from is in issue #1.
+
+## GitHub is the interface and the only state
+
+- People work entirely in GitHub: issues, a Projects board, comments, pull
+  requests and reviews. orthanc has no UI of its own.
+- The controller stores nothing. A card's lane is its Status field. Run history,
+  the lane an issue was blocked from, and similar bookkeeping live in hidden
+  HTML-comment markers on the issue. A restarted controller rebuilds its view
+  from these.
+- Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
+  which reach Loki. Metrics go to Prometheus. Each orthanc comment links to its
+  run in Grafana.
+
+**Why.** Reviews already happen in GitHub, so the tickets live next to the code
+they produce. With no store, there is nothing to back up or migrate, and
+nothing to fall out of sync with what the human sees.
+
+**Rules out.** A database, a persistent volume for the controller, and a web
+UI.
+
+## The Status field is the lane; labels are settings
+
+- A card's column on the board is the issue's lane. Dragging the card is a
+  transition.
+- Labels only adjust how an issue is handled and never move it:
+  `orthanc:paused` skips the issue, and `model:<name>` overrides the model.
+
+**Why.** A Projects board can only make columns from a single-select field or
+an iteration, never from labels. One source of truth avoids two-way
+label-to-field sync and its conflicts.
+
+**Rules out.** Lane labels such as `state:building`.
+
+## orthanc polls GitHub
+
+- Every 30 to 60 seconds the controller reads the boards, issues, pull requests
+  and checks through the API. It uses conditional requests to save rate limit.
+
+**Why.** Polling needs no endpoint reachable from the internet. Agent runs take
+minutes, so up to a minute of delay doesn't matter. Board-item webhooks exist
+only for organization projects. Polling therefore works wherever the board
+lives.
+
+**Rules out.** An inbound webhook endpoint for now. Intake sits behind an
+interface so webhooks can be added later.
+
+## orthanc is a GitHub App in an organization
+
+- orthanc acts as its own App (`orthanc[bot]`). Repositories and boards live in
+  the `petebeegle-labs` organization.
+
+**Why.** The App's pull requests are authored by the bot, so the human can
+approve them and branch protection's review requirement holds. GitHub Apps
+reach Projects only through an organization permission. Fine-grained tokens
+can't reach boards owned by a user account at all. A personal account would
+force a classic token with broad, long-lived scopes.
+
+**Rules out.** Running as a personal access token, and boards owned by a user
+account.
+
+## Each run is a Job, and the agent only changes code
+
+- Every agent run is a Kubernetes Job in orthanc's namespace. It uses the
+  `orthanc-agent` image, or a repo's own image built `FROM` it. The Job has no
+  service-account token, runs as non-root under resource limits, and sits
+  behind a default-deny egress policy. The policy allows only DNS, GitHub,
+  `api.anthropic.com`, the Go module proxy and GHCR.
+- Before the run, the controller writes the issue, its comments, the plan, the
+  PR diff and the review threads into the workspace. The agent edits and
+  commits, and the Job pushes its branch with a short-lived installation token
+  for that one repository. Then the agent writes a result file: a summary, a
+  plan or a question. The controller posts the result, opens or updates the PR
+  (`orthanc/<issue>-<slug>`, `Closes #N`), and moves the card.
+- Claude Code runs with permission prompts off. The pod is the fence.
+- A run is capped at 50 minutes, under the one-hour life of an installation
+  token.
+
+**Why.** Each run gets a fresh workspace, and a crashed agent can't take the
+controller down. An agent misled by text in an issue can change only its own
+branch: it can't move cards, post comments, or reach other repositories.
+
+**Rules out.** Running agents inside the controller pod, and giving agents a
+GitHub token with any reach beyond the push.
+
+## Claude Code headless, on a subscription token
+
+- The agent is `claude -p` with stream-json output. There is no
+  runner abstraction for other agents.
+- It signs in with a long-lived OAuth token from `claude setup-token`, kept in
+  1Password. Hitting a usage limit puts the run on hold and retries it later.
+  It doesn't count as a failure.
+- Default models: Opus for Planning, Sonnet for Building. A lane's config or a
+  `model:` label overrides them.
+
+**Why.** Claude Code already honours each repo's `AGENTS.md`, skills and MCP
+configuration. A subscription is a flat cost. An interface for other agents
+would serve only a need nobody has yet.
+
+**Rules out.** A custom agent loop on the raw API. Switching to an API key
+needs only a different secret.
+
+## Every run starts a fresh session
+
+- Feedback on a plan or PR starts a new Claude session. The context is rebuilt
+  from GitHub: the issue, the plan comment, the PR diff and the review threads.
+
+**Why.** It keeps GitHub as the only memory. Context stays bounded instead of
+growing with every round.
+
+**Rules out.** `--resume` and storing transcripts on a volume.
+
+## The human's move wins
+
+- Dragging a card out of an agent lane mid-run cancels the Job and discards its
+  work.
+- If the card moved while a run was finishing, the result is posted as a
+  comment and the card stays where the human put it.
+- A human may drag a card straight into an agent lane. Building with no plan
+  builds from the issue body alone.
+
+**Why.** The board is the human's control surface. An agent overriding it
+would make the board untrustworthy.
+
+**Rules out.** Locks that stop a human from moving a card.
+
+## Only allowlisted authors reach an agent
+
+- Issue bodies, comments and reviews reach an agent only when an allowlisted
+  GitHub user wrote them. Card moves by anyone else are ignored.
+
+**Why.** Text is the only way to steer an agent, so text from strangers is
+prompt injection. The rule holds even if a repo becomes public.
+
+**Rules out.** Acting on outside contributors' issues without a human first
+copying or restating them.
+
+## Config and prompts come from the default branch
+
+- Each target repo can carry `.github/orthanc.yaml`, which lists its lanes, the
+  agent lanes' prompt files, models and timeouts. orthanc reads it, and the
+  prompts, only from the default branch. Built-in defaults apply when the file
+  or a prompt is missing.
+
+**Why.** If config were read from the agent's branch, an agent could rewrite
+its own instructions in its own pull request.
+
+**Rules out.** Per-branch or per-PR config.
+
+## One repository per board, with values keyed by board
+
+- The Helm values list boards, each with a list of repos. For now a board may
+  list only one repo.
+
+**Why.** Lanes come from each repo's config, so a board shared by repos with
+different lanes would conflict. Keying the values by board lets shared boards
+arrive as a code change, not a config break.
+
+**Rules out.** Shared boards until their lanes are defined per board.
+
+## Development watches a sandbox repository
+
+- The development cluster's orthanc watches `orthanc-sandbox` and its own
+  board. Production watches the real repositories.
+
+**Why.** Two controllers polling one board would fight over its cards. Changes
+to orthanc are proven in development first, from an issue in Ready to a merged
+PR.
+
+**Rules out.** Pointing development at a production board, even to read it.

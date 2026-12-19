@@ -1,0 +1,44 @@
+# AGENTS.md
+
+orthanc is a Go controller. It runs Claude Code agents from a GitHub Projects
+board. Each issue's card sits in a lane, given by the board's Status field.
+Agents work the agent lanes; a human works the review lanes and moves the cards.
+
+## Start here
+
+- The design is in issue #1. Work is tracked as issues on the orthanc board.
+- `docs/decisions.md` records the choices the code can't explain on its own.
+  Read the entry before you change behaviour it covers. If the decision
+  changes, edit that entry in the same pull request.
+
+## Invariants
+
+Each rule here has an entry in `docs/decisions.md` that explains why.
+
+- **GitHub is the only state.** After a restart, the controller rebuilds
+  everything from the board, the issues, and orthanc's marker comments. It has
+  no database and keeps no files.
+- **Agents only change code.** The agent Job edits, commits and pushes its
+  branch, then writes a result file. The controller does all other GitHub
+  writes: comments, pull requests, card moves.
+- **The human's move wins.** If a card moved while a run was going, the run's
+  result becomes a comment and the card stays where the human put it.
+- **Only allowlisted authors reach an agent.** Text from anyone else never
+  enters an agent's context.
+- **Config and prompts come from the default branch** of the target repo,
+  never from an agent's branch.
+- **No secret values in the repo.** The chart refers to Secrets by name.
+
+## Working on orthanc
+
+- One change, one branch, one pull request. `main` changes only by merge.
+- Test first. Write a test that fails, then the code that makes it pass.
+  Behaviour that can be tested lands with its test.
+- Commit messages and PR titles use Conventional Commits (`feat:`, `fix:`,
+  `docs:`, `chore:`). release-please builds the version and changelog from
+  them, so the prefix decides the release.
+- GitHub and Kubernetes are reached through small interfaces. Tests use fakes:
+  `httptest` servers for GitHub, the client-go fake clientset for Jobs. The
+  test suite runs offline.
+- Prefer the standard library. Logs use `log/slog`. Images are built with
+  `ko`.
