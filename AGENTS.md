@@ -33,6 +33,8 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 ## Working on orthanc
 
 - One change, one branch, one pull request. `main` changes only by merge.
+- `make help` lists the commands. CI's `check` job, a required check on
+  `main`, runs `make test`, golangci-lint and `make image`.
 - Test first. Write a test that fails, then the code that makes it pass.
   Behaviour that can be tested lands with its test.
 - Commit messages and PR titles use Conventional Commits (`feat:`, `fix:`,

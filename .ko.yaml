@@ -1,0 +1,11 @@
+# ko builds the controller image. The base image runs as a non-root user.
+defaultBaseImage: cgr.dev/chainguard/static:latest
+defaultPlatforms:
+  - linux/amd64
+  - linux/arm64
+builds:
+  - id: orthanc
+    main: ./cmd/orthanc
+    ldflags:
+      - -s -w
+      - -X github.com/petebeegle-lab/orthanc/internal/version.Version={{.Env.VERSION}}
