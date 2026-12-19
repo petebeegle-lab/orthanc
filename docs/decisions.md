@@ -197,3 +197,20 @@ comments are already ignored by the allowlist.
 **Rules out.** Self-hosted runners for this repository: a pull request from a
 fork could run code on them. Also rules out secrets or homelab-private details
 in code, issues or logs.
+
+## Releases come from release-please
+
+- Commit messages follow Conventional Commits. release-please keeps a release
+  PR open on `main`. Merging it tags `vX.Y.Z` and publishes
+  `ghcr.io/petebeegle-lab/orthanc:X.Y.Z` (and `:latest`) with ko. Homelab pins
+  an exact version.
+- The release PR is opened by GitHub Actions. PRs opened with a workflow's
+  token don't trigger other workflows, so it never gets the `check` run, and
+  the human merges it with admin bypass. It only changes the changelog and
+  version files.
+
+**Why.** Versions and changelogs come from the commits, so nobody has to tag
+releases by hand. Opening the release PR as the Actions bot keeps the App's
+private key out of Actions secrets.
+
+**Rules out.** Hand-made tags, and deploying from `:latest`.
