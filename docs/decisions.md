@@ -214,3 +214,20 @@ releases by hand. Opening the release PR as the Actions bot keeps the App's
 private key out of Actions secrets.
 
 **Rules out.** Hand-made tags, and deploying from `:latest`.
+
+## Card moves are attributed from the issue timeline
+
+- The board doesn't record who set an item's Status. Each issue's timeline
+  does: a `ProjectV2ItemStatusChangedEvent` with the actor, the old and new
+  Status, and the project. The poller reads the latest such event for this
+  board in the same query as the board.
+- A card with no recorded move is treated as untrusted. That covers a card
+  added straight into a lane, where no Status change happened. It waits until
+  an allowlisted person moves it.
+
+**Why.** The allowlist has to cover card moves as well as text, otherwise
+anyone with write access could start an agent by dragging a card. Polling
+means there is no webhook `sender` to read, but the timeline gives the same
+information.
+
+**Rules out.** Acting on a card's lane without knowing who put it there.
