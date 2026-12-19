@@ -1,0 +1,8 @@
+apiVersion: v2
+name: orthanc
+description: Runs Claude Code agents from a GitHub Projects board.
+type: application
+home: https://github.com/petebeegle-lab/orthanc
+# release-please sets both on every release (release-please-config.json).
+version: 0.0.0
+appVersion: "0.0.0"

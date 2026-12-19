@@ -39,7 +39,8 @@ const (
 type Options struct {
 	Namespace         string
 	Image             string
-	ClaudeTokenSecret string // Secret holding the Claude OAuth token under key "token"
+	ClaudeTokenSecret string // Secret holding the Claude OAuth token
+	ClaudeTokenKey    string // its key; default "token"
 	Resources         corev1.ResourceRequirements
 	Deadline          time.Duration // default DefaultDeadline
 	GitName, GitEmail string        // the App's bot identity
@@ -79,6 +80,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	if o.RemoteBase == "" {
 		o.RemoteBase = "https://github.com"
 	}
+	if o.ClaudeTokenKey == "" {
+		o.ClaudeTokenKey = tokenKey
+	}
 	owner, repo, _ := strings.Cut(r.Repo, "/")
 	name := jobName(r)
 	labels := map[string]string{
@@ -111,7 +115,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		{Name: agentrun.EnvGitEmail, Value: o.GitEmail},
 	}
 	claudeToken := corev1.EnvVar{Name: agentrun.EnvClaudeToken, ValueFrom: &corev1.EnvVarSource{
-		SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: o.ClaudeTokenSecret}, Key: tokenKey},
+		SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: o.ClaudeTokenSecret}, Key: o.ClaudeTokenKey},
 	}}
 	workspace := corev1.VolumeMount{Name: volWorkspace, MountPath: agentrun.Workspace}
 	token := corev1.VolumeMount{Name: volToken, MountPath: agentrun.TokenDir, ReadOnly: true}
@@ -137,6 +141,8 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
 		corev1.EnvVar{Name: "HOME", Value: "/home/agent"},
 		corev1.EnvVar{Name: "DISABLE_AUTOUPDATER", Value: "1"},
+		// Only the API is on the egress allowlist: no telemetry or error reports.
+		corev1.EnvVar{Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"},
 		claudeToken)
 	claude := step("claude", claudeEnv, o.Resources, workspace,
 		corev1.VolumeMount{Name: volContext, MountPath: agentrun.ContextDir, ReadOnly: true},

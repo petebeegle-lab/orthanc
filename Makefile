@@ -7,7 +7,7 @@ export VERSION KO_DOCKER_REPO
 LDFLAGS := -s -w -X github.com/petebeegle-lab/orthanc/internal/version.Version=$(VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help test lint build image agent-image
+.PHONY: help test lint build image agent-image chart
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-8s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -27,3 +27,7 @@ image: ## Build the controller image with ko, without pushing
 agent-image: ## Build the agent image with docker, without pushing
 	docker build --file build/agent/Dockerfile --build-arg VERSION=$(VERSION) \
 	  --tag $(KO_DOCKER_REPO)/orthanc-agent:$(VERSION) .
+
+chart: ## Lint and render the Helm chart with the CI values
+	helm lint charts/orthanc --values charts/orthanc/ci/test-values.yaml
+	helm template orthanc charts/orthanc --namespace orthanc --values charts/orthanc/ci/test-values.yaml > /dev/null

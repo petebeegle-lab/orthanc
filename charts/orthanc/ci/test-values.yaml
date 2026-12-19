@@ -1,0 +1,8 @@
+# Values for `helm lint` and `helm template` in CI.
+github:
+  appID: 6303226
+allowlist: [petebeegle]
+boards:
+  - owner: petebeegle-lab
+    project: 1
+    repos: [orthanc]

@@ -440,3 +440,30 @@ func TestAllListsFinishedAndUnfinishedRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildReadsTheClaudeTokenFromTheConfiguredKey(t *testing.T) {
+	o := opts()
+	o.ClaudeTokenKey = "credential"
+	job, _, _ := runner.Build(run(), o)
+	for _, name := range []string{"claude", "finish"} {
+		for _, e := range container(t, job, name).Env {
+			if e.Name == agentrun.EnvClaudeToken {
+				ref := e.ValueFrom.SecretKeyRef
+				if ref.Name != "orthanc-claude-token" || ref.Key != "credential" {
+					t.Errorf("%s reads the token from %s/%s", name, ref.Name, ref.Key)
+				}
+			}
+		}
+	}
+}
+
+func TestBuildTurnsOffClaudeCodesNonEssentialTraffic(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	env := map[string]string{}
+	for _, e := range container(t, job, "claude").Env {
+		env[e.Name] = e.Value
+	}
+	if env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] != "1" {
+		t.Error("non-essential traffic is on; the egress policy only allows the API")
+	}
+}

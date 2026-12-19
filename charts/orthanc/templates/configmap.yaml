@@ -1,0 +1,23 @@
+{{- $config := dict
+  "appID" (int64 .Values.github.appID)
+  "privateKeyPath" "/var/run/orthanc/github/private-key.pem"
+  "pollInterval" .Values.pollInterval
+  "allowlist" .Values.allowlist
+  "boards" .Values.boards
+  "agent" (dict
+    "namespace" .Release.Namespace
+    "image" (include "orthanc.image" (dict "image" .Values.agent.image "root" .))
+    "claudeTokenSecret" .Values.claude.tokenSecret.name
+    "claudeTokenKey" .Values.claude.tokenSecret.key
+    "cpu" (toString .Values.agent.cpu)
+    "memory" .Values.agent.memory)
+-}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-config
+  labels:
+    {{- include "orthanc.labels" . | nindent 4 }}
+data:
+  config.json: |
+    {{- $config | toPrettyJson | nindent 4 }}

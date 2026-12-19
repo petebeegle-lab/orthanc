@@ -1,0 +1,60 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "orthanc.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+spec:
+  # One controller: two would act on the same cards.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "orthanc.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "orthanc.selector" . | nindent 8 }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: {{ include "orthanc.image" (dict "image" .Values.image "root" .) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["run", "--config", "/etc/orthanc/config.json", "--log-level", {{ .Values.logLevel | quote }}]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/orthanc
+              readOnly: true
+            - name: github-app
+              mountPath: /var/run/orthanc/github
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}-config
+        - name: github-app
+          secret:
+            secretName: {{ .Values.github.appKeySecret.name }}
+            defaultMode: 0400
+            items:
+              - key: {{ .Values.github.appKeySecret.key }}
+                path: private-key.pem
