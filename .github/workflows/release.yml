@@ -3,6 +3,12 @@ name: Release
 on:
   push:
     branches: [main]
+  # Re-publish an existing release, e.g. after a failed publish job.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. orthanc-v0.1.0"
+        required: true
 
 permissions:
   contents: read
@@ -10,6 +16,7 @@ permissions:
 jobs:
   # release-please keeps a release PR open. Merging it tags the version.
   release-please:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -27,15 +34,20 @@ jobs:
 
   publish:
     needs: release-please
-    if: needs.release-please.outputs.created == 'true'
+    # always() lets a manual run publish even though release-please was skipped.
+    if: always() && (needs.release-please.outputs.created == 'true' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    env:
+      TAG: ${{ needs.release-please.outputs.tag || inputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release-please.outputs.tag }}
+          ref: ${{ env.TAG }}
+      - name: Work out the version from the tag
+        run: echo "VERSION=${TAG##*v}" >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -46,12 +58,11 @@ jobs:
       - name: Publish the controller image
         env:
           KO_DOCKER_REPO: ghcr.io/petebeegle-lab
-          VERSION: ${{ needs.release-please.outputs.version }}
-        run: ko build --base-import-paths --tags "${VERSION},latest" ./cmd/orthanc
+        # GHCR refuses ko's SBOM upload from Actions; publish without it.
+        run: ko build --base-import-paths --sbom=none --tags "${VERSION},latest" ./cmd/orthanc
       - name: Publish the agent image
         env:
           IMAGE: ghcr.io/petebeegle-lab/orthanc-agent
-          VERSION: ${{ needs.release-please.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
@@ -61,7 +72,6 @@ jobs:
           docker push "$IMAGE:latest"
       - name: Publish the Helm chart
         env:
-          VERSION: ${{ needs.release-please.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
