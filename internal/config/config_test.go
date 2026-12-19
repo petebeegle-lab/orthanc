@@ -1,0 +1,72 @@
+package config_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/petebeegle-lab/orthanc/internal/config"
+)
+
+const valid = `{
+  "appID": 12345,
+  "privateKeyPath": "/var/run/orthanc/app-key.pem",
+  "pollInterval": "45s",
+  "allowlist": ["petebeegle"],
+  "boards": [{"owner": "petebeegle-lab", "project": 1, "repos": ["orthanc"]}]
+}`
+
+func TestParseValid(t *testing.T) {
+	c, err := config.Parse(strings.NewReader(valid))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.AppID != 12345 || c.PrivateKeyPath != "/var/run/orthanc/app-key.pem" {
+		t.Errorf("app = %d %q", c.AppID, c.PrivateKeyPath)
+	}
+	if c.PollInterval != 45*time.Second {
+		t.Errorf("PollInterval = %v, want 45s", c.PollInterval)
+	}
+	if len(c.Boards) != 1 || c.Boards[0].Owner != "petebeegle-lab" || c.Boards[0].Project != 1 || c.Boards[0].Repos[0] != "orthanc" {
+		t.Errorf("Boards = %+v", c.Boards)
+	}
+}
+
+func TestPollIntervalDefaultsTo45s(t *testing.T) {
+	c, err := config.Parse(strings.NewReader(strings.Replace(valid, `"pollInterval": "45s",`, "", 1)))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.PollInterval != 45*time.Second {
+		t.Errorf("PollInterval = %v, want 45s", c.PollInterval)
+	}
+}
+
+func TestParseRejects(t *testing.T) {
+	cases := map[string]struct{ old, new, wantErr string }{
+		"no app id":          {`"appID": 12345`, `"appID": 0`, "appID"},
+		"no key path":        {`"privateKeyPath": "/var/run/orthanc/app-key.pem"`, `"privateKeyPath": ""`, "privateKeyPath"},
+		"empty allowlist":    {`["petebeegle"]`, `[]`, "allowlist"},
+		"no boards":          {`[{"owner": "petebeegle-lab", "project": 1, "repos": ["orthanc"]}]`, `[]`, "boards"},
+		"two repos on board": {`"repos": ["orthanc"]`, `"repos": ["orthanc", "other"]`, "one repo"},
+		"no repo on board":   {`"repos": ["orthanc"]`, `"repos": []`, "one repo"},
+		"no project number":  {`"project": 1`, `"project": 0`, "project"},
+		"no owner":           {`"owner": "petebeegle-lab"`, `"owner": ""`, "owner"},
+		"poll too fast":      {`"45s"`, `"5s"`, "pollInterval"},
+		"bad duration":       {`"45s"`, `"soon"`, "pollInterval"},
+		"misspelt field":     {`"pollInterval": "45s"`, `"pollIntervall": "45s"`, "pollIntervall"},
+		"repo with owner":    {`"repos": ["orthanc"]`, `"repos": ["petebeegle-lab/orthanc"]`, "repo name"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := strings.Replace(valid, tc.old, tc.new, 1)
+			if in == valid {
+				t.Fatalf("test case did not change the input")
+			}
+			_, err := config.Parse(strings.NewReader(in))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("Parse error = %v, want it to mention %q", err, tc.wantErr)
+			}
+		})
+	}
+}
