@@ -1,0 +1,259 @@
+package runner
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/kubernetes"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
+)
+
+// maxContext keeps the context ConfigMap under Kubernetes' 1 MiB object limit.
+const maxContext = 900 << 10
+
+// ErrNoRun means no Job exists for the run.
+var ErrNoRun = errors.New("no such run")
+
+// TokenMinter mints a push token for one repository (owner/name).
+type TokenMinter interface {
+	RepoToken(ctx context.Context, repo string) (string, time.Time, error)
+}
+
+// LogReader streams one container's logs.
+type LogReader interface {
+	Logs(ctx context.Context, namespace, pod, container string) (io.ReadCloser, error)
+}
+
+// KubeLogs reads logs through the Kubernetes API.
+type KubeLogs struct{ Kube kubernetes.Interface }
+
+// Logs streams a container's logs.
+func (k KubeLogs) Logs(ctx context.Context, namespace, pod, container string) (io.ReadCloser, error) {
+	return k.Kube.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container}).Stream(ctx)
+}
+
+// Launcher starts, inspects and cancels runs.
+type Launcher struct {
+	Kube   kubernetes.Interface
+	Tokens TokenMinter
+	Logs   LogReader
+	Opts   Options
+}
+
+// Phase is where a run is.
+type Phase string
+
+// The phases of a run.
+const (
+	Pending   Phase = "pending" // created, not yet started
+	Running   Phase = "running"
+	Succeeded Phase = "succeeded"
+	Failed    Phase = "failed"
+)
+
+// State is a run as read back from its Job.
+type State struct {
+	ID      string
+	Repo    string
+	Issue   int
+	Lane    lane.Lane
+	Phase   Phase
+	Created time.Time
+	Outcome *agentrun.Outcome // set once the run has finished, if it printed one
+	Reason  string            // why a run failed, or why its outcome is missing
+}
+
+// Done reports whether the run has finished.
+func (s State) Done() bool { return s.Phase == Succeeded || s.Phase == Failed }
+
+// Launch mints the push token and starts the run. The Job is created
+// suspended, the Secret and ConfigMap are created owned by it (so they are
+// deleted with it), and then the Job is released.
+func (l *Launcher) Launch(ctx context.Context, r Run) (Run, error) {
+	if r.ID == "" {
+		r.ID = newID()
+	}
+	job, secret, cm := Build(r, l.Opts)
+	size := 0
+	for _, v := range cm.Data {
+		size += len(v)
+	}
+	if size > maxContext {
+		return r, fmt.Errorf("the run's context is %d bytes, over the %d-byte limit; trim the diff or comments", size, maxContext)
+	}
+
+	token, _, err := l.Tokens.RepoToken(ctx, r.Repo)
+	if err != nil {
+		return r, err
+	}
+	secret.Data[tokenKey] = []byte(token)
+
+	job.Spec.Suspend = ptr(true)
+	jobs := l.Kube.BatchV1().Jobs(l.Opts.Namespace)
+	created, err := jobs.Create(ctx, job, metav1.CreateOptions{})
+	if err != nil {
+		return r, fmt.Errorf("create Job: %w", err)
+	}
+	owner := []metav1.OwnerReference{{
+		APIVersion: "batch/v1", Kind: "Job", Name: created.Name, UID: created.UID, BlockOwnerDeletion: ptr(true),
+	}}
+	secret.OwnerReferences, cm.OwnerReferences = owner, owner
+	if _, err := l.Kube.CoreV1().Secrets(l.Opts.Namespace).Create(ctx, secret, metav1.CreateOptions{}); err != nil {
+		l.cleanup(created.Name)
+		return r, fmt.Errorf("create the push Secret: %w", err)
+	}
+	if _, err := l.Kube.CoreV1().ConfigMaps(l.Opts.Namespace).Create(ctx, cm, metav1.CreateOptions{}); err != nil {
+		l.cleanup(created.Name)
+		return r, fmt.Errorf("create the context ConfigMap: %w", err)
+	}
+	created.Spec.Suspend = ptr(false)
+	if _, err := jobs.Update(ctx, created, metav1.UpdateOptions{}); err != nil {
+		l.cleanup(created.Name)
+		return r, fmt.Errorf("start Job: %w", err)
+	}
+	return r, nil
+}
+
+// cleanup deletes a half-launched Job; its owned objects go with it.
+func (l *Launcher) cleanup(name string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_ = l.Kube.BatchV1().Jobs(l.Opts.Namespace).Delete(ctx, name, metav1.DeleteOptions{PropagationPolicy: ptr(metav1.DeletePropagationBackground)})
+}
+
+// Get reads a run's state. For a finished run it reads the outcome line from
+// the finish step's logs.
+func (l *Launcher) Get(ctx context.Context, id string) (State, error) {
+	job, err := l.job(ctx, id)
+	if err != nil {
+		return State{}, err
+	}
+	st := stateOf(job)
+	if st.Done() {
+		l.readOutcome(ctx, job, &st)
+	}
+	return st, nil
+}
+
+// Cancel deletes a run's Job. Its pod, Secret and ConfigMap are deleted with it.
+func (l *Launcher) Cancel(ctx context.Context, id string) error {
+	job, err := l.job(ctx, id)
+	if err != nil {
+		return err
+	}
+	return l.Kube.BatchV1().Jobs(l.Opts.Namespace).Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: ptr(metav1.DeletePropagationBackground)})
+}
+
+// Active lists the runs that have not finished. The list comes from the
+// cluster, not memory, so it survives a controller restart.
+func (l *Launcher) Active(ctx context.Context) ([]State, error) {
+	list, err := l.Kube.BatchV1().Jobs(l.Opts.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labels.Set{LabelManagedBy: managedBy}.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	var out []State
+	for i := range list.Items {
+		if st := stateOf(&list.Items[i]); !st.Done() {
+			out = append(out, st)
+		}
+	}
+	return out, nil
+}
+
+func (l *Launcher) job(ctx context.Context, id string) (*batchv1.Job, error) {
+	list, err := l.Kube.BatchV1().Jobs(l.Opts.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labels.Set{LabelManagedBy: managedBy, LabelRun: id}.String(),
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(list.Items) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrNoRun, id)
+	}
+	return &list.Items[0], nil
+}
+
+func (l *Launcher) readOutcome(ctx context.Context, job *batchv1.Job, st *State) {
+	pods, err := l.Kube.CoreV1().Pods(l.Opts.Namespace).List(ctx, metav1.ListOptions{
+		LabelSelector: labels.Set{"batch.kubernetes.io/job-name": job.Name}.String(),
+	})
+	if err != nil || len(pods.Items) == 0 {
+		st.Reason = joinReason(st.Reason, "no pod to read the outcome from")
+		return
+	}
+	rc, err := l.Logs.Logs(ctx, l.Opts.Namespace, pods.Items[0].Name, "finish")
+	if err != nil {
+		st.Reason = joinReason(st.Reason, "read finish logs: "+err.Error())
+		return
+	}
+	defer func() { _ = rc.Close() }()
+	o, err := agentrun.ParseOutcome(rc)
+	if err != nil {
+		st.Reason = joinReason(st.Reason, err.Error())
+		return
+	}
+	st.Outcome = &o
+	if o.Error != "" {
+		st.Phase = Failed
+		st.Reason = joinReason(st.Reason, o.Error)
+	}
+}
+
+func stateOf(job *batchv1.Job) State {
+	issue, _ := strconv.Atoi(job.Labels[LabelIssue])
+	st := State{
+		ID:      job.Labels[LabelRun],
+		Repo:    job.Labels[LabelOwner] + "/" + job.Labels[LabelRepo],
+		Issue:   issue,
+		Lane:    lane.Lane(job.Annotations[annotationLane]),
+		Phase:   Running,
+		Created: job.CreationTimestamp.Time,
+	}
+	if job.Spec.Suspend != nil && *job.Spec.Suspend {
+		st.Phase = Pending
+	}
+	for _, c := range job.Status.Conditions {
+		if c.Status != corev1.ConditionTrue {
+			continue
+		}
+		switch c.Type {
+		case batchv1.JobComplete:
+			st.Phase = Succeeded
+		case batchv1.JobFailed:
+			st.Phase = Failed
+			st.Reason = joinReason(c.Reason, c.Message)
+		}
+	}
+	return st
+}
+
+func joinReason(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	default:
+		return a + ": " + b
+	}
+}
+
+func newID() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

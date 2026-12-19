@@ -1,0 +1,195 @@
+// Package runner runs agents as Kubernetes Jobs: it builds the Job and the
+// Secret and ConfigMap that belong to it, launches them, reads a finished
+// run's outcome from its logs, and cancels runs. See docs/decisions.md, "Each
+// run is a Job, and the agent only changes code".
+package runner
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
+)
+
+// DefaultDeadline caps a run below the one-hour life of its push token.
+const DefaultDeadline = 50 * time.Minute
+
+// Labels on every object of a run.
+const (
+	LabelManagedBy = "app.kubernetes.io/managed-by"
+	LabelRun       = "orthanc.dev/run"
+	LabelOwner     = "orthanc.dev/owner"
+	LabelRepo      = "orthanc.dev/repo"
+	LabelIssue     = "orthanc.dev/issue"
+	LabelLane      = "orthanc.dev/lane"
+	managedBy      = "orthanc"
+	annotationLane = "orthanc.dev/lane-name"
+)
+
+// Options are the settings shared by every run, from the Helm values.
+type Options struct {
+	Namespace         string
+	Image             string
+	ClaudeTokenSecret string // Secret holding the Claude OAuth token under key "token"
+	Resources         corev1.ResourceRequirements
+	Deadline          time.Duration // default DefaultDeadline
+	GitName, GitEmail string        // the App's bot identity
+	RemoteBase        string        // default https://github.com
+}
+
+// Run is one agent run on one issue.
+type Run struct {
+	ID     string // short and DNS-safe; Launch assigns one when empty
+	Repo   string // owner/name
+	Issue  int
+	Lane   lane.Lane
+	Model  string
+	Base   string // the branch new work starts from
+	Branch string // the only branch this run may push
+	Push   bool   // whether the lane's commits are pushed
+	Prompt string
+	// Context holds extra files for /context, beside prompt.md: the issue,
+	// comments, plan, PR diff and review threads.
+	Context map[string]string
+}
+
+const (
+	volWorkspace = "workspace"
+	volContext   = "context"
+	volToken     = "push-token"
+	volHome      = "home"
+	tokenKey     = "token"
+)
+
+// Build returns the Job for r and the Secret and ConfigMap it mounts. The
+// Secret's token is empty; Launch fills it.
+func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
+	if o.Deadline == 0 {
+		o.Deadline = DefaultDeadline
+	}
+	if o.RemoteBase == "" {
+		o.RemoteBase = "https://github.com"
+	}
+	owner, repo, _ := strings.Cut(r.Repo, "/")
+	name := jobName(r)
+	labels := map[string]string{
+		LabelManagedBy: managedBy,
+		LabelRun:       r.ID,
+		LabelOwner:     owner,
+		LabelRepo:      repo,
+		LabelIssue:     strconv.Itoa(r.Issue),
+		LabelLane:      laneLabel(r.Lane),
+	}
+	meta := func(n string) metav1.ObjectMeta {
+		return metav1.ObjectMeta{Name: n, Namespace: o.Namespace, Labels: labels, Annotations: map[string]string{annotationLane: string(r.Lane)}}
+	}
+
+	secret := &corev1.Secret{ObjectMeta: meta(name + "-push"), Type: corev1.SecretTypeOpaque, Data: map[string][]byte{tokenKey: nil}}
+	cm := &corev1.ConfigMap{ObjectMeta: meta(name + "-context"), Data: map[string]string{}}
+	for k, v := range r.Context {
+		cm.Data[k] = v
+	}
+	cm.Data["prompt.md"] = r.Prompt
+
+	common := []corev1.EnvVar{
+		{Name: agentrun.EnvRemote, Value: fmt.Sprintf("%s/%s.git", strings.TrimRight(o.RemoteBase, "/"), r.Repo)},
+		{Name: agentrun.EnvBase, Value: r.Base},
+		{Name: agentrun.EnvBranch, Value: r.Branch},
+		{Name: agentrun.EnvPush, Value: strconv.FormatBool(r.Push)},
+		{Name: agentrun.EnvGitName, Value: o.GitName},
+		{Name: agentrun.EnvGitEmail, Value: o.GitEmail},
+	}
+	claudeToken := corev1.EnvVar{Name: agentrun.EnvClaudeToken, ValueFrom: &corev1.EnvVarSource{
+		SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: corev1.LocalObjectReference{Name: o.ClaudeTokenSecret}, Key: tokenKey},
+	}}
+	workspace := corev1.VolumeMount{Name: volWorkspace, MountPath: agentrun.Workspace}
+	token := corev1.VolumeMount{Name: volToken, MountPath: agentrun.TokenDir, ReadOnly: true}
+	small := corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("512Mi")},
+	}
+	step := func(name string, env []corev1.EnvVar, res corev1.ResourceRequirements, mounts ...corev1.VolumeMount) corev1.Container {
+		tmp := "tmp-" + name // each step has its own /tmp
+		return corev1.Container{
+			Name:            name,
+			Image:           o.Image,
+			Args:            []string{name},
+			Env:             env,
+			Resources:       res,
+			VolumeMounts:    append(mounts, corev1.VolumeMount{Name: tmp, MountPath: "/tmp"}),
+			SecurityContext: containerSecurity(),
+		}
+	}
+
+	prepare := step("prepare", common, small, workspace, token)
+	claudeEnv := append(append([]corev1.EnvVar{}, common...),
+		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
+		corev1.EnvVar{Name: "HOME", Value: "/home/agent"},
+		corev1.EnvVar{Name: "DISABLE_AUTOUPDATER", Value: "1"},
+		claudeToken)
+	claude := step("claude", claudeEnv, o.Resources, workspace,
+		corev1.VolumeMount{Name: volContext, MountPath: agentrun.ContextDir, ReadOnly: true},
+		corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
+	finish := step("finish", append(append([]corev1.EnvVar{}, common...), claudeToken), small, workspace, token)
+
+	volumes := []corev1.Volume{
+		{Name: volWorkspace, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: volHome, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+		{Name: volContext, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cm.Name}}}},
+		{Name: volToken, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secret.Name, DefaultMode: ptr(int32(0o400))}}},
+	}
+	for _, s := range []string{"prepare", "claude", "finish"} {
+		volumes = append(volumes, corev1.Volume{Name: "tmp-" + s, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+	}
+
+	job := &batchv1.Job{
+		ObjectMeta: meta(name),
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            ptr(int32(0)),
+			ActiveDeadlineSeconds:   ptr(int64(o.Deadline.Seconds())),
+			TTLSecondsAfterFinished: ptr(int32((24 * time.Hour).Seconds())),
+			Template: corev1.PodTemplateSpec{
+				ObjectMeta: metav1.ObjectMeta{Labels: labels},
+				Spec: corev1.PodSpec{
+					RestartPolicy:                corev1.RestartPolicyNever,
+					AutomountServiceAccountToken: ptr(false),
+					EnableServiceLinks:           ptr(false),
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot:   ptr(true),
+						RunAsUser:      ptr(int64(1000)),
+						RunAsGroup:     ptr(int64(1000)),
+						FSGroup:        ptr(int64(1000)),
+						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+					},
+					InitContainers: []corev1.Container{prepare, claude},
+					Containers:     []corev1.Container{finish},
+					Volumes:        volumes,
+				},
+			},
+		},
+	}
+	return job, secret, cm
+}
+
+func containerSecurity() *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		AllowPrivilegeEscalation: ptr(false),
+		ReadOnlyRootFilesystem:   ptr(true),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+	}
+}
+
+// jobName is "orthanc-<issue>-<run>", well under the 63-character limit.
+func jobName(r Run) string { return fmt.Sprintf("orthanc-%d-%s", r.Issue, r.ID) }
+
+func laneLabel(l lane.Lane) string { return strings.ReplaceAll(strings.ToLower(string(l)), " ", "-") }
+
+func ptr[T any](v T) *T { return &v }

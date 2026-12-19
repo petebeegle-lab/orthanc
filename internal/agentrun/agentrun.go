@@ -1,0 +1,109 @@
+// Package agentrun is the contract between the controller and an agent Job:
+// where things live in the pod, which environment variables carry the run's
+// settings, the result file the agent writes, and the outcome line the Job
+// prints for the controller to read from its logs.
+package agentrun
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+// Paths inside the agent pod.
+const (
+	Workspace  = "/workspace"             // emptyDir shared by every step
+	RepoDir    = "/workspace/repo"        // the clone the agent works in
+	ResultFile = "/workspace/result.json" // the agent's Result, outside the repo
+	ContextDir = "/context"               // ConfigMap: prompt.md and context files
+	PromptFile = "/context/prompt.md"
+	TokenDir   = "/run/orthanc/push" // Secret: the push token, mounted only in prepare and finish
+	TokenFile  = "/run/orthanc/push/token"
+	ScratchDir = "/tmp/orthanc" // finish's private git directory
+)
+
+// Environment variables set on the agent pod's containers.
+const (
+	EnvRemote      = "ORTHANC_REMOTE"    // https URL of the repository
+	EnvBase        = "ORTHANC_BASE"      // the branch new work starts from
+	EnvBranch      = "ORTHANC_BRANCH"    // the only branch the run may push
+	EnvPush        = "ORTHANC_PUSH"      // "true" when the lane pushes commits
+	EnvGitName     = "ORTHANC_GIT_NAME"  // commit author name
+	EnvGitEmail    = "ORTHANC_GIT_EMAIL" // commit author email
+	EnvModel       = "ORTHANC_MODEL"     // the Claude model
+	EnvClaudeToken = "CLAUDE_CODE_OAUTH_TOKEN"
+)
+
+// Kind is what the agent is handing back.
+type Kind string
+
+// The kinds of result.
+const (
+	Summary  Kind = "summary"  // work done; for Building, what changed
+	Plan     Kind = "plan"     // a plan for the human to review
+	Question Kind = "question" // the agent needs an answer to continue
+)
+
+// Result is the file the agent writes at ResultFile.
+type Result struct {
+	Kind Kind   `json:"kind"`
+	Body string `json:"body"`
+}
+
+// Validate reports whether r is a usable result.
+func (r Result) Validate() error {
+	switch r.Kind {
+	case Summary, Plan, Question:
+	default:
+		return fmt.Errorf("result kind %q is not summary, plan or question", r.Kind)
+	}
+	if strings.TrimSpace(r.Body) == "" {
+		return errors.New("result body is empty")
+	}
+	return nil
+}
+
+// Outcome is what the Job reports when it ends.
+type Outcome struct {
+	Result *Result `json:"result,omitempty"`
+	Pushed bool    `json:"pushed"`
+	Head   string  `json:"head,omitempty"` // the pushed commit
+	Error  string  `json:"error,omitempty"`
+}
+
+const linePrefix = "ORTHANC-OUTCOME "
+
+// Line renders o as the single log line the controller looks for.
+func (o Outcome) Line() string {
+	b, _ := json.Marshal(o) // Outcome always marshals; newlines are escaped
+	return linePrefix + string(b)
+}
+
+// ParseOutcome returns the last outcome line in r.
+func ParseOutcome(r io.Reader) (Outcome, error) {
+	br := bufio.NewReader(r)
+	var last string
+	for {
+		line, err := br.ReadString('\n')
+		if s := strings.TrimRight(line, "\r\n"); strings.HasPrefix(s, linePrefix) {
+			last = s
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return Outcome{}, err
+		}
+	}
+	if last == "" {
+		return Outcome{}, errors.New("no outcome line in the logs")
+	}
+	var o Outcome
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(last, linePrefix)), &o); err != nil {
+		return Outcome{}, fmt.Errorf("decode outcome: %w", err)
+	}
+	return o, nil
+}

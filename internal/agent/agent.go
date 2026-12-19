@@ -1,0 +1,319 @@
+// Package agent is the code inside an agent Job. Its three steps run as
+// separate containers, in order:
+//
+//   - Prepare clones the repository and checks out the run's branch. It holds
+//     the push token, if the repository needs one to clone.
+//   - RunClaude runs Claude Code in the clone. It holds no GitHub token.
+//   - Finish reads the agent's result and pushes its commits. It holds the
+//     push token, and trusts nothing the agent could have changed: it copies
+//     the commits into a fresh repository with a clean config and no hooks,
+//     and pushes only to the one branch the controller named.
+//
+// See docs/decisions.md, "Each run is a Job, and the agent only changes code".
+package agent
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+)
+
+// Config is a run's settings, read from the environment in the pod.
+type Config struct {
+	Remote     string // repository URL
+	Base       string // branch new work starts from
+	Branch     string // the only branch this run may push
+	RepoDir    string
+	ResultFile string
+	ScratchDir string
+	TokenFile  string // optional; read by Prepare and Finish only
+	GitName    string
+	GitEmail   string
+	Push       bool
+	Secrets    []string // values that must never be pushed
+}
+
+// ConfigFromEnv reads the Config the controller set on the pod.
+func ConfigFromEnv(getenv func(string) string) (Config, error) {
+	c := Config{
+		Remote:     getenv(agentrun.EnvRemote),
+		Base:       getenv(agentrun.EnvBase),
+		Branch:     getenv(agentrun.EnvBranch),
+		RepoDir:    agentrun.RepoDir,
+		ResultFile: agentrun.ResultFile,
+		ScratchDir: agentrun.ScratchDir,
+		TokenFile:  agentrun.TokenFile,
+		GitName:    getenv(agentrun.EnvGitName),
+		GitEmail:   getenv(agentrun.EnvGitEmail),
+		Push:       getenv(agentrun.EnvPush) == "true",
+	}
+	if t := getenv(agentrun.EnvClaudeToken); t != "" {
+		c.Secrets = append(c.Secrets, t)
+	}
+	var missing []string
+	for name, v := range map[string]string{agentrun.EnvRemote: c.Remote, agentrun.EnvBase: c.Base, agentrun.EnvBranch: c.Branch} {
+		if v == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		return Config{}, fmt.Errorf("missing environment: %s", strings.Join(missing, ", "))
+	}
+	return c, nil
+}
+
+// token returns the push token, or "" when there is none.
+func (c Config) token() (string, error) {
+	if c.TokenFile == "" {
+		return "", nil
+	}
+	b, err := os.ReadFile(c.TokenFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
+}
+
+// gitEnv is a locked-down environment for git: no system or global config,
+// no prompts, and the token (if any) as an HTTP header that is never written
+// to a config file or a command line.
+func gitEnv(token string) []string {
+	env := []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + os.TempDir(),
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL=/dev/null",
+		"GIT_TERMINAL_PROMPT=0",
+	}
+	if token != "" {
+		basic := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+		env = append(env, "GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http.extraHeader",
+			"GIT_CONFIG_VALUE_0=Authorization: Basic "+basic)
+	}
+	return env
+}
+
+type gitRunner struct {
+	env []string
+	log io.Writer
+}
+
+// run executes git in dir with hooks disabled and returns trimmed stdout.
+func (g gitRunner) run(ctx context.Context, dir string, args ...string) (string, error) {
+	args = append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Dir = dir
+	cmd.Env = g.env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", args[2], err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// remoteHas reports whether the remote has branch.
+func (g gitRunner) remoteHas(ctx context.Context, dir, remote, branch string) (bool, error) {
+	out, err := g.run(ctx, dir, "ls-remote", "--heads", remote, "refs/heads/"+branch)
+	if err != nil {
+		return false, err
+	}
+	return out != "", nil
+}
+
+// Prepare clones the repository into cfg.RepoDir and checks out cfg.Branch:
+// the existing remote branch if there is one, else a new branch from cfg.Base.
+func Prepare(ctx context.Context, cfg Config, log io.Writer) error {
+	token, err := cfg.token()
+	if err != nil {
+		return err
+	}
+	g := gitRunner{env: gitEnv(token), log: log}
+	parent := filepath.Dir(cfg.RepoDir)
+	if _, err := g.run(ctx, parent, "clone", "--no-tags", "--quiet", cfg.Remote, cfg.RepoDir); err != nil {
+		return err
+	}
+	exists, err := g.remoteHas(ctx, cfg.RepoDir, "origin", cfg.Branch)
+	if err != nil {
+		return err
+	}
+	start := "origin/" + cfg.Base
+	if exists {
+		start = "origin/" + cfg.Branch
+	}
+	if _, err := g.run(ctx, cfg.RepoDir, "checkout", "--quiet", "-B", cfg.Branch, start); err != nil {
+		return err
+	}
+	for k, v := range map[string]string{"user.name": cfg.GitName, "user.email": cfg.GitEmail} {
+		if v == "" {
+			continue
+		}
+		if _, err := g.run(ctx, cfg.RepoDir, "config", k, v); err != nil {
+			return err
+		}
+	}
+	_, _ = fmt.Fprintf(log, "prepared %s from %s\n", cfg.Branch, start)
+	return nil
+}
+
+// ClaudeArgs returns the arguments for a headless Claude Code run.
+func ClaudeArgs(prompt, model string) []string {
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	return append(args, prompt)
+}
+
+// RunClaude runs Claude Code in the clone with the prompt from promptFile.
+// Its stream-json transcript goes to stdout, and so to the pod's logs.
+func RunClaude(ctx context.Context, cfg Config, promptFile, model string, stdout, stderr io.Writer) error {
+	prompt, err := os.ReadFile(promptFile)
+	if err != nil {
+		return fmt.Errorf("read the prompt: %w", err)
+	}
+	cmd := exec.CommandContext(ctx, "claude", ClaudeArgs(string(prompt), model)...)
+	cmd.Dir = cfg.RepoDir
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	return cmd.Run()
+}
+
+// Finish reads the agent's result, pushes its commits when the lane pushes,
+// and prints the Outcome line. It returns an error when the run failed; the
+// outcome line is printed either way.
+func Finish(ctx context.Context, cfg Config, out io.Writer) error {
+	o, err := finish(ctx, cfg)
+	if err != nil {
+		o.Error = err.Error()
+		o.Pushed = false
+	}
+	_, _ = fmt.Fprintln(out, o.Line())
+	return err
+}
+
+func finish(ctx context.Context, cfg Config) (agentrun.Outcome, error) {
+	var o agentrun.Outcome
+	res, err := readResult(cfg.ResultFile)
+	if err != nil {
+		return o, err
+	}
+	o.Result = &res
+	if !cfg.Push {
+		return o, nil
+	}
+
+	token, err := cfg.token()
+	if err != nil {
+		return o, err
+	}
+	g := gitRunner{env: gitEnv(token)}
+	// A fresh bare repository: its config and hooks are ours, not the agent's.
+	repo, err := os.MkdirTemp(mkdirAll(cfg.ScratchDir), "push-*.git")
+	if err != nil {
+		return o, err
+	}
+	defer func() { _ = os.RemoveAll(repo) }()
+	if _, err := g.run(ctx, repo, "init", "--quiet", "--bare"); err != nil {
+		return o, err
+	}
+
+	// What the remote has now, fetched by us rather than taken from the workspace.
+	exists, err := g.remoteHas(ctx, repo, cfg.Remote, cfg.Branch)
+	if err != nil {
+		return o, err
+	}
+	from := cfg.Base
+	if exists {
+		from = cfg.Branch
+	}
+	if _, err := g.run(ctx, repo, "fetch", "--quiet", "--no-tags", cfg.Remote, "+refs/heads/"+from+":refs/orthanc/old"); err != nil {
+		return o, err
+	}
+	// The agent's work: only the objects reachable from its HEAD.
+	if _, err := g.run(ctx, repo, "fetch", "--quiet", "--no-tags", "file://"+cfg.RepoDir, "+HEAD:refs/orthanc/new"); err != nil {
+		return o, err
+	}
+	oldSHA, err := g.run(ctx, repo, "rev-parse", "refs/orthanc/old")
+	if err != nil {
+		return o, err
+	}
+	newSHA, err := g.run(ctx, repo, "rev-parse", "refs/orthanc/new")
+	if err != nil {
+		return o, err
+	}
+	if oldSHA == newSHA {
+		return o, nil // no commits
+	}
+	if _, err := g.run(ctx, repo, "merge-base", "--is-ancestor", oldSHA, newSHA); err != nil {
+		return o, fmt.Errorf("refusing to rewrite history: %s is not built on %s's tip", short(newSHA), from)
+	}
+	if err := scanForSecrets(ctx, g, repo, oldSHA, newSHA, append(cfg.Secrets, token)); err != nil {
+		return o, err
+	}
+	if _, err := g.run(ctx, repo, "push", "--quiet", "--no-verify", cfg.Remote, newSHA+":refs/heads/"+cfg.Branch); err != nil {
+		return o, err
+	}
+	o.Pushed, o.Head = true, newSHA
+	return o, nil
+}
+
+func readResult(path string) (agentrun.Result, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return agentrun.Result{}, fmt.Errorf("the agent wrote no result: %w", err)
+	}
+	var r agentrun.Result
+	if err := json.Unmarshal(b, &r); err != nil {
+		return agentrun.Result{}, fmt.Errorf("the agent's result is not valid JSON: %w", err)
+	}
+	if err := r.Validate(); err != nil {
+		return agentrun.Result{}, fmt.Errorf("the agent's result is unusable: %w", err)
+	}
+	return r, nil
+}
+
+// scanForSecrets refuses commits whose patches or messages contain any of the
+// run's credentials, as written or base64-encoded. It never repeats the value.
+func scanForSecrets(ctx context.Context, g gitRunner, repo, oldSHA, newSHA string, secrets []string) error {
+	history, err := g.run(ctx, repo, "log", "--patch", "--format=%B", oldSHA+".."+newSHA)
+	if err != nil {
+		return err
+	}
+	for _, s := range secrets {
+		if len(s) < 8 {
+			continue
+		}
+		for _, form := range []string{s, base64.StdEncoding.EncodeToString([]byte(s)), base64.RawStdEncoding.EncodeToString([]byte(s))} {
+			if strings.Contains(history, form) {
+				return errors.New("refusing to push: the commits contain a secret (one of this run's credentials)")
+			}
+		}
+	}
+	return nil
+}
+
+func mkdirAll(dir string) string {
+	_ = os.MkdirAll(dir, 0o700)
+	return dir
+}
+
+func short(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}

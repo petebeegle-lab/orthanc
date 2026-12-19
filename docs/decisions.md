@@ -79,6 +79,17 @@ account.
   3. Push. This container alone gets an installation token for that one
      repository. It pushes exactly `HEAD:refs/heads/orthanc/<issue>-<slug>`,
      a branch name the controller chose, with git hooks disabled.
+- Push trusts nothing in the workspace. It creates a fresh bare repository,
+  fetches the remote's current tip and the agent's HEAD into it, and pushes
+  from there. The agent's git config, hooks and URL rewrites never run. It
+  refuses a push that rewrites the branch's history, or whose commits contain
+  one of the run's credentials, as written or base64-encoded.
+- The push Secret and the context ConfigMap are owned by the Job, so deleting
+  the Job deletes them. The Job is created suspended and released only once
+  both exist.
+- The Job reports back with one `ORTHANC-OUTCOME {json}` line in the push
+  step's logs: the agent's result, whether it pushed, and any error. A run
+  with no such line has failed.
 - Then the controller posts the result, opens or updates the PR
   (`Closes #N`), and moves the card.
 - Claude Code runs with permission prompts off. The pod is the fence.

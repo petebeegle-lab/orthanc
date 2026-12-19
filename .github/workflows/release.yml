@@ -48,3 +48,14 @@ jobs:
           KO_DOCKER_REPO: ghcr.io/petebeegle-lab
           VERSION: ${{ needs.release-please.outputs.version }}
         run: ko build --base-import-paths --tags "${VERSION},latest" ./cmd/orthanc
+      - name: Publish the agent image
+        env:
+          IMAGE: ghcr.io/petebeegle-lab/orthanc-agent
+          VERSION: ${{ needs.release-please.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          docker build --file build/agent/Dockerfile --build-arg VERSION="$VERSION" \
+            --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" .
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"

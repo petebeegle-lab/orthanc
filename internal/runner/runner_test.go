@@ -1,0 +1,412 @@
+package runner_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	batchv1 "k8s.io/api/batch/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/runner"
+)
+
+func opts() runner.Options {
+	return runner.Options{
+		Namespace:         "orthanc",
+		Image:             "ghcr.io/petebeegle-lab/orthanc-agent:1.0.0",
+		ClaudeTokenSecret: "orthanc-claude-token",
+		GitName:           "orthanc-petebeegle-labs[bot]",
+		GitEmail:          "99+orthanc-petebeegle-labs[bot]@users.noreply.github.com",
+		Resources: corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2"), corev1.ResourceMemory: resource.MustParse("4Gi")},
+		},
+	}
+}
+
+func run() runner.Run {
+	return runner.Run{
+		ID: "abc123", Repo: "petebeegle-lab/orthanc", Issue: 7, Lane: lane.Building, Model: "claude-sonnet-5-5",
+		Base: "main", Branch: "orthanc/7-add-thing", Push: true,
+		Prompt: "Build issue #7.", Context: map[string]string{"issue.md": "# Add thing"},
+	}
+}
+
+func container(t *testing.T, job *batchv1.Job, name string) corev1.Container {
+	t.Helper()
+	all := append(append([]corev1.Container{}, job.Spec.Template.Spec.InitContainers...), job.Spec.Template.Spec.Containers...)
+	for _, c := range all {
+		if c.Name == name {
+			return c
+		}
+	}
+	t.Fatalf("no container %q", name)
+	return corev1.Container{}
+}
+
+func mounts(c corev1.Container) map[string]string {
+	m := map[string]string{}
+	for _, v := range c.VolumeMounts {
+		m[v.Name] = v.MountPath
+	}
+	return m
+}
+
+func envNames(c corev1.Container) map[string]bool {
+	m := map[string]bool{}
+	for _, e := range c.Env {
+		m[e.Name] = true
+	}
+	return m
+}
+
+func TestBuildRunsTheStepsInOrder(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	spec := job.Spec.Template.Spec
+	var init []string
+	for _, c := range spec.InitContainers {
+		init = append(init, c.Name)
+	}
+	if strings.Join(init, ",") != "prepare,claude" || len(spec.Containers) != 1 || spec.Containers[0].Name != "finish" {
+		t.Errorf("steps = init %v then %v, want prepare, claude, then finish", init, spec.Containers)
+	}
+	for _, c := range append(spec.InitContainers, spec.Containers...) {
+		if c.Image != opts().Image || len(c.Args) != 1 || c.Args[0] != c.Name {
+			t.Errorf("%s: image %q args %v", c.Name, c.Image, c.Args)
+		}
+	}
+}
+
+func TestBuildKeepsThePushTokenAwayFromClaude(t *testing.T) {
+	job, secret, _ := runner.Build(run(), opts())
+	tokenVolume := ""
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Secret != nil && v.Secret.SecretName == secret.Name {
+			tokenVolume = v.Name
+		}
+	}
+	if tokenVolume == "" {
+		t.Fatal("no volume for the push token Secret")
+	}
+	if _, ok := mounts(container(t, job, "claude"))[tokenVolume]; ok {
+		t.Error("the claude container mounts the push token")
+	}
+	for _, name := range []string{"prepare", "finish"} {
+		if got := mounts(container(t, job, name))[tokenVolume]; got != agentrun.TokenDir {
+			t.Errorf("%s mounts the token at %q, want %q", name, got, agentrun.TokenDir)
+		}
+	}
+	for _, c := range append(job.Spec.Template.Spec.InitContainers, job.Spec.Template.Spec.Containers...) {
+		for _, e := range c.Env {
+			if e.ValueFrom != nil && e.ValueFrom.SecretKeyRef != nil && e.ValueFrom.SecretKeyRef.Name == secret.Name {
+				t.Errorf("%s gets the push token through env %s", c.Name, e.Name)
+			}
+		}
+	}
+}
+
+func TestBuildGivesTheClaudeTokenOnlyToClaudeAndFinish(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	if envNames(container(t, job, "prepare"))[agentrun.EnvClaudeToken] {
+		t.Error("prepare gets the Claude token")
+	}
+	for _, name := range []string{"claude", "finish"} {
+		if !envNames(container(t, job, name))[agentrun.EnvClaudeToken] {
+			t.Errorf("%s lacks the Claude token (claude runs with it, finish scans for it)", name)
+		}
+	}
+}
+
+func TestBuildFencesThePod(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	spec := job.Spec.Template.Spec
+	if spec.AutomountServiceAccountToken == nil || *spec.AutomountServiceAccountToken {
+		t.Error("the service account token is mounted")
+	}
+	if spec.EnableServiceLinks == nil || *spec.EnableServiceLinks {
+		t.Error("service links are enabled")
+	}
+	if spec.RestartPolicy != corev1.RestartPolicyNever {
+		t.Errorf("restart policy = %v", spec.RestartPolicy)
+	}
+	psc := spec.SecurityContext
+	if psc == nil || psc.RunAsNonRoot == nil || !*psc.RunAsNonRoot || psc.SeccompProfile == nil || psc.SeccompProfile.Type != corev1.SeccompProfileTypeRuntimeDefault {
+		t.Errorf("pod security context = %+v", psc)
+	}
+	for _, c := range append(spec.InitContainers, spec.Containers...) {
+		sc := c.SecurityContext
+		if sc == nil || sc.AllowPrivilegeEscalation == nil || *sc.AllowPrivilegeEscalation ||
+			sc.ReadOnlyRootFilesystem == nil || !*sc.ReadOnlyRootFilesystem ||
+			sc.Capabilities == nil || len(sc.Capabilities.Drop) != 1 || sc.Capabilities.Drop[0] != "ALL" {
+			t.Errorf("%s security context = %+v", c.Name, sc)
+		}
+		if c.Resources.Limits.Memory().IsZero() {
+			t.Errorf("%s has no memory limit", c.Name)
+		}
+	}
+	limits := container(t, job, "claude").Resources.Limits
+	if got := limits.Cpu().String(); got != "2" {
+		t.Errorf("claude CPU limit = %s, want the configured 2", got)
+	}
+	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != int64((50*time.Minute).Seconds()) {
+		t.Errorf("deadline = %v, want 50 minutes", job.Spec.ActiveDeadlineSeconds)
+	}
+	if job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 0 {
+		t.Errorf("backoffLimit = %v, want 0: retries are the controller's decision", job.Spec.BackoffLimit)
+	}
+}
+
+func TestBuildLabelsTheJobForTheController(t *testing.T) {
+	job, secret, cm := runner.Build(run(), opts())
+	want := map[string]string{
+		"app.kubernetes.io/managed-by": "orthanc",
+		"orthanc.dev/run":              "abc123",
+		"orthanc.dev/owner":            "petebeegle-lab",
+		"orthanc.dev/repo":             "orthanc",
+		"orthanc.dev/issue":            "7",
+		"orthanc.dev/lane":             "building",
+	}
+	for k, v := range want {
+		if job.Labels[k] != v {
+			t.Errorf("job label %s = %q, want %q", k, job.Labels[k], v)
+		}
+		if job.Spec.Template.Labels[k] != v {
+			t.Errorf("pod label %s = %q, want %q", k, job.Spec.Template.Labels[k], v)
+		}
+	}
+	if secret.Labels["orthanc.dev/run"] != "abc123" || cm.Labels["orthanc.dev/run"] != "abc123" {
+		t.Error("the Secret and ConfigMap are not labelled with the run")
+	}
+	if len(job.Name) > 63 {
+		t.Errorf("job name %q is too long", job.Name)
+	}
+}
+
+func TestBuildPassesTheRunSettings(t *testing.T) {
+	job, _, cm := runner.Build(run(), opts())
+	env := map[string]string{}
+	for _, e := range container(t, job, "finish").Env {
+		env[e.Name] = e.Value
+	}
+	if env[agentrun.EnvRemote] != "https://github.com/petebeegle-lab/orthanc.git" ||
+		env[agentrun.EnvBranch] != "orthanc/7-add-thing" || env[agentrun.EnvBase] != "main" || env[agentrun.EnvPush] != "true" {
+		t.Errorf("finish env = %v", env)
+	}
+	claudeEnv := map[string]string{}
+	for _, e := range container(t, job, "claude").Env {
+		claudeEnv[e.Name] = e.Value
+	}
+	if claudeEnv[agentrun.EnvModel] != "claude-sonnet-5-5" {
+		t.Errorf("model = %q", claudeEnv[agentrun.EnvModel])
+	}
+	if cm.Data["prompt.md"] != "Build issue #7." || cm.Data["issue.md"] != "# Add thing" {
+		t.Errorf("context = %v", cm.Data)
+	}
+	if got := mounts(container(t, job, "claude"))["context"]; got != agentrun.ContextDir {
+		t.Errorf("claude mounts the context at %q", got)
+	}
+}
+
+type fakeTokens struct {
+	repo string
+	err  error
+}
+
+func (f *fakeTokens) RepoToken(_ context.Context, repo string) (string, time.Time, error) {
+	f.repo = repo
+	return "ghs_push", time.Now().Add(time.Hour), f.err
+}
+
+type fakeLogs struct{ text map[string]string }
+
+func (f fakeLogs) Logs(_ context.Context, _, pod, container string) (io.ReadCloser, error) {
+	return io.NopCloser(strings.NewReader(f.text[pod+"/"+container])), nil
+}
+
+func newLauncher(t *testing.T) (*runner.Launcher, *fake.Clientset, *fakeTokens) {
+	t.Helper()
+	kube := fake.NewClientset()
+	tokens := &fakeTokens{}
+	return &runner.Launcher{Kube: kube, Tokens: tokens, Logs: fakeLogs{}, Opts: opts()}, kube, tokens
+}
+
+func TestLaunchCreatesTheJobAndItsOwnedSecretAndContext(t *testing.T) {
+	l, kube, tokens := newLauncher(t)
+	ctx := context.Background()
+
+	r, err := l.Launch(ctx, run())
+	if err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	if tokens.repo != "petebeegle-lab/orthanc" {
+		t.Errorf("minted a token for %q", tokens.repo)
+	}
+	jobs, _ := kube.BatchV1().Jobs("orthanc").List(ctx, metav1.ListOptions{})
+	if len(jobs.Items) != 1 {
+		t.Fatalf("jobs = %d", len(jobs.Items))
+	}
+	job := jobs.Items[0]
+	if job.Spec.Suspend == nil || *job.Spec.Suspend {
+		t.Error("the Job is still suspended after launch")
+	}
+	secret, err := kube.CoreV1().Secrets("orthanc").Get(ctx, job.Name+"-push", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("push Secret: %v", err)
+	}
+	if string(secret.Data["token"]) != "ghs_push" {
+		t.Errorf("secret token = %q", secret.Data["token"])
+	}
+	cm, err := kube.CoreV1().ConfigMaps("orthanc").Get(ctx, job.Name+"-context", metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("context ConfigMap: %v", err)
+	}
+	for _, obj := range []metav1.Object{secret, cm} {
+		refs := obj.GetOwnerReferences()
+		if len(refs) != 1 || refs[0].Kind != "Job" || refs[0].Name != job.Name {
+			t.Errorf("%s owner refs = %+v, want the Job so it is deleted with it", obj.GetName(), refs)
+		}
+	}
+	if r.ID == "" || r.ID != job.Labels["orthanc.dev/run"] {
+		t.Errorf("run ID = %q", r.ID)
+	}
+}
+
+func TestLaunchAssignsAnIDWhenNoneIsGiven(t *testing.T) {
+	l, _, _ := newLauncher(t)
+	in := run()
+	in.ID = ""
+	r, err := l.Launch(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.ID) < 6 {
+		t.Errorf("ID = %q", r.ID)
+	}
+}
+
+func TestLaunchCreatesNothingWhenTheTokenFails(t *testing.T) {
+	l, kube, tokens := newLauncher(t)
+	tokens.err = errors.New("App suspended")
+
+	if _, err := l.Launch(context.Background(), run()); err == nil || !strings.Contains(err.Error(), "App suspended") {
+		t.Fatalf("Launch = %v", err)
+	}
+	jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
+	if len(jobs.Items) != 0 {
+		t.Error("a Job was created without a token")
+	}
+}
+
+func TestLaunchRefusesOversizedContext(t *testing.T) {
+	l, _, _ := newLauncher(t)
+	r := run()
+	r.Context = map[string]string{"pr.diff": strings.Repeat("x", 1<<20)}
+	if _, err := l.Launch(context.Background(), r); err == nil || !strings.Contains(err.Error(), "context") {
+		t.Errorf("Launch = %v, want an oversized-context error", err)
+	}
+}
+
+func setJobCondition(t *testing.T, kube *fake.Clientset, cond batchv1.JobConditionType, reason string) {
+	t.Helper()
+	ctx := context.Background()
+	jobs, _ := kube.BatchV1().Jobs("orthanc").List(ctx, metav1.ListOptions{})
+	job := jobs.Items[0]
+	job.Status.Conditions = append(job.Status.Conditions, batchv1.JobCondition{Type: cond, Status: corev1.ConditionTrue, Reason: reason})
+	if _, err := kube.BatchV1().Jobs("orthanc").UpdateStatus(ctx, &job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: job.Name + "-xyz", Namespace: "orthanc", Labels: map[string]string{"batch.kubernetes.io/job-name": job.Name}}}
+	if _, err := kube.CoreV1().Pods("orthanc").Create(ctx, pod, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGetReadsTheOutcomeOfAFinishedRun(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	r, _ := l.Launch(context.Background(), run())
+	setJobCondition(t, kube, batchv1.JobComplete, "")
+	want := agentrun.Outcome{Result: &agentrun.Result{Kind: agentrun.Summary, Body: "done"}, Pushed: true, Head: "abc"}
+	jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
+	l.Logs = fakeLogs{text: map[string]string{jobs.Items[0].Name + "-xyz/finish": "pushing\n" + want.Line() + "\n"}}
+
+	st, err := l.Get(context.Background(), r.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if st.Phase != runner.Succeeded || st.Outcome == nil || !st.Outcome.Pushed || st.Outcome.Result.Body != "done" {
+		t.Errorf("state = %+v", st)
+	}
+	if st.Issue != 7 || st.Repo != "petebeegle-lab/orthanc" || st.Lane != lane.Building {
+		t.Errorf("state lost the run: %+v", st)
+	}
+}
+
+func TestGetReportsAFailedRunWithItsReason(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	r, _ := l.Launch(context.Background(), run())
+	setJobCondition(t, kube, batchv1.JobFailed, "DeadlineExceeded")
+
+	st, err := l.Get(context.Background(), r.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if st.Phase != runner.Failed || !strings.Contains(st.Reason, "DeadlineExceeded") {
+		t.Errorf("state = %+v", st)
+	}
+}
+
+func TestGetOfARunningJob(t *testing.T) {
+	l, _, _ := newLauncher(t)
+	r, _ := l.Launch(context.Background(), run())
+	st, err := l.Get(context.Background(), r.ID)
+	if err != nil || st.Phase != runner.Running {
+		t.Errorf("state = %+v, %v; want running", st, err)
+	}
+}
+
+func TestGetOfAnUnknownRun(t *testing.T) {
+	l, _, _ := newLauncher(t)
+	if _, err := l.Get(context.Background(), "nope"); !errors.Is(err, runner.ErrNoRun) {
+		t.Errorf("Get = %v, want ErrNoRun", err)
+	}
+}
+
+func TestCancelDeletesTheJob(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	r, _ := l.Launch(context.Background(), run())
+	if err := l.Cancel(context.Background(), r.ID); err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
+	if len(jobs.Items) != 0 {
+		t.Error("the Job is still there")
+	}
+}
+
+func TestActiveListsUnfinishedRuns(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	ctx := context.Background()
+	first, _ := l.Launch(ctx, run())
+	setJobCondition(t, kube, batchv1.JobComplete, "")
+	second := run()
+	second.ID, second.Issue = "def456", 8
+	if _, err := l.Launch(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+
+	active, err := l.Active(ctx)
+	if err != nil {
+		t.Fatalf("Active: %v", err)
+	}
+	if len(active) != 1 || active[0].ID != "def456" || active[0].Issue != 8 {
+		t.Errorf("active = %+v, want only the unfinished run (not %s)", active, first.ID)
+	}
+}
