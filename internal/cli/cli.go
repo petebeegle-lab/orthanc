@@ -12,9 +12,15 @@ import (
 	"strconv"
 	"strings"
 
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/clientcmd"
+
 	"github.com/petebeegle-lab/orthanc/internal/config"
 	"github.com/petebeegle-lab/orthanc/internal/controller"
+	"github.com/petebeegle-lab/orthanc/internal/engine"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
+	"github.com/petebeegle-lab/orthanc/internal/runner"
 	"github.com/petebeegle-lab/orthanc/internal/setup"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
 	"github.com/petebeegle-lab/orthanc/internal/version"
@@ -116,7 +122,12 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read the App private key: %w", err)
 	}
+	kube, err := kubeClient()
+	if err != nil {
+		return err
+	}
 	clients := ownerClients{}
+	engines := map[string]*engine.Engine{}
 	for _, b := range cfg.Boards {
 		if _, ok := clients[b.Owner]; ok {
 			continue
@@ -125,15 +136,38 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
+		bot, err := c.BotIdentity(ctx)
+		if err != nil {
+			return err
+		}
 		clients[b.Owner] = c
+		engines[b.Owner] = &engine.Engine{
+			GitHub: c,
+			Runs: &runner.Launcher{Kube: kube, Tokens: c, Logs: runner.KubeLogs{Kube: kube}, Opts: runner.Options{
+				Namespace:         cfg.Agent.Namespace,
+				Image:             cfg.Agent.Image,
+				ClaudeTokenSecret: cfg.Agent.ClaudeTokenSecret,
+				Resources:         cfg.Agent.Resources,
+				GitName:           bot.Login,
+				GitEmail:          bot.Email,
+			}},
+			Trust: trust.New(cfg.Allowlist),
+			Self:  bot.Login,
+			Log:   log,
+		}
+		log.Info("acting as", "owner", b.Owner, "bot", bot.Login)
 	}
 
 	log.Info("starting", "version", version.Version, "boards", len(cfg.Boards), "poll_interval", cfg.PollInterval.String())
+	summary := controller.LogObserver{Log: log}
 	c := &controller.Controller{
-		Boards:   cfg.Boards,
-		GitHub:   clients,
-		Trust:    trust.New(cfg.Allowlist),
-		Observer: controller.LogObserver{Log: log},
+		Boards: cfg.Boards,
+		GitHub: clients,
+		Trust:  trust.New(cfg.Allowlist),
+		Observer: controller.ObserverFunc(func(ctx context.Context, b config.Board, board gh.Board, views []controller.View) {
+			summary.Observe(ctx, b, board, views)
+			engines[b.Owner].Observe(ctx, b, board, views)
+		}),
 		Log:      log,
 		Interval: cfg.PollInterval,
 	}
@@ -142,6 +176,19 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	log.Info("stopped")
 	return nil
+}
+
+// kubeClient connects in-cluster, or through KUBECONFIG when run elsewhere.
+func kubeClient() (kubernetes.Interface, error) {
+	rc, err := rest.InClusterConfig()
+	if err != nil {
+		rules := clientcmd.NewDefaultClientConfigLoadingRules()
+		rc, err = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(rules, &clientcmd.ConfigOverrides{}).ClientConfig()
+		if err != nil {
+			return nil, fmt.Errorf("no Kubernetes config (not in a cluster, and KUBECONFIG gave none): %w", err)
+		}
+	}
+	return kubernetes.NewForConfig(rc)
 }
 
 // ownerClients routes each call to the App installation of the owner it

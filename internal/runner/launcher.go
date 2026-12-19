@@ -69,6 +69,7 @@ type State struct {
 	Repo    string
 	Issue   int
 	Lane    lane.Lane
+	Branch  string
 	Phase   Phase
 	Created time.Time
 	Outcome *agentrun.Outcome // set once the run has finished, if it printed one
@@ -156,18 +157,32 @@ func (l *Launcher) Cancel(ctx context.Context, id string) error {
 	return l.Kube.BatchV1().Jobs(l.Opts.Namespace).Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: ptr(metav1.DeletePropagationBackground)})
 }
 
-// Active lists the runs that have not finished. The list comes from the
-// cluster, not memory, so it survives a controller restart.
-func (l *Launcher) Active(ctx context.Context) ([]State, error) {
+// All lists every run that still has a Job, finished or not, without reading
+// outcomes. The list comes from the cluster, not memory, so it survives a
+// controller restart.
+func (l *Launcher) All(ctx context.Context) ([]State, error) {
 	list, err := l.Kube.BatchV1().Jobs(l.Opts.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labels.Set{LabelManagedBy: managedBy}.String(),
 	})
 	if err != nil {
 		return nil, err
 	}
-	var out []State
+	out := make([]State, 0, len(list.Items))
 	for i := range list.Items {
-		if st := stateOf(&list.Items[i]); !st.Done() {
+		out = append(out, stateOf(&list.Items[i]))
+	}
+	return out, nil
+}
+
+// Active lists the runs that have not finished.
+func (l *Launcher) Active(ctx context.Context) ([]State, error) {
+	all, err := l.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []State
+	for _, st := range all {
+		if !st.Done() {
 			out = append(out, st)
 		}
 	}
@@ -220,6 +235,7 @@ func stateOf(job *batchv1.Job) State {
 		Repo:    job.Labels[LabelOwner] + "/" + job.Labels[LabelRepo],
 		Issue:   issue,
 		Lane:    lane.Lane(job.Annotations[annotationLane]),
+		Branch:  job.Annotations[annotationBranch],
 		Phase:   Running,
 		Created: job.CreationTimestamp.Time,
 	}

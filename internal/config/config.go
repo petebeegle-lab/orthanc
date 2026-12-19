@@ -10,6 +10,9 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // MinPollInterval keeps polling well inside GitHub's rate limits.
@@ -24,6 +27,23 @@ type Config struct {
 	PollInterval   time.Duration
 	Allowlist      []string
 	Boards         []Board
+	Agent          Agent
+}
+
+// Agent is how agent Jobs run.
+type Agent struct {
+	Namespace         string // where Jobs are created; the controller's own namespace
+	Image             string
+	ClaudeTokenSecret string // Secret with the Claude OAuth token under key "token"
+	Resources         corev1.ResourceRequirements
+}
+
+type agentFile struct {
+	Namespace         string `json:"namespace"`
+	Image             string `json:"image"`
+	ClaudeTokenSecret string `json:"claudeTokenSecret"`
+	CPU               string `json:"cpu"`
+	Memory            string `json:"memory"`
 }
 
 // Board is one Projects board and the repositories whose issues it holds.
@@ -36,11 +56,12 @@ type Board struct {
 }
 
 type file struct {
-	AppID          int64    `json:"appID"`
-	PrivateKeyPath string   `json:"privateKeyPath"`
-	PollInterval   string   `json:"pollInterval"`
-	Allowlist      []string `json:"allowlist"`
-	Boards         []Board  `json:"boards"`
+	AppID          int64     `json:"appID"`
+	PrivateKeyPath string    `json:"privateKeyPath"`
+	PollInterval   string    `json:"pollInterval"`
+	Allowlist      []string  `json:"allowlist"`
+	Boards         []Board   `json:"boards"`
+	Agent          agentFile `json:"agent"`
 }
 
 // Load reads and validates the config file at path.
@@ -114,8 +135,44 @@ func Parse(r io.Reader) (Config, error) {
 			}
 		}
 	}
+	agent, agentErrs := parseAgent(f.Agent)
+	c.Agent = agent
+	errs = append(errs, agentErrs...)
 	if err := errors.Join(errs...); err != nil {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// parseAgent validates the agent settings. CPU and memory default to 2 CPUs
+// and 4Gi; the memory request equals the limit so a run is never evicted for
+// memory it was promised.
+func parseAgent(a agentFile) (Agent, []error) {
+	out := Agent{Namespace: a.Namespace, Image: a.Image, ClaudeTokenSecret: a.ClaudeTokenSecret}
+	var errs []error
+	for name, v := range map[string]string{"agent.namespace": a.Namespace, "agent.image": a.Image, "agent.claudeTokenSecret": a.ClaudeTokenSecret} {
+		if v == "" {
+			errs = append(errs, fmt.Errorf("%s is required", name))
+		}
+	}
+	cpu, mem := a.CPU, a.Memory
+	if cpu == "" {
+		cpu = "2"
+	}
+	if mem == "" {
+		mem = "4Gi"
+	}
+	cpuQ, err := resource.ParseQuantity(cpu)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("agent.cpu %q: %w", cpu, err))
+	}
+	memQ, err := resource.ParseQuantity(mem)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("agent.memory %q: %w", mem, err))
+	}
+	out.Resources = corev1.ResourceRequirements{
+		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("500m"), corev1.ResourceMemory: memQ},
+		Limits:   corev1.ResourceList{corev1.ResourceCPU: cpuQ, corev1.ResourceMemory: memQ},
+	}
+	return out, errs
 }

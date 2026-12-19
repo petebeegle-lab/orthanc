@@ -1,0 +1,91 @@
+package gh
+
+import (
+	"context"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// CreateComment adds a comment to an issue or pull request and returns its ID.
+func (c *Client) CreateComment(ctx context.Context, repo string, number int, body string) (int64, error) {
+	var resp struct {
+		ID int64 `json:"id"`
+	}
+	path := "/repos/" + repo + "/issues/" + strconv.Itoa(number) + "/comments"
+	if _, err := c.rest(ctx, "POST", path, map[string]string{"body": body}, &resp); err != nil {
+		return 0, err
+	}
+	return resp.ID, nil
+}
+
+// UpdateComment replaces a comment's body.
+func (c *Client) UpdateComment(ctx context.Context, repo string, id int64, body string) error {
+	path := "/repos/" + repo + "/issues/comments/" + strconv.FormatInt(id, 10)
+	_, err := c.rest(ctx, "PATCH", path, map[string]string{"body": body}, nil)
+	return err
+}
+
+// DefaultBranch returns a repository's default branch.
+func (c *Client) DefaultBranch(ctx context.Context, repo string) (string, error) {
+	var resp struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+	if _, err := c.rest(ctx, "GET", "/repos/"+repo, nil, &resp); err != nil {
+		return "", err
+	}
+	return resp.DefaultBranch, nil
+}
+
+// PR is a pull request.
+type PR struct {
+	Number int
+	State  string // open or closed
+	Merged bool
+	URL    string
+}
+
+type prJSON struct {
+	Number   int        `json:"number"`
+	State    string     `json:"state"`
+	MergedAt *time.Time `json:"merged_at"`
+	HTMLURL  string     `json:"html_url"`
+}
+
+func (p prJSON) pr() PR {
+	return PR{Number: p.Number, State: p.State, Merged: p.MergedAt != nil, URL: p.HTMLURL}
+}
+
+// FindPR returns the newest pull request from branch head in repo (its own
+// owner), open or closed, or nil when there is none.
+func (c *Client) FindPR(ctx context.Context, repo, head string) (*PR, error) {
+	owner, _, _ := strings.Cut(repo, "/")
+	q := url.Values{"head": {owner + ":" + head}, "state": {"all"}, "per_page": {"10"}}
+	var resp []prJSON
+	if _, err := c.rest(ctx, "GET", "/repos/"+repo+"/pulls?"+q.Encode(), nil, &resp); err != nil {
+		return nil, err
+	}
+	if len(resp) == 0 {
+		return nil, nil
+	}
+	pr := resp[0].pr()
+	return &pr, nil
+}
+
+// NewPR is a pull request to open.
+type NewPR struct {
+	Title string `json:"title"`
+	Head  string `json:"head"`
+	Base  string `json:"base"`
+	Body  string `json:"body"`
+}
+
+// CreatePR opens a pull request.
+func (c *Client) CreatePR(ctx context.Context, repo string, p NewPR) (PR, error) {
+	var resp prJSON
+	if _, err := c.rest(ctx, "POST", "/repos/"+repo+"/pulls", p, &resp); err != nil {
+		return PR{}, err
+	}
+	return resp.pr(), nil
+}

@@ -24,14 +24,15 @@ const DefaultDeadline = 50 * time.Minute
 
 // Labels on every object of a run.
 const (
-	LabelManagedBy = "app.kubernetes.io/managed-by"
-	LabelRun       = "orthanc.dev/run"
-	LabelOwner     = "orthanc.dev/owner"
-	LabelRepo      = "orthanc.dev/repo"
-	LabelIssue     = "orthanc.dev/issue"
-	LabelLane      = "orthanc.dev/lane"
-	managedBy      = "orthanc"
-	annotationLane = "orthanc.dev/lane-name"
+	LabelManagedBy   = "app.kubernetes.io/managed-by"
+	LabelRun         = "orthanc.dev/run"
+	LabelOwner       = "orthanc.dev/owner"
+	LabelRepo        = "orthanc.dev/repo"
+	LabelIssue       = "orthanc.dev/issue"
+	LabelLane        = "orthanc.dev/lane"
+	managedBy        = "orthanc"
+	annotationLane   = "orthanc.dev/lane-name"
+	annotationBranch = "orthanc.dev/branch"
 )
 
 // Options are the settings shared by every run, from the Helm values.
@@ -89,7 +90,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		LabelLane:      laneLabel(r.Lane),
 	}
 	meta := func(n string) metav1.ObjectMeta {
-		return metav1.ObjectMeta{Name: n, Namespace: o.Namespace, Labels: labels, Annotations: map[string]string{annotationLane: string(r.Lane)}}
+		return metav1.ObjectMeta{Name: n, Namespace: o.Namespace, Labels: labels, Annotations: map[string]string{
+			annotationLane: string(r.Lane), annotationBranch: r.Branch,
+		}}
 	}
 
 	secret := &corev1.Secret{ObjectMeta: meta(name + "-push"), Type: corev1.SecretTypeOpaque, Data: map[string][]byte{tokenKey: nil}}
