@@ -6,7 +6,20 @@
       "package-name": "orthanc",
       "bump-minor-pre-major": true,
       "bump-patch-for-minor-pre-major": false,
-      "include-v-in-tag": true
+      "include-v-in-tag": true,
+      "initial-version": "0.1.0",
+      "extra-files": [
+        {
+          "type": "yaml",
+          "path": "charts/orthanc/Chart.yaml",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "yaml",
+          "path": "charts/orthanc/Chart.yaml",
+          "jsonpath": "$.appVersion"
+        }
+      ]
     }
   }
 }

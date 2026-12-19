@@ -59,3 +59,11 @@ jobs:
             --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" .
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
+      - name: Publish the Helm chart
+        env:
+          VERSION: ${{ needs.release-please.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          helm package charts/orthanc --version "$VERSION" --app-version "$VERSION" --destination dist
+          helm push "dist/orthanc-$VERSION.tgz" oci://ghcr.io/petebeegle-lab/charts

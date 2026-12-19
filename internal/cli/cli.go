@@ -147,6 +147,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 				Namespace:         cfg.Agent.Namespace,
 				Image:             cfg.Agent.Image,
 				ClaudeTokenSecret: cfg.Agent.ClaudeTokenSecret,
+				ClaudeTokenKey:    cfg.Agent.ClaudeTokenKey,
 				Resources:         cfg.Agent.Resources,
 				GitName:           bot.Login,
 				GitEmail:          bot.Email,

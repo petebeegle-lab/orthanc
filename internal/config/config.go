@@ -34,7 +34,8 @@ type Config struct {
 type Agent struct {
 	Namespace         string // where Jobs are created; the controller's own namespace
 	Image             string
-	ClaudeTokenSecret string // Secret with the Claude OAuth token under key "token"
+	ClaudeTokenSecret string // Secret with the Claude OAuth token
+	ClaudeTokenKey    string // its key; default "token"
 	Resources         corev1.ResourceRequirements
 }
 
@@ -42,6 +43,7 @@ type agentFile struct {
 	Namespace         string `json:"namespace"`
 	Image             string `json:"image"`
 	ClaudeTokenSecret string `json:"claudeTokenSecret"`
+	ClaudeTokenKey    string `json:"claudeTokenKey"`
 	CPU               string `json:"cpu"`
 	Memory            string `json:"memory"`
 }
@@ -148,7 +150,10 @@ func Parse(r io.Reader) (Config, error) {
 // and 4Gi; the memory request equals the limit so a run is never evicted for
 // memory it was promised.
 func parseAgent(a agentFile) (Agent, []error) {
-	out := Agent{Namespace: a.Namespace, Image: a.Image, ClaudeTokenSecret: a.ClaudeTokenSecret}
+	out := Agent{Namespace: a.Namespace, Image: a.Image, ClaudeTokenSecret: a.ClaudeTokenSecret, ClaudeTokenKey: a.ClaudeTokenKey}
+	if out.ClaudeTokenKey == "" {
+		out.ClaudeTokenKey = "token"
+	}
 	var errs []error
 	for name, v := range map[string]string{"agent.namespace": a.Namespace, "agent.image": a.Image, "agent.claudeTokenSecret": a.ClaudeTokenSecret} {
 		if v == "" {

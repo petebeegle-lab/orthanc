@@ -38,7 +38,7 @@ func TestParseValid(t *testing.T) {
 		t.Errorf("Boards = %+v", c.Boards)
 	}
 	a := c.Agent
-	if a.Namespace != "orthanc" || a.Image != "ghcr.io/petebeegle-lab/orthanc-agent:0.1.0" || a.ClaudeTokenSecret != "orthanc-claude-token" {
+	if a.Namespace != "orthanc" || a.Image != "ghcr.io/petebeegle-lab/orthanc-agent:0.1.0" || a.ClaudeTokenSecret != "orthanc-claude-token" || a.ClaudeTokenKey != "token" {
 		t.Errorf("Agent = %+v", a)
 	}
 	if a.Resources.Limits.Cpu().String() != "2" || a.Resources.Limits.Memory().String() != "4Gi" {

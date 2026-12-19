@@ -1,0 +1,62 @@
+# The controller image. The tag defaults to the chart's appVersion; a digest,
+# when set, pins it.
+image:
+  repository: ghcr.io/petebeegle-lab/orthanc
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# The agent image each run uses.
+agent:
+  image:
+    repository: ghcr.io/petebeegle-lab/orthanc-agent
+    tag: ""
+    digest: ""
+  # Limits for the step that runs Claude; its memory request equals the limit.
+  cpu: "2"
+  memory: 4Gi
+
+github:
+  # The GitHub App's numeric ID (required).
+  appID: 0
+  # The Secret holding the App's private key (PEM).
+  appKeySecret:
+    name: orthanc-github-app
+    key: private-key
+
+claude:
+  # The Secret holding the Claude Code OAuth token from `claude setup-token`.
+  tokenSecret:
+    name: orthanc-claude-token
+    key: token
+
+# GitHub users whose words and card moves orthanc acts on (required).
+allowlist: []
+
+# The boards to watch (required). Each holds exactly one repository for now:
+#   - owner: petebeegle-lab
+#     project: 1
+#     repos: [orthanc]
+boards: []
+
+pollInterval: 45s
+logLevel: info
+
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+networkPolicy:
+  # Default-deny CiliumNetworkPolicies for the controller and the agents.
+  enabled: true
+  # Hosts agents may reach on 443, besides GitHub and the Claude API.
+  agentFQDNs:
+    - proxy.golang.org
+    - sum.golang.org
+    - storage.googleapis.com
+    - ghcr.io
+    - cgr.dev
+  extraAgentFQDNs: []

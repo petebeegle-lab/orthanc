@@ -216,9 +216,13 @@ in code, issues or logs.
 ## Releases come from release-please
 
 - Commit messages follow Conventional Commits. release-please keeps a release
-  PR open on `main`. Merging it tags `vX.Y.Z` and publishes
-  `ghcr.io/petebeegle-lab/orthanc:X.Y.Z` (and `:latest`) with ko. Homelab pins
-  an exact version.
+  PR open on `main`. Merging it tags `vX.Y.Z` and publishes, all at version
+  `X.Y.Z`:
+  - the controller image, `ghcr.io/petebeegle-lab/orthanc` (built with ko);
+  - the agent image, `ghcr.io/petebeegle-lab/orthanc-agent`;
+  - the chart, `oci://ghcr.io/petebeegle-lab/charts/orthanc`.
+  release-please keeps the chart's `version` and `appVersion` in step with the
+  release. Homelab pins an exact chart version.
 - The release PR is opened by GitHub Actions. PRs opened with a workflow's
   token don't trigger other workflows, so it never gets the `check` run, and
   the human merges it with admin bypass. It only changes the changelog and
