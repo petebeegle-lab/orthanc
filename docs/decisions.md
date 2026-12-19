@@ -13,6 +13,10 @@ these come from is in issue #1.
   the lane an issue was blocked from, and similar bookkeeping live in hidden
   HTML-comment markers on the issue. A restarted controller rebuilds its view
   from these.
+- A finished run's Job is the record that its result still needs handling.
+  The engine posts the result first, then moves the card, and deletes the Job
+  last. If any step fails, the Job remains and the next poll repeats the steps.
+  Each comment carries its run ID, so a repeated post is skipped.
 - Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
   which reach Loki. Metrics go to Prometheus. Each orthanc comment links to its
   run in Grafana.

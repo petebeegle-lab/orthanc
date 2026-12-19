@@ -1,0 +1,191 @@
+// Package engine is the lane engine: after every poll it compares each card
+// with its issue's run, decides what should happen, and does it. It keeps no
+// state of its own. The board, the issue and the run's Job are the whole
+// truth, so a restarted controller carries on where the last one stopped.
+package engine
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/runner"
+)
+
+// Mover is who made a card's latest move on the board.
+type Mover int
+
+// The movers.
+const (
+	Nobody   Mover = iota // no recorded move
+	Human                 // an allowlisted person
+	Self                  // orthanc's own App
+	Stranger              // anyone else
+)
+
+func (m Mover) String() string {
+	return [...]string{"nobody", "human", "self", "stranger"}[m]
+}
+
+// MoverOf classifies a move's actor. GraphQL names bots without the "[bot]"
+// suffix that REST uses, so both forms count as self.
+func MoverOf(actor string, moved bool, self string, allowed func(string) bool) Mover {
+	switch {
+	case !moved || actor == "":
+		return Nobody
+	case strings.EqualFold(strings.TrimSuffix(actor, "[bot]"), strings.TrimSuffix(self, "[bot]")):
+		return Self
+	case allowed(actor):
+		return Human
+	default:
+		return Stranger
+	}
+}
+
+// Input is everything Decide looks at for one card.
+type Input struct {
+	Lane   lane.Lane
+	Closed bool
+	Mover  Mover
+	Run    *runner.State // the issue's run, if it has a Job; nil otherwise
+}
+
+// ActionKind is one step the engine takes.
+type ActionKind int
+
+// The steps.
+const (
+	Launch    ActionKind = iota // start a run for Lane
+	Move                        // move the card to Lane
+	Post                        // write a comment or PR; see PostKind
+	CancelRun                   // stop a running Job
+	DeleteRun                   // remove a finished Job once its result is handled
+)
+
+// PostKind is what a Post writes.
+type PostKind int
+
+// The posts.
+const (
+	PostPlan      PostKind = iota // create or update the plan comment
+	PostQuestion                  // the agent's question
+	PostPR                        // open the PR, or comment the summary on it
+	PostNoChanges                 // a build that committed nothing
+	PostFailure                   // why the run failed
+	PostLate                      // a result that arrived after the human moved the card
+	PostCancelled                 // a run stopped because the card moved
+)
+
+// Action is one step, with its argument.
+type Action struct {
+	Kind ActionKind
+	Lane lane.Lane
+	Post PostKind
+}
+
+func (a Action) String() string {
+	switch a.Kind {
+	case Launch:
+		return "launch(" + string(a.Lane) + ")"
+	case Move:
+		return "move(" + string(a.Lane) + ")"
+	case Post:
+		return fmt.Sprintf("post(%d)", a.Post)
+	case CancelRun:
+		return "cancel"
+	default:
+		return "delete"
+	}
+}
+
+// Decide returns the steps for one card, in order. Posts come before moves:
+// if a move fails, the run's Job is still there, so the next poll repeats the
+// post (idempotently) and retries the move. A run's Job is deleted last, once
+// its result is fully handled.
+func Decide(in Input) []Action {
+	if in.Closed {
+		var out []Action
+		if in.Run != nil {
+			if in.Run.Done() {
+				out = append(out, Action{Kind: DeleteRun})
+			} else {
+				out = append(out, Action{Kind: CancelRun})
+			}
+		}
+		if in.Lane != lane.Done {
+			out = append(out, Action{Kind: Move, Lane: lane.Done})
+		}
+		return out
+	}
+
+	if r := in.Run; r != nil {
+		if !r.Done() {
+			if in.Lane != r.Lane {
+				// The human's move wins: stop the run.
+				return []Action{{Kind: CancelRun}, {Kind: Post, Post: PostCancelled}}
+			}
+			return nil
+		}
+		if in.Lane != r.Lane {
+			// Moved while the run was finishing: report, don't move.
+			return []Action{{Kind: Post, Post: PostLate}, {Kind: DeleteRun}}
+		}
+		post, to := resultOf(r)
+		return []Action{{Kind: Post, Post: post}, {Kind: Move, Lane: to}, {Kind: DeleteRun}}
+	}
+
+	switch {
+	case in.Lane == lane.Ready && in.Mover == Human:
+		return []Action{{Kind: Move, Lane: lane.Planning}, {Kind: Launch, Lane: lane.Planning}}
+	case in.Lane.IsAgent() && (in.Mover == Human || in.Mover == Self):
+		return []Action{{Kind: Launch, Lane: in.Lane}}
+	}
+	return nil
+}
+
+// resultOf maps a finished run to what to post and where the card goes.
+func resultOf(r *runner.State) (PostKind, lane.Lane) {
+	o := r.Outcome
+	if r.Phase == runner.Failed || o == nil || o.Result == nil || o.Error != "" {
+		return PostFailure, lane.Blocked
+	}
+	if o.Result.Kind == agentrun.Question {
+		return PostQuestion, lane.Blocked
+	}
+	if r.Lane == lane.Planning {
+		return PostPlan, lane.PlanReview
+	}
+	if o.Pushed {
+		return PostPR, lane.PRReview
+	}
+	return PostNoChanges, lane.Blocked
+}
+
+// BranchName is the branch a run on issue n works on.
+func BranchName(n int, title string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(title) {
+		ok := (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9')
+		switch {
+		case ok:
+			b.WriteRune(r)
+			dash = false
+		case !dash && b.Len() > 0:
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	slug := strings.Trim(b.String(), "-")
+	if len(slug) > 40 {
+		slug = slug[:40]
+		if i := strings.LastIndexByte(slug, '-'); i > 0 {
+			slug = slug[:i] // end on a whole word
+		}
+	}
+	if slug == "" {
+		return fmt.Sprintf("orthanc/%d", n)
+	}
+	return fmt.Sprintf("orthanc/%d-%s", n, slug)
+}

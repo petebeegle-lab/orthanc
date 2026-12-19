@@ -344,7 +344,7 @@ func TestGetReadsTheOutcomeOfAFinishedRun(t *testing.T) {
 	if st.Phase != runner.Succeeded || st.Outcome == nil || !st.Outcome.Pushed || st.Outcome.Result.Body != "done" {
 		t.Errorf("state = %+v", st)
 	}
-	if st.Issue != 7 || st.Repo != "petebeegle-lab/orthanc" || st.Lane != lane.Building {
+	if st.Issue != 7 || st.Repo != "petebeegle-lab/orthanc" || st.Lane != lane.Building || st.Branch != "orthanc/7-add-thing" {
 		t.Errorf("state lost the run: %+v", st)
 	}
 }
@@ -408,5 +408,35 @@ func TestActiveListsUnfinishedRuns(t *testing.T) {
 	}
 	if len(active) != 1 || active[0].ID != "def456" || active[0].Issue != 8 {
 		t.Errorf("active = %+v, want only the unfinished run (not %s)", active, first.ID)
+	}
+}
+
+func TestAllListsFinishedAndUnfinishedRuns(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	ctx := context.Background()
+	if _, err := l.Launch(ctx, run()); err != nil {
+		t.Fatal(err)
+	}
+	setJobCondition(t, kube, batchv1.JobComplete, "")
+	second := run()
+	second.ID, second.Issue = "def456", 8
+	if _, err := l.Launch(ctx, second); err != nil {
+		t.Fatal(err)
+	}
+
+	all, err := l.All(ctx)
+	if err != nil {
+		t.Fatalf("All: %v", err)
+	}
+	if len(all) != 2 {
+		t.Fatalf("All = %+v, want both runs", all)
+	}
+	for _, st := range all {
+		if st.Issue == 7 && st.Phase != runner.Succeeded {
+			t.Errorf("issue 7 = %v, want succeeded", st.Phase)
+		}
+		if st.Issue == 8 && st.Done() {
+			t.Errorf("issue 8 = %v, want unfinished", st.Phase)
+		}
 	}
 }

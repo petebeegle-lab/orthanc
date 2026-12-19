@@ -13,7 +13,14 @@ const valid = `{
   "privateKeyPath": "/var/run/orthanc/app-key.pem",
   "pollInterval": "45s",
   "allowlist": ["petebeegle"],
-  "boards": [{"owner": "petebeegle-lab", "project": 1, "repos": ["orthanc"]}]
+  "boards": [{"owner": "petebeegle-lab", "project": 1, "repos": ["orthanc"]}],
+  "agent": {
+    "namespace": "orthanc",
+    "image": "ghcr.io/petebeegle-lab/orthanc-agent:0.1.0",
+    "claudeTokenSecret": "orthanc-claude-token",
+    "cpu": "2",
+    "memory": "4Gi"
+  }
 }`
 
 func TestParseValid(t *testing.T) {
@@ -29,6 +36,29 @@ func TestParseValid(t *testing.T) {
 	}
 	if len(c.Boards) != 1 || c.Boards[0].Owner != "petebeegle-lab" || c.Boards[0].Project != 1 || c.Boards[0].Repos[0] != "orthanc" {
 		t.Errorf("Boards = %+v", c.Boards)
+	}
+	a := c.Agent
+	if a.Namespace != "orthanc" || a.Image != "ghcr.io/petebeegle-lab/orthanc-agent:0.1.0" || a.ClaudeTokenSecret != "orthanc-claude-token" {
+		t.Errorf("Agent = %+v", a)
+	}
+	if a.Resources.Limits.Cpu().String() != "2" || a.Resources.Limits.Memory().String() != "4Gi" {
+		t.Errorf("Agent limits = %v", a.Resources.Limits)
+	}
+	if a.Resources.Requests.Memory().String() != "4Gi" {
+		t.Errorf("Agent memory request = %v, want it equal to the limit", a.Resources.Requests.Memory())
+	}
+}
+
+func TestAgentResourcesDefault(t *testing.T) {
+	in := strings.Replace(valid, `,
+    "cpu": "2",
+    "memory": "4Gi"`, "", 1)
+	c, err := config.Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.Agent.Resources.Limits.Cpu().String() != "2" || c.Agent.Resources.Limits.Memory().String() != "4Gi" {
+		t.Errorf("default limits = %v", c.Agent.Resources.Limits)
 	}
 }
 
@@ -56,6 +86,10 @@ func TestParseRejects(t *testing.T) {
 		"bad duration":       {`"45s"`, `"soon"`, "pollInterval"},
 		"misspelt field":     {`"pollInterval": "45s"`, `"pollIntervall": "45s"`, "pollIntervall"},
 		"repo with owner":    {`"repos": ["orthanc"]`, `"repos": ["petebeegle-lab/orthanc"]`, "repo name"},
+		"no agent namespace": {`"namespace": "orthanc"`, `"namespace": ""`, "agent.namespace"},
+		"no agent image":     {`"image": "ghcr.io/petebeegle-lab/orthanc-agent:0.1.0"`, `"image": ""`, "agent.image"},
+		"no claude secret":   {`"claudeTokenSecret": "orthanc-claude-token"`, `"claudeTokenSecret": ""`, "agent.claudeTokenSecret"},
+		"bad cpu":            {`"cpu": "2"`, `"cpu": "lots"`, "agent.cpu"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
