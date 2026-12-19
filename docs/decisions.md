@@ -53,7 +53,7 @@ interface so webhooks can be added later.
 ## orthanc is a GitHub App in an organization
 
 - orthanc acts as its own App (`orthanc[bot]`). Repositories and boards live in
-  the `petebeegle-labs` organization.
+  the `petebeegle-lab` organization.
 
 **Why.** The App's pull requests are authored by the bot, so the human can
 approve them and branch protection's review requirement holds. GitHub Apps
@@ -71,22 +71,28 @@ account.
   service-account token, runs as non-root under resource limits, and sits
   behind a default-deny egress policy. The policy allows only DNS, GitHub,
   `api.anthropic.com`, the Go module proxy and GHCR.
-- Before the run, the controller writes the issue, its comments, the plan, the
-  PR diff and the review threads into the workspace. The agent edits and
-  commits, and the Job pushes its branch with a short-lived installation token
-  for that one repository. Then the agent writes a result file: a summary, a
-  plan or a question. The controller posts the result, opens or updates the PR
-  (`orthanc/<issue>-<slug>`, `Closes #N`), and moves the card.
+- The Job's pod runs its steps in order, and only the last one holds a token:
+  1. Clone the repository and write the context: the issue, its comments, the
+     plan, the PR diff and the review threads.
+  2. Run Claude. The agent edits, commits, and writes a result file: a
+     summary, a plan or a question. It never holds a GitHub token.
+  3. Push. This container alone gets an installation token for that one
+     repository. It pushes exactly `HEAD:refs/heads/orthanc/<issue>-<slug>`,
+     a branch name the controller chose, with git hooks disabled.
+- Then the controller posts the result, opens or updates the PR
+  (`Closes #N`), and moves the card.
 - Claude Code runs with permission prompts off. The pod is the fence.
 - A run is capped at 50 minutes, under the one-hour life of an installation
   token.
 
 **Why.** Each run gets a fresh workspace, and a crashed agent can't take the
-controller down. An agent misled by text in an issue can change only its own
-branch: it can't move cards, post comments, or reach other repositories.
+controller down. An agent misled by text in an issue can change only what
+lands on its own branch: it can't push elsewhere, move cards, post comments,
+or reach other repositories. Branch protection alone would not stop a push to
+another branch, but keeping the token away from the agent does.
 
-**Rules out.** Running agents inside the controller pod, and giving agents a
-GitHub token with any reach beyond the push.
+**Rules out.** Running agents inside the controller pod, and handing any
+GitHub token to the container Claude runs in.
 
 ## Claude Code headless, on a subscription token
 
@@ -173,3 +179,21 @@ to orthanc are proven in development first, from an issue in Ready to a merged
 PR.
 
 **Rules out.** Pointing development at a production board, even to read it.
+
+## orthanc is public
+
+- The repository, its images and its chart are public. `main` is protected: it
+  takes changes only through a pull request with one approval, force pushes
+  and deletion are blocked, and the CI check is required once it exists. Admin
+  bypass stays on, so the human can merge pull requests they wrote themselves.
+  orthanc's own pull requests come from the App, which can't bypass anything.
+- CI runs only on GitHub-hosted runners.
+
+**Why.** GitHub's free plan protects branches only in public repositories.
+Nothing secret lives in the repository, since secrets are in 1Password. Public
+images also let homelab pull them without a pull secret. Strangers' issues and
+comments are already ignored by the allowlist.
+
+**Rules out.** Self-hosted runners for this repository: a pull request from a
+fork could run code on them. Also rules out secrets or homelab-private details
+in code, issues or logs.

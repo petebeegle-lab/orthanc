@@ -18,9 +18,10 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 - **GitHub is the only state.** After a restart, the controller rebuilds
   everything from the board, the issues, and orthanc's marker comments. It has
   no database and keeps no files.
-- **Agents only change code.** The agent Job edits, commits and pushes its
-  branch, then writes a result file. The controller does all other GitHub
-  writes: comments, pull requests, card moves.
+- **Agents only change code.** The agent edits, commits and writes a result
+  file. It never holds a GitHub token. A separate push step pushes the one
+  branch the controller named. The controller does all other GitHub writes:
+  comments, pull requests, card moves.
 - **The human's move wins.** If a card moved while a run was going, the run's
   result becomes a comment and the card stays where the human put it.
 - **Only allowlisted authors reach an agent.** Text from anyone else never
