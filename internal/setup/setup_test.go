@@ -11,10 +11,9 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/setup"
 )
 
-// fakeGitHub is an in-memory board and label set.
+// fakeGitHub is an in-memory set of boards.
 type fakeGitHub struct {
 	boards       map[int]*gh.Board
-	labels       []gh.Label
 	nextNumber   int
 	writes       []string
 	setOptionErr error
@@ -63,14 +62,6 @@ func (f *fakeGitHub) SetStatusOptions(_ context.Context, _ string, opts []gh.Opt
 	return nil
 }
 
-func (f *fakeGitHub) Labels(context.Context, string) ([]gh.Label, error) { return f.labels, nil }
-
-func (f *fakeGitHub) CreateLabel(_ context.Context, _ string, l gh.Label) error {
-	f.labels = append(f.labels, l)
-	f.writes = append(f.writes, "label "+l.Name)
-	return nil
-}
-
 func optionNames(opts []gh.Option) []string {
 	var n []string
 	for _, o := range opts {
@@ -97,8 +88,10 @@ func TestRunCreatesABoardWithExactlyTheLanes(t *testing.T) {
 	if f.boards[1].Status.Options[7].ID != "d" {
 		t.Errorf("Done kept ID %q, want the existing option's ID", f.boards[1].Status.Options[7].ID)
 	}
-	if len(f.labels) != 3 {
-		t.Errorf("labels = %v, want orthanc:paused, model:opus, model:sonnet", f.labels)
+	for _, w := range f.writes {
+		if strings.HasPrefix(w, "label") {
+			t.Errorf("wrote %q, want no label writes", w)
+		}
 	}
 }
 
@@ -117,7 +110,7 @@ func TestRunIsIdempotent(t *testing.T) {
 	if len(f.writes) != 0 {
 		t.Errorf("second run wrote %v, want nothing", f.writes)
 	}
-	if res.Created || len(res.AddedLanes) != 0 || len(res.AddedLabels) != 0 {
+	if res.Created || len(res.AddedLanes) != 0 {
 		t.Errorf("result = %+v, want no changes", res)
 	}
 }
@@ -127,7 +120,6 @@ func TestRunOnAnExistingBoardKeepsExtraOptions(t *testing.T) {
 	f.boards[5] = &gh.Board{ID: "PVT", Status: gh.StatusField{ID: "F", Options: []gh.Option{
 		{ID: "x", Name: "Someday", Color: "GRAY"}, {ID: "r", Name: "Ready", Color: "RED", Description: "mine"},
 	}}}
-	f.labels = []gh.Label{{Name: "ORTHANC:PAUSED"}} // label names are case-insensitive
 
 	res, err := setup.Run(context.Background(), f, "petebeegle-lab", "orthanc", 5)
 	if err != nil {
@@ -142,9 +134,6 @@ func TestRunOnAnExistingBoardKeepsExtraOptions(t *testing.T) {
 	}
 	if len(res.Extras) != 1 || res.Extras[0] != "Someday" {
 		t.Errorf("extras = %v", res.Extras)
-	}
-	if len(res.AddedLabels) != 2 {
-		t.Errorf("added labels = %v, want only the two model labels", res.AddedLabels)
 	}
 }
 
@@ -169,18 +158,17 @@ func TestRunPrintsManualStepsWhenOptionsCantBeSet(t *testing.T) {
 
 func TestCheckNamesWhatIsMissing(t *testing.T) {
 	status := gh.StatusField{ID: "F", Options: []gh.Option{{Name: "Ready"}, {Name: "Done"}}}
-	labels := []gh.Label{{Name: "orthanc:paused"}}
 
-	problems := setup.Compute(status, labels).Problems()
+	problems := setup.Compute(status).Problems()
 
 	joined := strings.Join(problems, "\n")
-	for _, want := range []string{"Planning", "Plan Review", "model:opus", "model:sonnet"} {
+	for _, want := range []string{"Planning", "Plan Review"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("problems do not mention %q:\n%s", want, joined)
 		}
 	}
-	if strings.Contains(joined, "orthanc:paused") {
-		t.Errorf("problems mention a label that exists:\n%s", joined)
+	if strings.Contains(joined, "label") {
+		t.Errorf("problems mention labels:\n%s", joined)
 	}
 }
 
@@ -191,7 +179,7 @@ func TestCheckPassesOnACompleteBoard(t *testing.T) {
 	}
 	opts = append(opts, gh.Option{Name: "Someday"})
 
-	p := setup.Compute(gh.StatusField{ID: "F", Options: opts}, setup.DesiredLabels())
+	p := setup.Compute(gh.StatusField{ID: "F", Options: opts})
 
 	if probs := p.Problems(); len(probs) != 0 {
 		t.Errorf("problems = %v, want none (extra options are fine)", probs)
@@ -199,7 +187,7 @@ func TestCheckPassesOnACompleteBoard(t *testing.T) {
 }
 
 func TestCheckFlagsAMissingStatusField(t *testing.T) {
-	probs := setup.Compute(gh.StatusField{}, setup.DesiredLabels()).Problems()
+	probs := setup.Compute(gh.StatusField{}).Problems()
 	if len(probs) == 0 || !strings.Contains(probs[0], "Status field") {
 		t.Errorf("problems = %v, want a missing Status field", probs)
 	}

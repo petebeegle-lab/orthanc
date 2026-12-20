@@ -25,7 +25,6 @@ func issueItem(id string, status any, number int, timeline arr) obj {
 			"state":      "OPEN",
 			"author":     obj{"login": "petebeegle"},
 			"repository": obj{"nameWithOwner": "petebeegle-lab/orthanc"},
-			"labels":     obj{"nodes": arr{obj{"name": "orthanc:paused"}}},
 			"comments": obj{"totalCount": 2, "nodes": arr{
 				obj{"databaseId": 77, "createdAt": "2026-12-19T10:00:00Z", "author": obj{"login": "stranger"}},
 			}},
@@ -87,9 +86,6 @@ func TestReadBoardPaginatesAndMapsCards(t *testing.T) {
 	}
 	if c1.Issue.Author != "petebeegle" || c1.Issue.State != "OPEN" || c1.Issue.Body != "Body I1" {
 		t.Errorf("issue 1 = %+v", c1.Issue)
-	}
-	if len(c1.Issue.Labels) != 1 || c1.Issue.Labels[0] != "orthanc:paused" {
-		t.Errorf("labels = %v", c1.Issue.Labels)
 	}
 	if c1.Issue.CommentCount != 2 || c1.Issue.LastComment == nil || c1.Issue.LastComment.Author != "stranger" || c1.Issue.LastComment.ID != 77 {
 		t.Errorf("last comment = %+v (count %d)", c1.Issue.LastComment, c1.Issue.CommentCount)

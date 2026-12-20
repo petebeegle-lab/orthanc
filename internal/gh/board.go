@@ -56,7 +56,6 @@ type Issue struct {
 	Body         string
 	Author       string
 	State        string // OPEN or CLOSED
-	Labels       []string
 	CommentCount int
 	LastComment  *CommentRef
 }
@@ -100,7 +99,6 @@ const readBoardQuery = `query ReadBoard($owner: String!, $number: Int!, $after: 
               state
               author { login }
               repository { nameWithOwner }
-              labels(first: 50) { nodes { name } }
               comments(last: 1) { totalCount nodes { databaseId createdAt author { login } } }
               timelineItems(last: 10, itemTypes: [PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]) {
                 nodes {
@@ -152,11 +150,6 @@ type readBoardData struct {
 						Repository struct {
 							NameWithOwner string `json:"nameWithOwner"`
 						} `json:"repository"`
-						Labels struct {
-							Nodes []struct {
-								Name string `json:"name"`
-							} `json:"nodes"`
-						} `json:"labels"`
 						Comments struct {
 							TotalCount int `json:"totalCount"`
 							Nodes      []struct {
@@ -219,9 +212,6 @@ func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board
 				Author:       loginOf(ct.Author),
 				State:        ct.State,
 				CommentCount: ct.Comments.TotalCount,
-			}
-			for _, l := range ct.Labels.Nodes {
-				card.Issue.Labels = append(card.Issue.Labels, l.Name)
 			}
 			if k := len(ct.Comments.Nodes); k > 0 {
 				lc := ct.Comments.Nodes[k-1]

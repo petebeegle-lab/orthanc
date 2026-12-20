@@ -1,5 +1,5 @@
 // Package setup prepares a board for orthanc: the Status options that are its
-// lanes, and the labels it reads. `orthanc setup` applies the changes, and
+// lanes. `orthanc setup` applies the changes, and
 // the controller's startup check reports them without making them. The
 // controller never changes a board on its own.
 package setup
@@ -20,18 +20,8 @@ var laneLook = map[lane.Lane]struct{ color, description string }{
 	lane.PlanReview: {"YELLOW", "Review the plan; drag to Building to approve"},
 	lane.Building:   {"PURPLE", "An agent is building it"},
 	lane.PRReview:   {"YELLOW", "Review the pull request"},
-	lane.Blocked:    {"RED", "Waiting for your answer"},
+	lane.Blocked:    {"RED", "Waiting for you: an answer, or parked"},
 	lane.Done:       {"GREEN", "Finished"},
-}
-
-// DesiredLabels are the labels orthanc reads. They only adjust how an issue is
-// handled, never its lane.
-func DesiredLabels() []gh.Label {
-	return []gh.Label{
-		{Name: "orthanc:paused", Color: "808080", Description: "orthanc skips this issue"},
-		{Name: "model:opus", Color: "5319e7", Description: "orthanc runs this issue's agents on Opus"},
-		{Name: "model:sonnet", Color: "1d76db", Description: "orthanc runs this issue's agents on Sonnet"},
-	}
 }
 
 // Plan is the difference between a board and what orthanc needs.
@@ -39,12 +29,10 @@ type Plan struct {
 	NoStatusField bool
 	MissingLanes  []lane.Lane
 	Extras        []string // Status options that are not lanes; harmless
-	MissingLabels []gh.Label
 }
 
-// Compute compares a board's Status field and its repository's labels with
-// what orthanc needs.
-func Compute(status gh.StatusField, labels []gh.Label) Plan {
+// Compute compares a board's Status field with what orthanc needs.
+func Compute(status gh.StatusField) Plan {
 	p := Plan{NoStatusField: status.ID == ""}
 	have := map[string]bool{}
 	for _, o := range status.Options {
@@ -62,15 +50,6 @@ func Compute(status gh.StatusField, labels []gh.Label) Plan {
 			p.Extras = append(p.Extras, o.Name)
 		}
 	}
-	haveLabel := map[string]bool{}
-	for _, l := range labels {
-		haveLabel[strings.ToLower(l.Name)] = true
-	}
-	for _, l := range DesiredLabels() {
-		if !haveLabel[strings.ToLower(l.Name)] {
-			p.MissingLabels = append(p.MissingLabels, l)
-		}
-	}
 	return p
 }
 
@@ -83,9 +62,6 @@ func (p Plan) Problems() []string {
 	}
 	for _, l := range p.MissingLanes {
 		out = append(out, fmt.Sprintf("Status option %q is missing", l))
-	}
-	for _, l := range p.MissingLabels {
-		out = append(out, fmt.Sprintf("label %q is missing", l.Name))
 	}
 	return out
 }
@@ -125,17 +101,14 @@ type GitHub interface {
 	CreateProject(ctx context.Context, ownerID, repoID, title string) (int, error)
 	ReadBoard(ctx context.Context, owner string, number int) (gh.Board, error)
 	SetStatusOptions(ctx context.Context, fieldID string, opts []gh.Option) error
-	Labels(ctx context.Context, repo string) ([]gh.Label, error)
-	CreateLabel(ctx context.Context, repo string, l gh.Label) error
 }
 
 // Result says what Run did.
 type Result struct {
-	Project     int
-	Created     bool
-	AddedLanes  []lane.Lane
-	AddedLabels []string
-	Extras      []string
+	Project    int
+	Created    bool
+	AddedLanes []lane.Lane
+	Extras     []string
 }
 
 // Run prepares board number project in owner for repo, creating the board
@@ -166,12 +139,7 @@ func Run(ctx context.Context, g GitHub, owner, repo string, project int) (Result
 	if b.Status.ID == "" {
 		return res, fmt.Errorf("board %s#%d has no Status field; add a single-select field named Status, then run setup again", owner, project)
 	}
-	full := owner + "/" + repo
-	labels, err := g.Labels(ctx, full)
-	if err != nil {
-		return res, err
-	}
-	p := Compute(b.Status, labels)
+	p := Compute(b.Status)
 
 	if len(p.MissingLanes) > 0 || (res.Created && len(p.Extras) > 0) {
 		if err := g.SetStatusOptions(ctx, b.Status.ID, Options(b.Status.Options, !res.Created)); err != nil {
@@ -181,12 +149,6 @@ func Run(ctx context.Context, g GitHub, owner, repo string, project int) (Result
 	}
 	if !res.Created {
 		res.Extras = p.Extras
-	}
-	for _, l := range p.MissingLabels {
-		if err := g.CreateLabel(ctx, full, l); err != nil {
-			return res, fmt.Errorf("create label %q: %w", l.Name, err)
-		}
-		res.AddedLabels = append(res.AddedLabels, l.Name)
 	}
 	return res, nil
 }

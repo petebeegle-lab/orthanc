@@ -21,7 +21,6 @@ import (
 // GitHub is what the controller reads from GitHub.
 type GitHub interface {
 	ReadBoard(ctx context.Context, owner string, number int) (gh.Board, error)
-	Labels(ctx context.Context, repo string) ([]gh.Label, error)
 }
 
 // View is a card with the trust decisions already made.
@@ -80,7 +79,7 @@ func (c *Controller) Run(ctx context.Context) error {
 	}
 }
 
-// Check confirms that every board has the lanes and labels orthanc needs. It
+// Check confirms that every board has the lanes orthanc needs. It
 // only reads; `orthanc setup` makes the changes.
 func (c *Controller) Check(ctx context.Context) error {
 	var errs []error
@@ -90,12 +89,7 @@ func (c *Controller) Check(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("board %s: %w", name(b), err))
 			continue
 		}
-		labels, err := c.GitHub.Labels(ctx, b.Owner+"/"+b.Repos[0])
-		if err != nil {
-			errs = append(errs, fmt.Errorf("board %s: %w", name(b), err))
-			continue
-		}
-		if probs := setup.Compute(board.Status, labels).Problems(); len(probs) > 0 {
+		if probs := setup.Compute(board.Status).Problems(); len(probs) > 0 {
 			errs = append(errs, fmt.Errorf("board %s is not ready (run `orthanc setup --repo %s/%s --project %d`):\n  - %s",
 				name(b), b.Owner, b.Repos[0], b.Project, strings.Join(probs, "\n  - ")))
 			continue
