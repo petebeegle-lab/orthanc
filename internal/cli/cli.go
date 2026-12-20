@@ -208,15 +208,6 @@ func (o ownerClients) ReadBoard(ctx context.Context, owner string, number int) (
 	return c.ReadBoard(ctx, owner, number)
 }
 
-func (o ownerClients) Labels(ctx context.Context, repo string) ([]gh.Label, error) {
-	owner, _, _ := strings.Cut(repo, "/")
-	c, err := o.client(owner)
-	if err != nil {
-		return nil, err
-	}
-	return c.Labels(ctx, repo)
-}
-
 func (o ownerClients) client(owner string) (*gh.Client, error) {
 	c, ok := o[owner]
 	if !ok {
@@ -262,13 +253,10 @@ func setupCmd(ctx context.Context, args []string, getenv func(string) string, st
 		}
 		w("Added Status options: %s.", strings.Join(names, ", "))
 	}
-	if len(res.AddedLabels) > 0 {
-		w("Added labels: %s.", strings.Join(res.AddedLabels, ", "))
-	}
 	if len(res.Extras) > 0 {
 		w("Left alone (not lanes): %s.", strings.Join(res.Extras, ", "))
 	}
-	if !res.Created && len(res.AddedLanes) == 0 && len(res.AddedLabels) == 0 {
+	if !res.Created && len(res.AddedLanes) == 0 {
 		w("Already set up; nothing changed.")
 	}
 	w("Put this board in the Helm values: {owner: %s, project: %d, repos: [%s]}.", owner, res.Project, repo)

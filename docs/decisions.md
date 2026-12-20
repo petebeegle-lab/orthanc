@@ -9,10 +9,9 @@ these come from is in issue #1.
 
 - People work entirely in GitHub: issues, a Projects board, comments, pull
   requests and reviews. orthanc has no UI of its own.
-- The controller stores nothing. A card's lane is its Status field. Run history,
-  the lane an issue was blocked from, and similar bookkeeping live in hidden
-  HTML-comment markers on the issue. A restarted controller rebuilds its view
-  from these.
+- The controller stores nothing. A card's lane is its Status field. Run history
+  and similar bookkeeping live in hidden HTML-comment markers on the issue. A
+  restarted controller rebuilds its view from these.
 - A finished run's Job is the record that its result still needs handling.
   The engine posts the result first, then moves the card, and deletes the Job
   last. If any step fails, the Job remains and the next poll repeats the steps.
@@ -30,18 +29,22 @@ nothing to fall out of sync with what the human sees.
 **Rules out.** A database, a persistent volume for the controller, and a web
 UI.
 
-## The Status field is the lane; labels are settings
+## The Status field is the only lane state
 
 - A card's column on the board is the issue's lane. Dragging the card is a
   transition.
-- Labels only adjust how an issue is handled and never move it:
-  `orthanc:paused` skips the issue, and `model:<name>` overrides the model.
+- orthanc reads no labels. To pause an issue, drag it to Blocked: nothing
+  launches from there. Dragging mid-run cancels the run (the human's move
+  wins). To let a run finish first, wait for its result to land the card in a
+  review lane or Blocked, then park it. Dragging it back out starts a fresh run.
 
 **Why.** A Projects board can only make columns from a single-select field or
 an iteration, never from labels. One source of truth avoids two-way
-label-to-field sync and its conflicts.
+label-to-field sync and its conflicts. Blocked already stops all work, so a
+second "paused" mechanism would only add a way for the two to disagree.
 
-**Rules out.** Lane labels such as `state:building`.
+**Rules out.** Lane labels such as `state:building`, and labels as settings
+(pause or model).
 
 ## orthanc polls GitHub
 
@@ -184,8 +187,8 @@ retry counter held in the controller's memory.
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
   deletes the Job and launches again, through the queue. If the card moved
   meanwhile, it just deletes the Job.
-- Default models: Opus for Planning, Sonnet for Building. A lane's config or a
-  `model:` label overrides them.
+- Default models: Opus for Planning, Sonnet for Building. A lane's config in
+  `.github/orthanc.yaml` overrides them.
 
 **Why.** Claude Code already honours each repo's `AGENTS.md`, skills and MCP
 configuration. A subscription is a flat cost. An interface for other agents

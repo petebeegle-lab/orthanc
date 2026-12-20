@@ -76,45 +76,15 @@ func TestSetStatusOptionsSendsIDsColorsAndDescriptions(t *testing.T) {
 	}
 }
 
-func TestLabelsListAndCreate(t *testing.T) {
-	f := newFake(t)
-	f.route("GET /repos/petebeegle-lab/orthanc/labels", func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("per_page") != "100" {
-			t.Errorf("per_page = %q", r.URL.Query().Get("per_page"))
-		}
-		writeJSON(w, arr{obj{"name": "bug", "color": "d73a4a", "description": "Broken"}})
-	})
-	var created map[string]string
-	f.route("POST /repos/petebeegle-lab/orthanc/labels", func(w http.ResponseWriter, r *http.Request) {
-		_ = json.NewDecoder(r.Body).Decode(&created)
-		w.WriteHeader(http.StatusCreated)
-		writeJSON(w, created)
-	})
-	c := gh.NewClient(f.srv.Client(), f.srv.URL)
-	ctx := context.Background()
-
-	labels, err := c.Labels(ctx, "petebeegle-lab/orthanc")
-	if err != nil || len(labels) != 1 || labels[0].Name != "bug" {
-		t.Fatalf("Labels = %+v, %v", labels, err)
-	}
-	err = c.CreateLabel(ctx, "petebeegle-lab/orthanc", gh.Label{Name: "orthanc:paused", Color: "808080", Description: "orthanc skips this issue"})
-	if err != nil {
-		t.Fatalf("CreateLabel: %v", err)
-	}
-	if created["name"] != "orthanc:paused" || created["color"] != "808080" || created["description"] != "orthanc skips this issue" {
-		t.Errorf("created = %v", created)
-	}
-}
-
 func TestRESTErrorsIncludeStatusAndMessage(t *testing.T) {
 	f := newFake(t)
-	f.route("POST /repos/petebeegle-lab/orthanc/labels", func(w http.ResponseWriter, _ *http.Request) {
+	f.route("POST /repos/petebeegle-lab/orthanc/issues/7/comments", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		writeJSON(w, obj{"message": "Resource not accessible by integration"})
 	})
 	c := gh.NewClient(f.srv.Client(), f.srv.URL)
 
-	err := c.CreateLabel(context.Background(), "petebeegle-lab/orthanc", gh.Label{Name: "x", Color: "000000"})
+	_, err := c.CreateComment(context.Background(), "petebeegle-lab/orthanc", 7, "hi")
 	if err == nil || !contains(err.Error(), "403") || !contains(err.Error(), "Resource not accessible by integration") {
 		t.Errorf("err = %v", err)
 	}

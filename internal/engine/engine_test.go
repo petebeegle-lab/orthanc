@@ -939,3 +939,21 @@ func TestWithoutALogsURLTheCommentNamesTheJobAndNamespace(t *testing.T) {
 		t.Errorf("comment = %s", body)
 	}
 }
+
+func TestBlockedParksACard(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Blocked, "petebeegle")
+	w.poll()
+	if len(w.runs.launched) != 0 || len(w.gh.moves) != 0 {
+		t.Fatalf("launched %v, moves %v: a card in Blocked must be left alone", w.runs.launched, w.gh.moves)
+	}
+	if strings.Contains(w.log.String(), "queued") {
+		t.Errorf("a parked card was logged as queued:\n%s", w.log)
+	}
+
+	w.at(lane.Ready, "petebeegle")
+	w.poll()
+	if strings.Join(w.gh.moves, ",") != "Planning" || len(w.runs.launched) != 1 {
+		t.Errorf("after dragging to Ready: moves %v, launched %d", w.gh.moves, len(w.runs.launched))
+	}
+}
