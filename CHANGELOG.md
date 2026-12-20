@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.2.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.1.2...orthanc-v0.2.0) (2026-12-20)
+
+
+### Features
+
+* configure the run limit and back-off in the chart ([6bf7895](https://github.com/petebeegle-lab/orthanc/commit/6bf789578fe88b8c761f05064bd4bdb0f9fe3022))
+* let a finished Job carry a retry-at hold ([faa8eff](https://github.com/petebeegle-lab/orthanc/commit/faa8eff1e43e87fd84bd042fc27d3f9bd6bb47e3))
+* limit concurrent runs, queue the rest and hold on the usage limit ([482e489](https://github.com/petebeegle-lab/orthanc/commit/482e489bafe9d2dd7d31c7d4501a185c67ae88cc))
+* record a Claude usage limit as a held outcome ([f52eaed](https://github.com/petebeegle-lab/orthanc/commit/f52eaeda4eebaab00d35d06bd6ef5c4e570c15d5))
+* retry a failed run once, then block the card ([12be2a9](https://github.com/petebeegle-lab/orthanc/commit/12be2a94a565f3e7fc51807ab5957a49b94dced3))
+
+
+### Bug Fixes
+
+* label the plan comment without a heading ([f927a43](https://github.com/petebeegle-lab/orthanc/commit/f927a43e5a3ad8da4edd252feb08363aeb5905bd))
+
+
+### Performance Improvements
+
+* build agent image tools in their own cacheable stage ([481b3c0](https://github.com/petebeegle-lab/orthanc/commit/481b3c05c0b6d7fa14f3ad8d8ca7039aecbe5ebc))
+
 ## [0.1.2](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.1.1...orthanc-v0.1.2) (2026-12-20)
 
 
