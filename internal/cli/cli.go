@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -20,6 +23,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/controller"
 	"github.com/petebeegle-lab/orthanc/internal/engine"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
+	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 	"github.com/petebeegle-lab/orthanc/internal/setup"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
@@ -102,6 +106,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	fs := newFlags("run", stderr)
 	path := fs.String("config", "", "path to the controller's JSON config")
 	level := fs.String("log-level", "info", "debug, info, warn or error")
+	metricsAddr := fs.String("metrics-addr", ":9090", "address that serves /metrics and /healthz; empty turns them off")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -126,6 +131,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	recorder := metrics.NewRecorder()
 	clients := ownerClients{}
 	engines := map[string]*engine.Engine{}
 	for _, b := range cfg.Boards {
@@ -159,8 +165,22 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 			Log:       log,
 			LogsURL:   cfg.LogsURL,
 			Namespace: cfg.Agent.Namespace,
+			Metrics:   recorder,
 		}
 		log.Info("acting as", "owner", b.Owner, "bot", bot.Login)
+	}
+
+	if *metricsAddr != "" {
+		ln, err := net.Listen("tcp", *metricsAddr)
+		if err != nil {
+			return fmt.Errorf("listen for metrics: %w", err)
+		}
+		log.Info("serving metrics", "addr", ln.Addr().String())
+		go func() {
+			if err := serveMetrics(ctx, ln, metricsHandler(recorder.Registry)); err != nil {
+				log.Error("metrics server", "err", err)
+			}
+		}()
 	}
 
 	log.Info("starting", "version", version.Version, "boards", len(cfg.Boards), "poll_interval", cfg.PollInterval.String())
@@ -296,4 +316,32 @@ func setupClient(ctx context.Context, getenv func(string) string, owner string) 
 		return nil, fmt.Errorf("read the App private key: %w", err)
 	}
 	return gh.NewAppClient(ctx, gh.AppAuth{AppID: id, PrivateKey: key, Owner: owner, BaseURL: base})
+}
+
+// metricsHandler serves /metrics from reg, and /healthz.
+func metricsHandler(reg *metrics.Registry) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/metrics", reg.Handler())
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
+	return mux
+}
+
+// serveMetrics serves h on ln until ctx ends, then shuts down. It returns nil
+// after a clean shutdown.
+func serveMetrics(ctx context.Context, ln net.Listener, h http.Handler) error {
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-ctx.Done()
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdown)
+	}()
+	err := srv.Serve(ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		<-done
+		return nil
+	}
+	return err
 }
