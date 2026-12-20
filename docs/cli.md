@@ -19,6 +19,7 @@ Runs the controller.
 | --- | --- | --- |
 | `--config` | none (required) | The path to the controller's JSON [configuration](configuration.md). |
 | `--log-level` | `info` | `debug`, `info`, `warn` or `error`. |
+| `--metrics-addr` | `:9090` | The address that serves `/metrics` and `/healthz`. Empty turns them off. |
 
 The controller logs JSON to stderr. It reads the Kubernetes API from the
 cluster it runs in, or from `KUBECONFIG` when run elsewhere.

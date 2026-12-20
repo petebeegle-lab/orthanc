@@ -32,7 +32,7 @@ rejects values of the wrong type.
 | `pollInterval` | `45s` | How often to read the boards. Not below `15s`. |
 | `maxConcurrentRuns` | `2` | The most agent Jobs active at once, across every board. |
 | `usageLimitBackoff` | `30m` | How long a usage-limited run waits when Claude gave no reset time. |
-| `logsURL` | empty | A template for the logs link in failure comments. See [Configuration](configuration.md). |
+| `logsURL` | empty | A template for the logs link put in every comment and pull request body. See [Configuration](configuration.md). |
 | `logLevel` | `info` | The controller's log level: `debug`, `info`, `warn` or `error`. |
 
 ## Deployment
@@ -41,6 +41,7 @@ rejects values of the wrong type.
 | --- | --- |
 | `resources` | The controller pod's resource requests and limits. |
 | `networkPolicy` | Default-deny CiliumNetworkPolicies for the controller and the agents. `networkPolicy.enabled` turns them on (default `true`). `networkPolicy.agentFQDNs` lists the hosts agents may reach on 443, besides GitHub and the Claude API, and `networkPolicy.extraAgentFQDNs` adds more. |
+| `metrics` | The controller serves Prometheus metrics on `metrics.port` (default `9090`) at `/metrics`, and its pod carries the `prometheus.io/*` annotations that Alloy discovers. `metrics.podMonitor.enabled` also renders a PodMonitor. The network policy denies ingress by default, so list the scrapers in `metrics.scrapeFrom` as Cilium endpoint selectors. |
 
 The network policies need Cilium. Set `networkPolicy.enabled` to `false` on a
 cluster without it, and restrict egress by other means.
