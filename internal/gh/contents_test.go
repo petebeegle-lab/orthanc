@@ -1,0 +1,94 @@
+package gh_test
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/petebeegle-lab/orthanc/internal/gh"
+)
+
+func TestHeadSHAUsesConditionalRequests(t *testing.T) {
+	var gotINM []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/commits/main" || r.Header.Get("Accept") != "application/vnd.github.sha" {
+			t.Errorf("request %s Accept=%q", r.URL.Path, r.Header.Get("Accept"))
+		}
+		inm := r.Header.Get("If-None-Match")
+		gotINM = append(gotINM, inm)
+		if inm == `"etag1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"etag1"`)
+		_, _ = w.Write([]byte("abc123\n"))
+	}))
+	defer srv.Close()
+	c := gh.NewClient(srv.Client(), srv.URL)
+
+	for i := range 2 {
+		sha, err := c.HeadSHA(context.Background(), "o/r", "main")
+		if err != nil || sha != "abc123" {
+			t.Fatalf("call %d: sha = %q, %v", i, sha, err)
+		}
+	}
+	if len(gotINM) != 2 || gotINM[0] != "" || gotINM[1] != `"etag1"` {
+		t.Errorf("If-None-Match sent = %q", gotINM)
+	}
+}
+
+func TestHeadSHAError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+	}))
+	defer srv.Close()
+	c := gh.NewClient(srv.Client(), srv.URL)
+	if _, err := c.HeadSHA(context.Background(), "o/r", "main"); !gh.IsNotFound(err) {
+		t.Errorf("err = %v, want a 404", err)
+	}
+}
+
+func TestFileAt(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != "application/vnd.github.raw" || r.URL.Query().Get("ref") != "abc" {
+			t.Errorf("request %s Accept=%q", r.URL.String(), r.Header.Get("Accept"))
+		}
+		switch r.URL.Path {
+		case "/repos/o/r/contents/.github/orthanc.yaml":
+			_, _ = w.Write([]byte("lanes: {}\n"))
+		case "/repos/o/r/contents/dir/with space.md":
+			_, _ = w.Write([]byte("spaced"))
+		default:
+			http.Error(w, `{"message":"Not Found"}`, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	c := gh.NewClient(srv.Client(), srv.URL)
+	ctx := context.Background()
+
+	b, ok, err := c.FileAt(ctx, "o/r", "abc", ".github/orthanc.yaml")
+	if err != nil || !ok || string(b) != "lanes: {}\n" {
+		t.Errorf("FileAt = %q, %v, %v", b, ok, err)
+	}
+	b, ok, err = c.FileAt(ctx, "o/r", "abc", "dir/with space.md")
+	if err != nil || !ok || string(b) != "spaced" {
+		t.Errorf("FileAt escaped = %q, %v, %v", b, ok, err)
+	}
+	b, ok, err = c.FileAt(ctx, "o/r", "abc", "missing.md")
+	if err != nil || ok || b != nil {
+		t.Errorf("missing = %q, %v, %v", b, ok, err)
+	}
+}
+
+func TestFileAtTooLarge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(strings.Repeat("x", 300<<10)))
+	}))
+	defer srv.Close()
+	c := gh.NewClient(srv.Client(), srv.URL)
+	if _, _, err := c.FileAt(context.Background(), "o/r", "abc", "big.md"); err == nil {
+		t.Error("a file over the size limit was accepted")
+	}
+}

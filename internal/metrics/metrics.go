@@ -55,6 +55,12 @@ type Counter struct {
 	f *family
 }
 
+// Gauge is a labelled value that can go up and down.
+type Gauge struct {
+	r *Registry
+	f *family
+}
+
 // Histogram is a labelled histogram.
 type Histogram struct {
 	r *Registry
@@ -76,6 +82,11 @@ func (r *Registry) add(f *family) *family {
 // Counter registers a counter. It panics on a duplicate name.
 func (r *Registry) Counter(name, help string, labels ...string) *Counter {
 	return &Counter{r, r.add(&family{name: name, help: help, kind: "counter", labels: labels})}
+}
+
+// Gauge registers a gauge. It panics on a duplicate name.
+func (r *Registry) Gauge(name, help string, labels ...string) *Gauge {
+	return &Gauge{r, r.add(&family{name: name, help: help, kind: "gauge", labels: labels})}
 }
 
 // Histogram registers a histogram with the given upper bounds (ascending; the
@@ -108,6 +119,13 @@ func (c *Counter) Add(v float64, labelValues ...string) {
 	c.r.mu.Lock()
 	defer c.r.mu.Unlock()
 	c.r.get(c.f, labelValues).value += v
+}
+
+// Set sets the series to v.
+func (g *Gauge) Set(v float64, labelValues ...string) {
+	g.r.mu.Lock()
+	defer g.r.mu.Unlock()
+	g.r.get(g.f, labelValues).value = v
 }
 
 // Observe records one observation.
@@ -148,7 +166,7 @@ func (r *Registry) Write(w io.Writer) error {
 		}
 		slices.SortFunc(all, func(x, y *series) int { return slices.Compare(x.values, y.values) })
 		for _, s := range all {
-			if f.kind == "counter" {
+			if f.kind != "histogram" {
 				fmt.Fprintf(&b, "%s%s %s\n", f.name, labelSet(f.labels, s.values), num(s.value))
 				continue
 			}
@@ -197,6 +215,7 @@ type Recorder struct {
 	queue    *Histogram
 	tokens   *Counter
 	cost     *Counter
+	cfgValid *Gauge
 }
 
 // NewRecorder registers orthanc's metrics in a new Registry.
@@ -209,8 +228,9 @@ func NewRecorder() *Recorder {
 			[]float64{60, 120, 300, 600, 900, 1200, 1800, 2400, 3000}, "lane", "outcome"),
 		queue: r.Histogram("orthanc_run_queue_seconds", "How long a card waited in its lane before its first run started.",
 			[]float64{10, 30, 60, 300, 900, 1800, 3600, 7200, 21600}, "lane"),
-		tokens: r.Counter("orthanc_run_tokens_total", "Tokens Claude reported for finished runs; kind is input, output, cache_read or cache_creation.", "lane", "model", "kind"),
-		cost:   r.Counter("orthanc_run_cost_usd_total", "Claude Code's estimate of finished runs' cost at API prices, in USD. Not money spent on a subscription.", "lane", "model"),
+		tokens:   r.Counter("orthanc_run_tokens_total", "Tokens Claude reported for finished runs; kind is input, output, cache_read or cache_creation.", "lane", "model", "kind"),
+		cost:     r.Counter("orthanc_run_cost_usd_total", "Claude Code's estimate of finished runs' cost at API prices, in USD. Not money spent on a subscription.", "lane", "model"),
+		cfgValid: r.Gauge("orthanc_repo_config_valid", "1 if the repo's .github/orthanc.yaml is valid or absent, 0 if it is invalid and new runs wait.", "repo"),
 	}
 }
 
@@ -232,6 +252,15 @@ func (m *Recorder) RunFinished(l lane.Lane, outcome, model string, d time.Durati
 	if u.CostUSD > 0 {
 		m.cost.Add(u.CostUSD, ln, model)
 	}
+}
+
+// RepoConfigValid records whether repo's settings file lets runs launch.
+func (m *Recorder) RepoConfigValid(repo string, valid bool) {
+	v := 0.0
+	if valid {
+		v = 1
+	}
+	m.cfgValid.Set(v, repo)
 }
 
 // Queued records how long a card waited for its first run in a lane.

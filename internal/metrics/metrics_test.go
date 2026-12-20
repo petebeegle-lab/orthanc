@@ -78,3 +78,30 @@ func TestRecorderFillsTheRunMetrics(t *testing.T) {
 		t.Errorf("a run with no usage recorded tokens:\n%s", got)
 	}
 }
+
+func TestGaugeIsSetNotAdded(t *testing.T) {
+	r := metrics.NewRegistry()
+	g := r.Gauge("thing_valid", "Whether the thing is valid.", "repo")
+	g.Set(1, "o/b")
+	g.Set(1, "o/a")
+	g.Set(0, "o/a")
+	got, _ := scrape(t, r)
+	want := "# HELP thing_valid Whether the thing is valid.\n# TYPE thing_valid gauge\nthing_valid{repo=\"o/a\"} 0\nthing_valid{repo=\"o/b\"} 1\n"
+	if got != want {
+		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRecorderReportsRepoConfigValidity(t *testing.T) {
+	m := metrics.NewRecorder()
+	m.RepoConfigValid("o/r", false)
+	got, _ := scrape(t, m.Registry)
+	if !strings.Contains(got, "orthanc_repo_config_valid{repo=\"o/r\"} 0\n") {
+		t.Errorf("no gauge in:\n%s", got)
+	}
+	m.RepoConfigValid("o/r", true)
+	got, _ = scrape(t, m.Registry)
+	if !strings.Contains(got, "orthanc_repo_config_valid{repo=\"o/r\"} 1\n") {
+		t.Errorf("gauge did not change in:\n%s", got)
+	}
+}
