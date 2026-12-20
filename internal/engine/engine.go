@@ -346,7 +346,10 @@ func (e *Engine) plan(comments []gh.Comment) (string, bool) {
 		}
 		if ok, _ := marker.Decode(c.Body, "plan", new(planMarker)); ok {
 			body, _, _ := strings.Cut(marker.Strip(c.Body), planFooter)
-			return strings.TrimSpace(strings.TrimPrefix(body, planHeader)), true
+			body = strings.TrimSpace(body)
+			body = strings.TrimPrefix(body, planHeader)
+			body = strings.TrimPrefix(body, legacyPlanHeader)
+			return strings.TrimSpace(body), true
 		}
 	}
 	return "", false
@@ -357,8 +360,11 @@ func (e *Engine) isSelf(login string) bool {
 }
 
 const (
-	planHeader = "## Plan"
-	planFooter = "\n---\n"
+	// planHeader labels the plan without being a heading, so it never stacks
+	// on the agent's own. legacyPlanHeader is what older comments start with.
+	planHeader       = "**Plan** from the planning run:"
+	legacyPlanHeader = "## Plan"
+	planFooter       = "\n---\n"
 )
 
 func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind PostKind) error {

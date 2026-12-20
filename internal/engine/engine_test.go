@@ -262,6 +262,43 @@ func TestASecondPlanEditsTheFirst(t *testing.T) {
 	}
 }
 
+func TestPlanCommentHasNoHeadingAboveThePlan(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Ready, "petebeegle")
+	w.poll()
+	w.runs.finish("run1", outcome(agentrun.Plan, "## Goal\n\nDo it.", false))
+	w.poll()
+
+	body := w.gh.comments[7][len(w.gh.comments[7])-1].Body
+	if !strings.HasPrefix(body, "**Plan** from the planning run:\n\n## Goal") {
+		t.Errorf("plan comment = %q", body)
+	}
+	if strings.Contains(body, "## Plan") {
+		t.Errorf("plan comment still has a Plan heading:\n%s", body)
+	}
+
+	w.gh.human(7, "petebeegle", "Also handle errors.")
+	w.at(lane.Planning, "petebeegle")
+	w.poll()
+	if got := w.runs.launched[1].Context["plan.md"]; got != "## Goal\n\nDo it." {
+		t.Errorf("plan.md = %q, want just the agent's plan", got)
+	}
+}
+
+func TestReplanningReadsAPlanInTheOldFormat(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Planning, "petebeegle")
+	old := "## Plan\n\n## Goal\n\nOld plan.\n" + "\n---\nTo change it, comment.\n\n" + marker.MustEncode("plan", map[string]string{"run": "old"})
+	w.gh.commentAt(7, self, old, time.Now().Add(time.Minute))
+	w.poll()
+	if len(w.runs.launched) != 1 {
+		t.Fatalf("launched = %d", len(w.runs.launched))
+	}
+	if got := w.runs.launched[0].Context["plan.md"]; got != "## Goal\n\nOld plan." {
+		t.Errorf("plan.md = %q, want just the agent's plan", got)
+	}
+}
+
 func TestBuildingOpensThePR(t *testing.T) {
 	w := newWorld(t)
 	w.at(lane.Building, "petebeegle")
