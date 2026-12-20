@@ -42,6 +42,6 @@ If an agent needs an answer, or a run fails twice, the card moves to
 ## Where to go next
 
 - [Install](install.md) orthanc and prepare a board.
-- Read about the [lanes](lanes.md) and [labels](labels.md).
+- Read about the [lanes](lanes.md).
 - Look up a [configuration](configuration.md) key, a [Helm](helm.md) value, or
   a [command](cli.md).

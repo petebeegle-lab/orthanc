@@ -1,5 +1,5 @@
 // Package docscheck backs the tests that keep docs/ in step with the code. A
-// test takes the names a user can see (config keys, flags, lanes, labels,
+// test takes the names a user can see (config keys, flags, lanes,
 // chart values) from the code and checks that the page for them mentions each
 // one as inline code.
 package docscheck

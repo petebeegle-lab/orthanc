@@ -34,7 +34,7 @@ The Secret names and keys are the defaults of `github.appKeySecret` and
 
 ## 3. Prepare a board
 
-`orthanc setup` creates the lanes and labels a board needs. It creates the
+`orthanc setup` creates the lanes a board needs. It creates the
 board too, if you give no project number. See [Commands](cli.md) for its flags
 and credentials.
 
@@ -69,8 +69,8 @@ helm install orthanc oci://ghcr.io/petebeegle-lab/charts/orthanc \
 ```
 
 The chart renders the controller's [configuration](configuration.md) from your
-values. At start the controller checks that every board has the lanes and
-labels it needs, and says what is missing if not.
+values. At start the controller checks that every board has the lanes it
+needs, and says what is missing if not.
 
 ## 5. Try it
 

@@ -26,9 +26,8 @@ cluster it runs in, or from `KUBECONFIG` when run elsewhere.
 
 ## `setup`
 
-Prepares a board and its repository: it adds the missing `Status` options (the
-[lanes](lanes.md)) and the missing [labels](labels.md). It leaves other
-options alone. With no `--project`, it creates a board first.
+Prepares a board: it adds the missing `Status` options (the
+[lanes](lanes.md)). It leaves other options alone. With no `--project`, it creates a board first.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -42,7 +41,7 @@ GitHub App named by `ORTHANC_APP_ID` and `ORTHANC_PRIVATE_KEY_PATH`.
 
 | Variable | Meaning |
 | --- | --- |
-| `GITHUB_TOKEN` | A token that can write the board and the repository's labels. |
+| `GITHUB_TOKEN` | A token that can write the board. |
 | `ORTHANC_APP_ID` | The GitHub App's numeric ID. |
 | `ORTHANC_PRIVATE_KEY_PATH` | The path to the App's private key (PEM). |
 

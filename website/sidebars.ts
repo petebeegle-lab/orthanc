@@ -6,7 +6,6 @@ const sidebars: SidebarsConfig = {
     'intro',
     'install',
     'lanes',
-    'labels',
     'configuration',
     'helm',
     'cli',

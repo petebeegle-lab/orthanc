@@ -358,7 +358,7 @@ compiling the tools on a runner with no layer cache.
   `<` or `{` doesn't break the build.
 - A change to a user-visible surface updates `docs/` in the same pull request.
   Go tests enforce the names: they read the config keys, flags, environment
-  variables, lanes, labels and chart values from the code, and fail unless each
+  variables, lanes and chart values from the code, and fail unless each
   appears as inline code on its page (`internal/docscheck`). Each test also
   checks that an injected unknown name is reported.
 - The tests catch an undocumented name, not a changed behaviour or a stale
