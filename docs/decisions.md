@@ -18,8 +18,8 @@ these come from is in issue #1.
   last. If any step fails, the Job remains and the next poll repeats the steps.
   Each comment carries its run ID, so a repeated post is skipped.
 - Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
-  which reach Loki. Metrics go to Prometheus. A failure comment links to its
-  run in Grafana. The link is a template from the Helm values, URL-encoded
+  which reach Loki. Metrics go to Prometheus. Every comment and PR body links to
+  its run in Grafana. The link is a template from the Helm values, URL-encoded
   already, whose `{job}`, `{from}` and `{to}` tokens orthanc fills with the
   Job name and the run's time range, and nothing else.
 
@@ -337,3 +337,36 @@ information.
 compiling the tools on a runner with no layer cache.
 
 **Rules out.** Putting `COPY . .` before the tool installs.
+
+## Metrics are in-memory counters, recorded when the Job is deleted
+
+- The controller serves Prometheus metrics on `--metrics-addr` (default
+  `:9090`): runs by lane and outcome, run duration, queue time, and the tokens
+  and cost Claude reported.
+- A run is counted once, right after its Job is deleted. A Job is deleted only
+  after its result is handled, and `Launcher.All` skips Jobs already being
+  deleted, so a post or move that is retried on a later poll can't count the
+  run twice. A delete that fails records nothing; the next poll tries again.
+- `outcome` is `plan`, `summary`, `question`, `no_changes`, `failed`,
+  `timed_out`, `usage_limit` (a held run, counted when it is relaunched or
+  dropped) or `cancelled` (the card moved mid-run; the run ends at the cancel).
+  A run's duration is its Job's start to its completion or failure.
+- Queue time is how long a card waited for a slot, from its last move to its
+  launch. Only a card's first run in a lane counts it: a retry or a relaunch
+  after a hold would report the earlier run as waiting.
+- Tokens and cost come from the `result` event of Claude's stream-json output.
+  The claude step records them in its status file, and finish copies them into
+  the outcome line on every path, so the controller never reads the transcript.
+  The cost is Claude Code's estimate at API prices, not money spent on a
+  subscription; tokens are the better signal.
+- The exposition format is written by `internal/metrics` with the standard
+  library: two kinds of metric don't need `client_golang` and its dependencies.
+- The counters live in memory and start at zero on a restart. Prometheus's
+  `rate` and `increase` allow for that. They are telemetry, not state, so
+  "GitHub is the only state" still holds: nothing reads them back.
+
+**Why.** Run details stay out of GitHub, and a dashboard needs numbers over
+time. Recording at the delete gives each run exactly one count without storing
+anything.
+
+**Rules out.** Persisting metrics, and a metrics library for two metric types.
