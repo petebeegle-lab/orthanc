@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.2](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.1.1...orthanc-v0.1.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* release a new agent Job with a patch, not an update ([11e4cee](https://github.com/petebeegle-lab/orthanc/commit/11e4cee5d74d1e5a1bedcb29fb9f64cd6009524b))
+* release a new agent Job with a patch, not an update ([ae8d001](https://github.com/petebeegle-lab/orthanc/commit/ae8d001e5ed296ad6792f64602a77bc9555afe7f))
+
 ## [0.1.1](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.1.0...orthanc-v0.1.1) (2026-12-20)
 
 
