@@ -127,13 +127,13 @@ func (h *Histogram) Observe(v float64, labelValues ...string) {
 func (r *Registry) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", ContentType)
-		_ = r.WriteTo(w)
+		_ = r.Write(w)
 	})
 }
 
-// WriteTo writes every metric in the text format, in registration order with
+// Write writes every metric in the text format, in registration order with
 // series sorted by label values.
-func (r *Registry) WriteTo(w io.Writer) error {
+func (r *Registry) Write(w io.Writer) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var b strings.Builder
