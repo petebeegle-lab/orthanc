@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -153,5 +154,142 @@ func TestTheChartPassesLogsURLThroughUnchanged(t *testing.T) {
 	}
 	if c.LogsURL != tmpl {
 		t.Errorf("LogsURL = %q, want it unchanged", c.LogsURL)
+	}
+}
+
+// render returns helm's output for one template of the chart.
+func render(t *testing.T, tmpl string, extra ...string) (string, error) {
+	t.Helper()
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	args := append([]string{"template", "orthanc", "../../charts/orthanc", "--namespace", "orthanc",
+		"--values", "../../charts/orthanc/ci/test-values.yaml", "--show-only", tmpl}, extra...)
+	var stderr bytes.Buffer
+	cmd := exec.Command("helm", args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("%w: %s", err, stderr.String())
+	}
+	return string(out), nil
+}
+
+func TestTheDeploymentExposesTheMetricsPortAndScrapeAnnotations(t *testing.T) {
+	out, err := render(t, "templates/deployment.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Spec struct {
+			Template struct {
+				Metadata struct {
+					Annotations map[string]string `json:"annotations"`
+				} `json:"metadata"`
+				Spec struct {
+					Containers []struct {
+						Args  []string `json:"args"`
+						Ports []struct {
+							Name          string `json:"name"`
+							ContainerPort int    `json:"containerPort"`
+						} `json:"ports"`
+					} `json:"containers"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(out), &d); err != nil {
+		t.Fatal(err)
+	}
+	ann := d.Spec.Template.Metadata.Annotations
+	if ann["prometheus.io/scrape"] != "true" || ann["prometheus.io/port"] != "9090" || ann["prometheus.io/path"] != "/metrics" {
+		t.Errorf("annotations = %v", ann)
+	}
+	c := d.Spec.Template.Spec.Containers[0]
+	if len(c.Ports) != 1 || c.Ports[0].ContainerPort != 9090 || c.Ports[0].Name != "metrics" {
+		t.Errorf("ports = %+v", c.Ports)
+	}
+	if !strings.Contains(strings.Join(c.Args, " "), "--metrics-addr :9090") {
+		t.Errorf("args = %v", c.Args)
+	}
+
+	out, err = render(t, "templates/deployment.yaml", "--set", "metrics.port=9191")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`prometheus.io/port: "9191"`, "containerPort: 9191", `":9191"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("with metrics.port=9191 the deployment lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTheNetworkPolicyAdmitsScrapesOnlyOnTheMetricsPort(t *testing.T) {
+	controllerPolicy := func(extra ...string) (map[string]any, error) {
+		out, err := render(t, "templates/networkpolicy.yaml", extra...)
+		if err != nil {
+			return nil, err
+		}
+		first, _, _ := strings.Cut(out, "\n---\n")
+		var p map[string]any
+		return p, yaml.Unmarshal([]byte(first), &p)
+	}
+	p, err := controllerPolicy()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec := p["spec"].(map[string]any); spec["ingress"] != nil {
+		t.Errorf("with no scrapeFrom the controller has ingress rules: %v", spec["ingress"])
+	}
+
+	p, err = controllerPolicy("--set-json", `metrics.scrapeFrom=[{"matchLabels":{"k8s:io.kubernetes.pod.namespace":"monitoring","app.kubernetes.io/name":"alloy"}}]`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress := p["spec"].(map[string]any)["ingress"].([]any)
+	if len(ingress) != 1 {
+		t.Fatalf("ingress = %v", ingress)
+	}
+	rule := ingress[0].(map[string]any)
+	from := rule["fromEndpoints"].([]any)[0].(map[string]any)["matchLabels"].(map[string]any)
+	if from["app.kubernetes.io/name"] != "alloy" || from["k8s:io.kubernetes.pod.namespace"] != "monitoring" {
+		t.Errorf("fromEndpoints = %v", rule["fromEndpoints"])
+	}
+	ports := rule["toPorts"].([]any)
+	if len(ports) != 1 {
+		t.Fatalf("toPorts = %v", ports)
+	}
+	only := ports[0].(map[string]any)["ports"].([]any)
+	if len(only) != 1 || only[0].(map[string]any)["port"] != "9090" || only[0].(map[string]any)["protocol"] != "TCP" {
+		t.Errorf("ports = %v, want 9090/TCP only", only)
+	}
+}
+
+func TestThePodMonitorRendersOnlyWhenEnabled(t *testing.T) {
+	if _, err := render(t, "templates/podmonitor.yaml"); err == nil {
+		t.Error("a PodMonitor rendered by default")
+	}
+	out, err := render(t, "templates/podmonitor.yaml", "--set", "metrics.podMonitor.enabled=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pm struct {
+		Kind string `json:"kind"`
+		Spec struct {
+			Selector struct {
+				MatchLabels map[string]string `json:"matchLabels"`
+			} `json:"selector"`
+			Endpoints []struct {
+				Port string `json:"port"`
+				Path string `json:"path"`
+			} `json:"podMetricsEndpoints"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal([]byte(out), &pm); err != nil {
+		t.Fatal(err)
+	}
+	if pm.Kind != "PodMonitor" || pm.Spec.Selector.MatchLabels["app.kubernetes.io/name"] != "orthanc" ||
+		len(pm.Spec.Endpoints) != 1 || pm.Spec.Endpoints[0].Port != "metrics" || pm.Spec.Endpoints[0].Path != "/metrics" {
+		t.Errorf("PodMonitor = %+v\n%s", pm, out)
 	}
 }

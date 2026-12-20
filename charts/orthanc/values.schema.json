@@ -6,6 +6,19 @@
   "properties": {
     "image": { "$ref": "#/definitions/image" },
     "logsURL": { "type": "string" },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "podMonitor": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "enabled": { "type": "boolean" } }
+        },
+        "scrapeFrom": { "type": "array", "items": { "type": "object" } }
+      }
+    },
     "agent": {
       "type": "object",
       "additionalProperties": false,
