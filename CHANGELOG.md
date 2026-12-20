@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.1.0...orthanc-v0.1.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* link the agent image and the chart to the repository on GHCR ([41ce8bf](https://github.com/petebeegle-lab/orthanc/commit/41ce8bfe90ab6735a031b079cdbdca84aa9473f6))
+* link the agent image and the chart to the repository on GHCR ([57eff7f](https://github.com/petebeegle-lab/orthanc/commit/57eff7fa434f62b069ef33d5e5def7d43145be74))
+* make Secret files readable by non-root pods, and accept flattened App keys ([f6a0f78](https://github.com/petebeegle-lab/orthanc/commit/f6a0f78a910aa9508ce06e116f13dd7a8b87948c))
+* make Secret files readable by non-root pods, and accept flattened App keys ([40f9076](https://github.com/petebeegle-lab/orthanc/commit/40f9076b4ce09b5e683c22f6453228fa91165d6c))
+* publish releases without ko's SBOM, and allow re-publishing a tag ([9eb0df5](https://github.com/petebeegle-lab/orthanc/commit/9eb0df5626ac57d06d4c0cefe0607539ba9c5b6a))
+* publish releases without ko's SBOM, and allow re-publishing a tag ([3610d7f](https://github.com/petebeegle-lab/orthanc/commit/3610d7fa25e06c4e71e7bce3e63328be740315ce))
+
 ## 0.1.0 (2026-12-19)
 
 
