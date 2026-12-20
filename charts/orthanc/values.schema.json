@@ -5,6 +5,7 @@
   "required": ["image", "agent", "github", "claude", "allowlist", "boards"],
   "properties": {
     "image": { "$ref": "#/definitions/image" },
+    "logsURL": { "type": "string" },
     "agent": {
       "type": "object",
       "additionalProperties": false,

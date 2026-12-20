@@ -39,6 +39,26 @@ allowlist: []
 #     repos: [orthanc]
 boards: []
 
+# An optional template for the link to a run's logs in failure comments. When
+# empty, comments name the Job and its namespace instead. It must start with
+# http:// or https:// and contain {job}. Three tokens are filled in:
+#   {job}   the Job name, e.g. orthanc-9-abcd1234
+#   {from}  the Job's creation time minus a minute, in epoch milliseconds
+#   {to}    when the comment is written, in epoch milliseconds
+# Without {from} and {to} the link opens on the last hour, which is empty by
+# the time anyone clicks it.
+#
+# Store the template already URL-encoded, apart from those literal tokens.
+# orthanc replaces exactly them and encodes nothing, so any other braces (the
+# LogQL ones, say) must already be %7B and %7D. The namespace is written in
+# the template; there is no {namespace} token. Decoded, a Grafana Explore link
+# looks like:
+#   https://grafana.example.com/explore?schemaVersion=1&orgId=1&panes={"run":{
+#     "datasource":"loki","queries":[{"refId":"A","datasource":{"type":"loki",
+#     "uid":"loki"},"expr":"{namespace=\"orthanc\", pod=~\"{job}-.*\"}"}],
+#     "range":{"from":"{from}","to":"{to}"}}}
+logsURL: ""
+
 pollInterval: 45s
 
 # The most agent Jobs running at once, across every board. Cards past the limit

@@ -2,7 +2,9 @@ package config_test
 
 import (
 	"bytes"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -118,5 +120,38 @@ func TestTheChartRendersTheRunLimits(t *testing.T) {
 	}
 	if _, err := render("--set", "maxConcurrentRuns=0"); err == nil {
 		t.Error("the chart accepted maxConcurrentRuns: 0")
+	}
+}
+
+// TestTheChartPassesLogsURLThroughUnchanged guards the encoding rule: the
+// template is stored already URL-encoded, so Helm must not re-escape its '%'
+// or '{'.
+func TestTheChartPassesLogsURLThroughUnchanged(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	const tmpl = "https://grafana.example.com/explore?schemaVersion=1&panes=%7B%22expr%22:%22%7Bnamespace=%5C%22orthanc%5C%22,%20pod=~%5C%22{job}-.*%5C%22%7D%22,%22from%22:%22{from}%22,%22to%22:%22{to}%22%7D"
+	vals := filepath.Join(t.TempDir(), "values.yaml")
+	if err := os.WriteFile(vals, []byte("logsURL: '"+tmpl+"'\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("helm", "template", "orthanc", "../../charts/orthanc",
+		"--namespace", "orthanc", "--values", "../../charts/orthanc/ci/test-values.yaml", "--values", vals,
+		"--show-only", "templates/configmap.yaml").Output()
+	if err != nil {
+		t.Fatalf("helm template: %v", err)
+	}
+	var cm struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := yaml.Unmarshal(out, &cm); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Parse(strings.NewReader(cm.Data["config.json"]))
+	if err != nil {
+		t.Fatalf("the controller rejects the chart's config: %v", err)
+	}
+	if c.LogsURL != tmpl {
+		t.Errorf("LogsURL = %q, want it unchanged", c.LogsURL)
 	}
 }

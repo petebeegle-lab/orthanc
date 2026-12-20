@@ -142,3 +142,39 @@ func TestRunLimitsRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestLogsURLIsOptional(t *testing.T) {
+	c, err := config.Parse(strings.NewReader(valid))
+	if err != nil || c.LogsURL != "" {
+		t.Fatalf("Parse = %q, %v", c.LogsURL, err)
+	}
+}
+
+func TestLogsURLKeepsTheTemplateAsWritten(t *testing.T) {
+	const tmpl = "https://grafana.example.com/explore?panes=%7B%22expr%22:%22%7Bpod=~%5C%22{job}-.*%5C%22%7D%22,%22from%22:%22{from}%22,%22to%22:%22{to}%22%7D"
+	in := strings.Replace(valid, `"pollInterval"`, `"logsURL": "`+strings.ReplaceAll(tmpl, `\`, `\\`)+`", "pollInterval"`, 1)
+	c, err := config.Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.LogsURL != tmpl {
+		t.Errorf("LogsURL = %q, want it unchanged", c.LogsURL)
+	}
+}
+
+func TestLogsURLRejects(t *testing.T) {
+	cases := map[string]string{
+		"no scheme":  "grafana.example.com/explore?pod={job}",
+		"bad scheme": "ftp://grafana.example.com/{job}",
+		"no {job}":   "https://grafana.example.com/explore?from={from}",
+	}
+	for name, u := range cases {
+		t.Run(name, func(t *testing.T) {
+			in := strings.Replace(valid, `"pollInterval"`, `"logsURL": "`+u+`", "pollInterval"`, 1)
+			_, err := config.Parse(strings.NewReader(in))
+			if err == nil || !strings.Contains(err.Error(), "logsURL") {
+				t.Errorf("Parse error = %v, want it to mention logsURL", err)
+			}
+		})
+	}
+}

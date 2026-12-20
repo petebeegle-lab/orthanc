@@ -152,11 +152,13 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 				GitName:           bot.Login,
 				GitEmail:          bot.Email,
 			}},
-			Limit:   cfg.MaxConcurrentRuns,
-			Backoff: cfg.UsageLimitBackoff,
-			Trust:   trust.New(cfg.Allowlist),
-			Self:    bot.Login,
-			Log:     log,
+			Limit:     cfg.MaxConcurrentRuns,
+			Backoff:   cfg.UsageLimitBackoff,
+			Trust:     trust.New(cfg.Allowlist),
+			Self:      bot.Login,
+			Log:       log,
+			LogsURL:   cfg.LogsURL,
+			Namespace: cfg.Agent.Namespace,
 		}
 		log.Info("acting as", "owner", b.Owner, "bot", bot.Login)
 	}

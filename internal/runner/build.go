@@ -19,8 +19,11 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 )
 
-// DefaultDeadline caps a run below the one-hour life of its push token.
-const DefaultDeadline = 50 * time.Minute
+// DefaultDeadline is how long a run may take unless its lane says otherwise.
+const DefaultDeadline = 45 * time.Minute
+
+// MaxDeadline caps any run below the one-hour life of its push token.
+const MaxDeadline = 50 * time.Minute
 
 // Labels on every object of a run.
 const (
@@ -60,7 +63,10 @@ type Run struct {
 	Base   string // the branch new work starts from
 	Branch string // the only branch this run may push
 	Push   bool   // whether the lane's commits are pushed
-	Prompt string
+	// Deadline is the run's time limit; zero means the Options' deadline.
+	// Anything above MaxDeadline is clamped to it.
+	Deadline time.Duration
+	Prompt   string
 	// Context holds extra files for /context, beside prompt.md: the issue,
 	// comments, plan, PR diff and review threads.
 	Context map[string]string
@@ -77,9 +83,14 @@ const (
 // Build returns the Job for r and the Secret and ConfigMap it mounts. The
 // Secret's token is empty; Launch fills it.
 func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
-	if o.Deadline == 0 {
-		o.Deadline = DefaultDeadline
+	deadline := r.Deadline
+	if deadline == 0 {
+		deadline = o.Deadline
 	}
+	if deadline == 0 {
+		deadline = DefaultDeadline
+	}
+	deadline = min(deadline, MaxDeadline)
 	if o.RemoteBase == "" {
 		o.RemoteBase = "https://github.com"
 	}
@@ -87,7 +98,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		o.ClaudeTokenKey = tokenKey
 	}
 	owner, repo, _ := strings.Cut(r.Repo, "/")
-	name := jobName(r)
+	name := JobName(r.Issue, r.ID)
 	labels := map[string]string{
 		LabelManagedBy: managedBy,
 		LabelRun:       r.ID,
@@ -166,7 +177,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		ObjectMeta: meta(name),
 		Spec: batchv1.JobSpec{
 			BackoffLimit:            ptr(int32(0)),
-			ActiveDeadlineSeconds:   ptr(int64(o.Deadline.Seconds())),
+			ActiveDeadlineSeconds:   ptr(int64(deadline.Seconds())),
 			TTLSecondsAfterFinished: ptr(int32((24 * time.Hour).Seconds())),
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: labels},
@@ -199,8 +210,8 @@ func containerSecurity() *corev1.SecurityContext {
 	}
 }
 
-// jobName is "orthanc-<issue>-<run>", well under the 63-character limit.
-func jobName(r Run) string { return fmt.Sprintf("orthanc-%d-%s", r.Issue, r.ID) }
+// JobName is "orthanc-<issue>-<run>", well under the 63-character limit.
+func JobName(issue int, id string) string { return fmt.Sprintf("orthanc-%d-%s", issue, id) }
 
 func laneLabel(l lane.Lane) string { return strings.ReplaceAll(strings.ToLower(string(l)), " ", "-") }
 

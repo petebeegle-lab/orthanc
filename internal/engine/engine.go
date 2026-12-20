@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"text/template"
 	"time"
@@ -66,6 +67,13 @@ type Engine struct {
 	Limit   int                  // most runs at once; 0 means DefaultLimit
 	Backoff time.Duration        // how long a usage-limited run waits when Claude gave no reset time; 0 means DefaultBackoff
 	Now     func() time.Time     // defaults to time.Now
+	// Timeouts are each lane's run time limit; a missing lane gets
+	// runner.DefaultDeadline, and nothing runs longer than runner.MaxDeadline.
+	Timeouts map[lane.Lane]time.Duration
+	// LogsURL is a template for a link to a run's logs; see logsLink.
+	LogsURL string
+	// Namespace is where Jobs run; it names the logs when LogsURL is unset.
+	Namespace string
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.
@@ -168,6 +176,17 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 			Mover:  MoverOf(actor, c.LastMove != nil, e.Self, e.Trust.Allows),
 			Run:    run,
 			Now:    now,
+		}
+		// A held run is not a failure, so it needs no retry count, and reading
+		// the comments on every poll of a long hold would waste API calls.
+		held := run != nil && run.Outcome != nil && run.Outcome.UsageLimit
+		if run != nil && !in.Closed && run.Done() && in.Lane == run.Lane && !held && isFailure(run) {
+			retried, err := e.retried(ctx, c, run)
+			if err != nil {
+				e.Log.ErrorContext(ctx, "read comments; will retry next poll", "issue", c.Issue.Number, "err", err)
+				continue
+			}
+			in.Retried = retried
 		}
 		actions := Decide(in)
 		if len(actions) == 0 {
@@ -279,7 +298,8 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, l lane.Lane) error {
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
 		Repo: repo, Issue: n, Lane: l, Model: models[l],
-		Base: base, Branch: branch, Push: l == lane.Building,
+		Deadline: e.deadline(l),
+		Base:     base, Branch: branch, Push: l == lane.Building,
 		Prompt: prompt.String(), Context: files,
 	})
 	if err != nil {
@@ -359,13 +379,19 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	case PostNoChanges:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.", body))
+	case PostRetry:
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+			"The %s run failed: %s\n\nRetrying once. %s",
+			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run)),
+			marker.MustEncode("retry", retryMarker{Run: run.ID, Lane: run.Lane}))
 	case PostFailure:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"The %s run failed: %s\n\nDrag the card back to **%s** to try again.", strings.ToLower(string(run.Lane)), failureReason(run), run.Lane))
+			"The %s run failed: %s\n\n%s\n\nDrag the card back to **%s** to try again.",
+			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run), run.Lane))
 	case PostLate:
 		what := body
 		if what == "" {
-			what = "It failed: " + failureReason(run)
+			what = "It failed: " + e.failureReason(run)
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s",
@@ -380,8 +406,10 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	return fmt.Errorf("unknown post kind %d", kind)
 }
 
-func failureReason(run *runner.State) string {
+func (e *Engine) failureReason(run *runner.State) string {
 	switch {
+	case strings.Contains(run.Reason, "DeadlineExceeded"):
+		return "it timed out after " + formatDuration(e.deadline(run.Lane)) + "."
 	case run.Outcome != nil && run.Outcome.Error != "":
 		return run.Outcome.Error
 	case run.Reason != "":
@@ -396,7 +424,7 @@ type runMarker struct {
 }
 
 // postOnce comments on issue or PR n unless orthanc already posted for this run.
-func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body string) error {
+func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body string, extra ...string) error {
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {
 		return err
@@ -407,7 +435,7 @@ func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body s
 			return nil
 		}
 	}
-	_, err = e.GitHub.CreateComment(ctx, repo, n, body+"\n\n"+marker.MustEncode("run", runMarker{ID: runID}))
+	_, err = e.GitHub.CreateComment(ctx, repo, n, strings.Join(append([]string{body, marker.MustEncode("run", runMarker{ID: runID})}, extra...), "\n\n"))
 	return err
 }
 
@@ -452,4 +480,71 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		Body:  fmt.Sprintf("%s\n\nCloses #%d\n\n%s", summary, c.Issue.Number, marker.MustEncode("run", runMarker{ID: run.ID})),
 	})
 	return err
+}
+
+// retryMarker records that orthanc retried a failed run: which run failed,
+// and in which lane. Its comment's time, against the card's last move, tells
+// whether a later failure is the second.
+type retryMarker struct {
+	Run  string    `json:"run"`
+	Lane lane.Lane `json:"lane"`
+}
+
+// retried reports whether orthanc already retried a failure in run's lane
+// since the card last moved. Only orthanc's own markers count, and a marker
+// for run itself doesn't: that is a crash between the retry comment and the
+// new Job, and the retry is still owed.
+func (e *Engine) retried(ctx context.Context, c gh.Card, run *runner.State) (bool, error) {
+	comments, err := e.GitHub.Comments(ctx, c.Issue.Repo, c.Issue.Number)
+	if err != nil {
+		return false, err
+	}
+	var since time.Time
+	if c.LastMove != nil {
+		since = c.LastMove.At
+	}
+	for _, cm := range comments {
+		var m retryMarker
+		if ok, _ := marker.Decode(cm.Body, "retry", &m); ok && e.isSelf(cm.Author) &&
+			m.Lane == run.Lane && m.Run != run.ID && cm.CreatedAt.After(since) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// deadline is the time limit for a run in l: its setting, else the default,
+// never above runner.MaxDeadline.
+func (e *Engine) deadline(l lane.Lane) time.Duration {
+	d := e.Timeouts[l]
+	if d <= 0 {
+		d = runner.DefaultDeadline
+	}
+	return min(d, runner.MaxDeadline)
+}
+
+// formatDuration renders 45m0s as 45m.
+func formatDuration(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = strings.TrimSuffix(s, "0s")
+	}
+	return s
+}
+
+// logsLink says where to read a run's logs. With a LogsURL it fills the
+// template's {job}, {from} and {to} tokens and nothing else: the template is
+// stored already URL-encoded, so the values (a DNS-safe name and epoch
+// milliseconds) need no escaping and no other brace is touched.
+func (e *Engine) logsLink(run *runner.State) string {
+	job := runner.JobName(run.Issue, run.ID)
+	if e.LogsURL == "" {
+		return fmt.Sprintf("Logs: Job `%s` in namespace `%s`.", job, e.Namespace)
+	}
+	url := strings.NewReplacer(
+		"{job}", job,
+		"{from}", strconv.FormatInt(run.Created.Add(-time.Minute).UnixMilli(), 10),
+		"{to}", strconv.FormatInt(e.now().UnixMilli(), 10),
+	).Replace(e.LogsURL)
+	return "[Logs](" + url + ")"
 }

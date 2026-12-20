@@ -51,6 +51,9 @@ type Input struct {
 	Mover  Mover
 	Run    *runner.State // the issue's run, if it has a Job; nil otherwise
 	Now    time.Time     // for a held run's back-off
+	// Retried is true when orthanc already retried this lane since the card's
+	// last move, so a failure now is the second.
+	Retried bool
 }
 
 // ActionKind is one step the engine takes.
@@ -79,6 +82,7 @@ const (
 	PostLate                      // a result that arrived after the human moved the card
 	PostCancelled                 // a run stopped because the card moved
 	PostHeld                      // a run on hold for the Claude usage limit
+	PostRetry                     // a failed run is being retried once
 )
 
 // Action is one step, with its argument.
@@ -150,6 +154,10 @@ func Decide(in Input) []Action {
 			// Moved while the run was finishing: report, don't move.
 			return []Action{{Kind: Post, Post: PostLate}, {Kind: DeleteRun}}
 		}
+		if isFailure(r) && !in.Retried {
+			// Delete before launching, so a lane never has two Jobs.
+			return []Action{{Kind: Post, Post: PostRetry}, {Kind: DeleteRun}, {Kind: Launch, Lane: r.Lane}}
+		}
 		post, to := resultOf(r)
 		return []Action{{Kind: Post, Post: post}, {Kind: Move, Lane: to}, {Kind: DeleteRun}}
 	}
@@ -163,10 +171,17 @@ func Decide(in Input) []Action {
 	return nil
 }
 
+// isFailure reports whether a finished run crashed, timed out or produced no
+// result. A question, or a build that committed nothing, is not a failure.
+func isFailure(r *runner.State) bool {
+	o := r.Outcome
+	return r.Phase == runner.Failed || o == nil || o.Result == nil || o.Error != ""
+}
+
 // resultOf maps a finished run to what to post and where the card goes.
 func resultOf(r *runner.State) (PostKind, lane.Lane) {
 	o := r.Outcome
-	if r.Phase == runner.Failed || o == nil || o.Result == nil || o.Error != "" {
+	if isFailure(r) {
 		return PostFailure, lane.Blocked
 	}
 	if o.Result.Kind == agentrun.Question {
