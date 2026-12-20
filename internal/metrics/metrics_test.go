@@ -1,0 +1,80 @@
+package metrics_test
+
+import (
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/metrics"
+)
+
+func scrape(t *testing.T, r *metrics.Registry) (string, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	r.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	return rec.Body.String(), rec.Header().Get("Content-Type")
+}
+
+func TestExpositionFormat(t *testing.T) {
+	r := metrics.NewRegistry()
+	c := r.Counter("things_total", "Things, with a\nnewline and a \\ slash.", "kind", "who")
+	c.Add(2, "b", "x")
+	c.Add(1, "a", "y")
+	c.Add(0.5, "a", "y")
+	c.Add(1, "q", `say "hi"\`+"\nnow")
+	h := r.Histogram("wait_seconds", "Waiting.", []float64{1, 10}, "kind")
+	h.Observe(0.5, "a")
+	h.Observe(5, "a")
+	h.Observe(50, "a")
+	h.Observe(10, "b")
+
+	got, ct := scrape(t, r)
+	if ct != "text/plain; version=0.0.4; charset=utf-8" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	want, err := os.ReadFile("testdata/exposition.golden")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("exposition mismatch.\ngot:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestAnEmptyRegistryServesNothingButStillAnswers(t *testing.T) {
+	got, _ := scrape(t, metrics.NewRegistry())
+	if got != "" {
+		t.Errorf("body = %q", got)
+	}
+}
+
+func TestRecorderFillsTheRunMetrics(t *testing.T) {
+	rec := metrics.NewRecorder()
+	rec.RunFinished(lane.Planning, "plan", "claude-opus-5-5", 3*time.Minute, &agentrun.Usage{InputTokens: 10, OutputTokens: 20, CacheReadTokens: 30, CacheCreationTokens: 40, CostUSD: 0.25})
+	rec.RunFinished(lane.Building, "failed", "", time.Minute, nil)
+	rec.Queued(lane.Building, 30*time.Second)
+	got, _ := scrape(t, rec.Registry)
+	for _, line := range []string{
+		`orthanc_runs_total{lane="planning",outcome="plan"} 1`,
+		`orthanc_runs_total{lane="building",outcome="failed"} 1`,
+		`orthanc_run_duration_seconds_count{lane="planning",outcome="plan"} 1`,
+		`orthanc_run_duration_seconds_sum{lane="planning",outcome="plan"} 180`,
+		`orthanc_run_queue_seconds_count{lane="building"} 1`,
+		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="input"} 10`,
+		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="output"} 20`,
+		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="cache_read"} 30`,
+		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="cache_creation"} 40`,
+		`orthanc_run_cost_usd_total{lane="planning",model="claude-opus-5-5"} 0.25`,
+	} {
+		if !strings.Contains(got, line+"\n") {
+			t.Errorf("missing %q in:\n%s", line, got)
+		}
+	}
+	if strings.Contains(got, `lane="building",model`) {
+		t.Errorf("a run with no usage recorded tokens:\n%s", got)
+	}
+}
