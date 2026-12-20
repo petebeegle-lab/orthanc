@@ -56,6 +56,17 @@ type Runs interface {
 	Hold(ctx context.Context, id string, until time.Time) error
 }
 
+// Metrics is where the engine reports runs. See docs/decisions.md, "Metrics
+// are in-memory counters".
+type Metrics interface {
+	// RunFinished reports a run that has ended and whose Job was deleted. The
+	// outcome is plan, summary, question, no_changes, failed, timed_out,
+	// usage_limit or cancelled. usage is nil when Claude reported none.
+	RunFinished(l lane.Lane, outcome, model string, d time.Duration, usage *agentrun.Usage)
+	// Queued reports how long a card waited before its first run in l started.
+	Queued(l lane.Lane, wait time.Duration)
+}
+
 // Engine is the controller's Observer that acts on the board.
 type Engine struct {
 	GitHub  GitHub
@@ -74,6 +85,8 @@ type Engine struct {
 	LogsURL string
 	// Namespace is where Jobs run; it names the logs when LogsURL is unset.
 	Namespace string
+	// Metrics receives run telemetry; nil means none.
+	Metrics Metrics
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.
@@ -239,13 +252,16 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, c gh.Card, run *ru
 		case Move:
 			err = e.move(ctx, board, c, a.Lane)
 		case Launch:
-			err = e.launch(ctx, c, a.Lane)
+			err = e.launch(ctx, c, run, a.Lane)
 		case Hold:
 			err = e.Runs.Hold(ctx, run.ID, e.retryAt(run.Outcome))
 		case CancelRun, DeleteRun:
 			err = e.Runs.Cancel(ctx, run.ID)
-			if errors.Is(err, runner.ErrNoRun) {
-				err = nil
+			switch {
+			case errors.Is(err, runner.ErrNoRun):
+				err = nil // already gone, and counted when it went
+			case err == nil:
+				e.recordFinished(run, a.Kind == CancelRun)
 			}
 		case Post:
 			err = e.post(ctx, c, run, a.Post)
@@ -271,7 +287,7 @@ type promptData struct {
 	HasPlan                         bool
 }
 
-func (e *Engine) launch(ctx context.Context, c gh.Card, l lane.Lane) error {
+func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l lane.Lane) error {
 	repo, n := c.Issue.Repo, c.Issue.Number
 	base, err := e.GitHub.DefaultBranch(ctx, repo)
 	if err != nil {
@@ -306,6 +322,11 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, l lane.Lane) error {
 		return err
 	}
 	e.Log.InfoContext(ctx, "launched", "issue", n, "lane", l, "run", r.ID, "branch", branch)
+	// A retry or a relaunch after a hold has a prior run, and would report that
+	// run's whole time as waiting.
+	if e.Metrics != nil && prior == nil && c.LastMove != nil {
+		e.Metrics.Queued(l, e.now().Sub(c.LastMove.At))
+	}
 	return nil
 }
 
@@ -375,16 +396,16 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	}
 	switch kind {
 	case PostPlan:
-		return e.upsertPlan(ctx, repo, n, run.ID, body)
+		return e.upsertPlan(ctx, repo, n, run, body)
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostQuestion:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"**The %s run has a question** and stopped until it's answered:\n\n%s\n\nAnswer in a comment, then drag the card back to **%s**.",
-			strings.ToLower(string(run.Lane)), body, run.Lane))
+			"**The %s run has a question** and stopped until it's answered:\n\n%s\n\nAnswer in a comment, then drag the card back to **%s**.\n\n%s",
+			strings.ToLower(string(run.Lane)), body, run.Lane, e.logsLink(run)))
 	case PostNoChanges:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.", body))
+			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", body, e.logsLink(run)))
 	case PostRetry:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\nRetrying once. %s",
@@ -400,14 +421,14 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			what = "It failed: " + e.failureReason(run)
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s",
-			strings.ToLower(string(run.Lane)), c.Lane, what))
+			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
+			strings.ToLower(string(run.Lane)), c.Lane, what, e.logsLink(run)))
 	case PostHeld:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"Hit the Claude usage limit. The run is on hold and will retry at %s.", e.retryAt(run.Outcome).UTC().Format(time.RFC3339)))
+			"Hit the Claude usage limit. The run is on hold and will retry at %s.\n\n%s", e.retryAt(run.Outcome).UTC().Format(time.RFC3339), e.logsLink(run)))
 	case PostCancelled:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"Stopped the %s run: the card moved to **%s**.", strings.ToLower(string(run.Lane)), c.Lane))
+			"Stopped the %s run: the card moved to **%s**.\n\n%s", strings.ToLower(string(run.Lane)), c.Lane, e.logsLink(run)))
 	}
 	return fmt.Errorf("unknown post kind %d", kind)
 }
@@ -445,9 +466,9 @@ func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body s
 	return err
 }
 
-func (e *Engine) upsertPlan(ctx context.Context, repo string, n int, runID, plan string) error {
-	body := fmt.Sprintf("%s\n\n%s\n%sTo change it, comment and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n%s",
-		planHeader, plan, planFooter, marker.MustEncode("plan", planMarker{Run: runID}))
+func (e *Engine) upsertPlan(ctx context.Context, repo string, n int, run *runner.State, plan string) error {
+	body := fmt.Sprintf("%s\n\n%s\n%sTo change it, comment and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n%s\n\n%s",
+		planHeader, plan, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID}))
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {
 		return err
@@ -473,7 +494,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		return err
 	}
 	if pr != nil && pr.State == "open" {
-		return e.postOnce(ctx, repo, pr.Number, run.ID, "Pushed new commits:\n\n"+summary)
+		return e.postOnce(ctx, repo, pr.Number, run.ID, "Pushed new commits:\n\n"+summary+"\n\n"+e.logsLink(run))
 	}
 	base, err := e.GitHub.DefaultBranch(ctx, repo)
 	if err != nil {
@@ -483,7 +504,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		Title: c.Issue.Title,
 		Head:  branch,
 		Base:  base,
-		Body:  fmt.Sprintf("%s\n\nCloses #%d\n\n%s", summary, c.Issue.Number, marker.MustEncode("run", runMarker{ID: run.ID})),
+		Body:  fmt.Sprintf("%s\n\nCloses #%d\n\n%s\n\n%s", summary, c.Issue.Number, e.logsLink(run), marker.MustEncode("run", runMarker{ID: run.ID})),
 	})
 	return err
 }
@@ -553,4 +574,51 @@ func (e *Engine) logsLink(run *runner.State) string {
 		"{to}", strconv.FormatInt(e.now().UnixMilli(), 10),
 	).Replace(e.LogsURL)
 	return "[Logs](" + url + ")"
+}
+
+// recordFinished reports a run whose Job has just been deleted. It is called
+// only after the delete succeeded, and a Job is deleted once, so each run is
+// counted once however many polls its handling took.
+func (e *Engine) recordFinished(run *runner.State, cancelled bool) {
+	if e.Metrics == nil || run == nil {
+		return
+	}
+	outcome := "cancelled"
+	if !cancelled {
+		outcome = outcomeLabel(run)
+	}
+	start := run.Started
+	if start.IsZero() {
+		start = run.Created
+	}
+	end := run.Finished
+	if cancelled || end.IsZero() {
+		end = e.now()
+	}
+	var usage *agentrun.Usage
+	if run.Outcome != nil {
+		usage = run.Outcome.Usage
+	}
+	e.Metrics.RunFinished(run.Lane, outcome, run.Model, max(end.Sub(start), 0), usage)
+}
+
+// outcomeLabel names how a finished run ended, for the metrics.
+func outcomeLabel(r *runner.State) string {
+	o := r.Outcome
+	switch {
+	case o != nil && o.UsageLimit:
+		return "usage_limit"
+	case strings.Contains(r.Reason, "DeadlineExceeded"):
+		return "timed_out"
+	case isFailure(r):
+		return "failed"
+	case o.Result.Kind == agentrun.Question:
+		return "question"
+	case r.Lane == lane.Planning:
+		return "plan"
+	case o.Pushed:
+		return "summary"
+	default:
+		return "no_changes"
+	}
 }

@@ -92,10 +92,11 @@ func (f *fakeGitHub) human(n int, author, body string) {
 
 // fakeRuns is an in-memory runner.
 type fakeRuns struct {
-	launched []runner.Run
-	states   map[string]*runner.State
-	deleted  []string
-	holds    []time.Time
+	launched  []runner.Run
+	states    map[string]*runner.State
+	deleted   []string
+	holds     []time.Time
+	cancelErr error // returned by Cancel, without deleting
 }
 
 func newFakeRuns() *fakeRuns { return &fakeRuns{states: map[string]*runner.State{}} }
@@ -116,6 +117,9 @@ func (f *fakeRuns) Get(_ context.Context, id string) (runner.State, error) {
 }
 
 func (f *fakeRuns) Cancel(_ context.Context, id string) error {
+	if f.cancelErr != nil {
+		return f.cancelErr
+	}
 	delete(f.states, id)
 	f.deleted = append(f.deleted, id)
 	return nil

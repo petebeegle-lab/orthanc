@@ -1,5 +1,6 @@
 {{- if .Values.networkPolicy.enabled }}
-# The controller reaches only DNS, GitHub's API and the Kubernetes API.
+# The controller reaches only DNS, GitHub's API and the Kubernetes API, and admits
+# scrapes of its metrics port from metrics.scrapeFrom.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -37,6 +38,15 @@ spec:
         - ports:
             - port: "6443"
               protocol: TCP
+  {{- with .Values.metrics.scrapeFrom }}
+  ingress:
+    - fromEndpoints:
+        {{- toYaml . | nindent 8 }}
+      toPorts:
+        - ports:
+            - port: {{ $.Values.metrics.port | quote }}
+              protocol: TCP
+  {{- end }}
 ---
 # Agent Jobs reach only DNS, GitHub, the Claude API and the hosts their builds
 # need. See docs/decisions.md, "Each run is a Job, and the agent only changes code".

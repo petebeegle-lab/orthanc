@@ -224,8 +224,15 @@ func Finish(ctx context.Context, cfg Config, out io.Writer) error {
 }
 
 func finish(ctx context.Context, cfg Config) (agentrun.Outcome, error) {
+	st := readStatus(cfg.StatusFile)
+	o, err := finishRun(ctx, cfg, st)
+	o.Usage = st.Usage // on every path, so metrics see failed and held runs too
+	return o, err
+}
+
+func finishRun(ctx context.Context, cfg Config, st agentrun.ClaudeStatus) (agentrun.Outcome, error) {
 	var o agentrun.Outcome
-	if st := readStatus(cfg.StatusFile); st.UsageLimit {
+	if st.UsageLimit {
 		// On hold: no result to read, and partial work is not pushed.
 		return agentrun.Outcome{UsageLimit: true, ResetsAt: st.ResetsAt}, nil
 	}

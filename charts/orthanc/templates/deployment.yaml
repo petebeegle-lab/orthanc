@@ -19,6 +19,9 @@ spec:
         {{- include "orthanc.selector" . | nindent 8 }}
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ .Values.metrics.port | quote }}
+        prometheus.io/path: /metrics
     spec:
       serviceAccountName: {{ .Release.Name }}
       enableServiceLinks: false
@@ -35,7 +38,11 @@ spec:
         - name: controller
           image: {{ include "orthanc.image" (dict "image" .Values.image "root" .) }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
-          args: ["run", "--config", "/etc/orthanc/config.json", "--log-level", {{ .Values.logLevel | quote }}]
+          args: ["run", "--config", "/etc/orthanc/config.json", "--log-level", {{ .Values.logLevel | quote }}, "--metrics-addr", {{ printf ":%v" .Values.metrics.port | quote }}]
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:

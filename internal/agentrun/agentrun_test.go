@@ -69,3 +69,18 @@ func TestAHeldOutcomeRoundTripsThroughLogs(t *testing.T) {
 		t.Errorf("a plain outcome reads as held: %+v", plain)
 	}
 }
+
+func TestUsageRoundTripsThroughLogsAndOldLinesStillParse(t *testing.T) {
+	in := agentrun.Outcome{Error: "x", Usage: &agentrun.Usage{InputTokens: 10, OutputTokens: 20, CacheReadTokens: 30, CacheCreationTokens: 40, CostUSD: 1.25}}
+	out, err := agentrun.ParseOutcome(strings.NewReader(in.Line() + "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Usage == nil || *out.Usage != *in.Usage {
+		t.Errorf("usage = %+v, want %+v", out.Usage, in.Usage)
+	}
+	old, err := agentrun.ParseOutcome(strings.NewReader(`ORTHANC-OUTCOME {"pushed":false,"error":"old"}` + "\n"))
+	if err != nil || old.Usage != nil || old.Error != "old" {
+		t.Errorf("old line = %+v, %v", old, err)
+	}
+}

@@ -572,3 +572,65 @@ func TestJobNameIsExported(t *testing.T) {
 		t.Errorf("JobName = %q", got)
 	}
 }
+
+func TestBuildAnnotatesTheModel(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	if got := job.Annotations["orthanc.dev/model"]; got != "claude-sonnet-5-5" {
+		t.Errorf("model annotation = %q", got)
+	}
+}
+
+func TestStateReadsModelStartAndFinishTimes(t *testing.T) {
+	started := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		cond     batchv1.JobConditionType
+		complete *time.Time
+		failedAt time.Time
+		want     time.Time
+	}{
+		"complete": {batchv1.JobComplete, ptrTime(started.Add(7 * time.Minute)), time.Time{}, started.Add(7 * time.Minute)},
+		"failed":   {batchv1.JobFailed, nil, started.Add(45 * time.Minute), started.Add(45 * time.Minute)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, kube, _ := newLauncher(t)
+			r, _ := l.Launch(context.Background(), run())
+			jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
+			job := jobs.Items[0]
+			job.Status.StartTime = &metav1.Time{Time: started}
+			if tc.complete != nil {
+				job.Status.CompletionTime = &metav1.Time{Time: *tc.complete}
+			}
+			job.Status.Conditions = []batchv1.JobCondition{{Type: tc.cond, Status: corev1.ConditionTrue, LastTransitionTime: metav1.Time{Time: tc.failedAt}}}
+			if _, err := kube.BatchV1().Jobs("orthanc").UpdateStatus(context.Background(), &job, metav1.UpdateOptions{}); err != nil {
+				t.Fatal(err)
+			}
+			all, err := l.All(context.Background())
+			if err != nil || len(all) != 1 {
+				t.Fatalf("All = %+v, %v", all, err)
+			}
+			st := all[0]
+			if st.ID != r.ID || st.Model != "claude-sonnet-5-5" || !st.Started.Equal(started) || !st.Finished.Equal(tc.want) {
+				t.Errorf("state = %+v, want started %v finished %v", st, started, tc.want)
+			}
+		})
+	}
+}
+
+func TestAllSkipsJobsThatAreBeingDeleted(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	if _, err := l.Launch(context.Background(), run()); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
+	job := jobs.Items[0]
+	job.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+	if _, err := kube.BatchV1().Jobs("orthanc").Update(context.Background(), &job, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := l.All(context.Background())
+	if err != nil || len(all) != 0 {
+		t.Errorf("All = %+v, %v; want none", all, err)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
