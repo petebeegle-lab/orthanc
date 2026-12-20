@@ -64,3 +64,23 @@ func TestTokenClientSendsTheToken(t *testing.T) {
 		t.Errorf("auth = %q", got)
 	}
 }
+
+func TestNewAppClientAcceptsAKeyWhoseLineBreaksBecameSpaces(t *testing.T) {
+	// Pasting a PEM into a single-line field (1Password's text fields do
+	// this) turns its line breaks into spaces.
+	flat := []byte(strings.ReplaceAll(strings.TrimSpace(string(testKeyPEM(t))), "\n", " "))
+
+	f := newFake(t)
+	f.route("GET /orgs/petebeegle-lab/installation", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, obj{"id": 1}) })
+	if _, err := gh.NewAppClient(context.Background(), gh.AppAuth{AppID: 1, PrivateKey: flat, Owner: "petebeegle-lab", BaseURL: f.srv.URL}); err != nil {
+		t.Errorf("NewAppClient rejected a flattened key: %v", err)
+	}
+}
+
+func TestNewAppClientNamesTheWrongKindOfKey(t *testing.T) {
+	ssh := []byte("-----BEGIN OPENSSH PRIVATE KEY----- b3BlbnNzaC1rZXk= -----END OPENSSH PRIVATE KEY-----")
+	_, err := gh.NewAppClient(context.Background(), gh.AppAuth{AppID: 1, PrivateKey: ssh, Owner: "petebeegle-lab", BaseURL: "http://unused"})
+	if err == nil || !strings.Contains(err.Error(), "OPENSSH") || !strings.Contains(err.Error(), "GitHub App") {
+		t.Errorf("err = %v, want it to say this is an SSH key, not the App's key", err)
+	}
+}

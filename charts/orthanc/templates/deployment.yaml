@@ -26,6 +26,9 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        # Mounted Secret files belong to root; fsGroup gives them this group,
+        # which reads them through the 0440 mode below.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -54,7 +57,7 @@ spec:
         - name: github-app
           secret:
             secretName: {{ .Values.github.appKeySecret.name }}
-            defaultMode: 0400
+            defaultMode: 0440
             items:
               - key: {{ .Values.github.appKeySecret.key }}
                 path: private-key.pem

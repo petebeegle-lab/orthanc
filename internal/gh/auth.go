@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -26,7 +27,11 @@ func NewAppClient(ctx context.Context, a AppAuth) (*Client, error) {
 	if base == "" {
 		base = DefaultBaseURL
 	}
-	atr, err := ghinstallation.NewAppsTransport(http.DefaultTransport, a.AppID, a.PrivateKey)
+	key, err := normalizeKey(a.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+	atr, err := ghinstallation.NewAppsTransport(http.DefaultTransport, a.AppID, key)
 	if err != nil {
 		return nil, fmt.Errorf("app key: %w", err)
 	}
@@ -126,4 +131,26 @@ func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
 	return b.next.RoundTrip(r)
+}
+
+var pemBlock = regexp.MustCompile(`^-----BEGIN ([A-Z ]+)-----(.*?)-----END ([A-Z ]+)-----$`)
+
+// normalizeKey restores a PEM key whose line breaks became spaces, as
+// happens when it is pasted into a single-line field, and refuses keys that
+// can't be a GitHub App's.
+func normalizeKey(raw []byte) ([]byte, error) {
+	s := strings.TrimSpace(string(raw))
+	m := pemBlock.FindStringSubmatch(strings.ReplaceAll(s, "\n", " "))
+	if m == nil {
+		return raw, nil // not PEM at all; let the parser report it
+	}
+	kind := m[1]
+	switch kind {
+	case "RSA PRIVATE KEY", "PRIVATE KEY":
+	default:
+		return nil, fmt.Errorf("app key: this is a %q key, not a GitHub App private key "+
+			"(download one from the App's settings page; it begins -----BEGIN RSA PRIVATE KEY-----)", kind)
+	}
+	body := strings.Fields(m[2])
+	return []byte("-----BEGIN " + kind + "-----\n" + strings.Join(body, "\n") + "\n-----END " + kind + "-----\n"), nil
 }

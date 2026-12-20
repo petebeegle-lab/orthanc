@@ -467,3 +467,23 @@ func TestBuildTurnsOffClaudeCodesNonEssentialTraffic(t *testing.T) {
 		t.Error("non-essential traffic is on; the egress policy only allows the API")
 	}
 }
+
+func TestBuildMountsThePushTokenReadableByTheSteps(t *testing.T) {
+	job, secret, _ := runner.Build(run(), opts())
+	spec := job.Spec.Template.Spec
+	if spec.SecurityContext.FSGroup == nil || *spec.SecurityContext.FSGroup != *spec.SecurityContext.RunAsUser {
+		t.Fatalf("fsGroup = %v, want the steps' group so they own the token file", spec.SecurityContext.FSGroup)
+	}
+	for _, v := range spec.Volumes {
+		if v.Secret == nil || v.Secret.SecretName != secret.Name {
+			continue
+		}
+		mode := *v.Secret.DefaultMode
+		if mode&0o040 == 0 {
+			t.Errorf("token file mode %o: the steps run as a non-root user and read it through fsGroup, so it must be group-readable", mode)
+		}
+		if mode&0o007 != 0 {
+			t.Errorf("token file mode %o is readable by others", mode)
+		}
+	}
+}

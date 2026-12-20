@@ -40,3 +40,48 @@ func TestTheChartRendersAConfigTheControllerAccepts(t *testing.T) {
 		t.Errorf("config = %+v", c)
 	}
 }
+
+// TestTheChartMountsTheAppKeyReadableByTheController guards a bug found in
+// development: the controller runs as a non-root user, so the App key file
+// must be group-readable and owned through fsGroup.
+func TestTheChartMountsTheAppKeyReadableByTheController(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	out, err := exec.Command("helm", "template", "orthanc", "../../charts/orthanc",
+		"--namespace", "orthanc", "--values", "../../charts/orthanc/ci/test-values.yaml",
+		"--show-only", "templates/deployment.yaml").Output()
+	if err != nil {
+		t.Fatalf("helm template: %v", err)
+	}
+	var d struct {
+		Spec struct {
+			Template struct {
+				Spec struct {
+					SecurityContext struct {
+						RunAsUser int64  `json:"runAsUser"`
+						FSGroup   *int64 `json:"fsGroup"`
+					} `json:"securityContext"`
+					Volumes []struct {
+						Name   string `json:"name"`
+						Secret *struct {
+							DefaultMode int32 `json:"defaultMode"`
+						} `json:"secret"`
+					} `json:"volumes"`
+				} `json:"spec"`
+			} `json:"template"`
+		} `json:"spec"`
+	}
+	if err := yaml.Unmarshal(out, &d); err != nil {
+		t.Fatal(err)
+	}
+	pod := d.Spec.Template.Spec
+	if pod.SecurityContext.FSGroup == nil || *pod.SecurityContext.FSGroup != pod.SecurityContext.RunAsUser {
+		t.Errorf("fsGroup = %v, want %d", pod.SecurityContext.FSGroup, pod.SecurityContext.RunAsUser)
+	}
+	for _, v := range pod.Volumes {
+		if v.Secret != nil && (v.Secret.DefaultMode&0o040 == 0 || v.Secret.DefaultMode&0o007 != 0) {
+			t.Errorf("volume %s mode %o: want group-readable and closed to others", v.Name, v.Secret.DefaultMode)
+		}
+	}
+}
