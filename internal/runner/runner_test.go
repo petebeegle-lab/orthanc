@@ -2,7 +2,8 @@ package runner_test
 
 import (
 	"context"
-	"errors"
+	stderrors "errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -10,9 +11,13 @@ import (
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
@@ -294,7 +299,7 @@ func TestLaunchAssignsAnIDWhenNoneIsGiven(t *testing.T) {
 
 func TestLaunchCreatesNothingWhenTheTokenFails(t *testing.T) {
 	l, kube, tokens := newLauncher(t)
-	tokens.err = errors.New("App suspended")
+	tokens.err = stderrors.New("App suspended")
 
 	if _, err := l.Launch(context.Background(), run()); err == nil || !strings.Contains(err.Error(), "App suspended") {
 		t.Fatalf("Launch = %v", err)
@@ -374,7 +379,7 @@ func TestGetOfARunningJob(t *testing.T) {
 
 func TestGetOfAnUnknownRun(t *testing.T) {
 	l, _, _ := newLauncher(t)
-	if _, err := l.Get(context.Background(), "nope"); !errors.Is(err, runner.ErrNoRun) {
+	if _, err := l.Get(context.Background(), "nope"); !stderrors.Is(err, runner.ErrNoRun) {
 		t.Errorf("Get = %v, want ErrNoRun", err)
 	}
 }
@@ -485,5 +490,24 @@ func TestBuildMountsThePushTokenReadableByTheSteps(t *testing.T) {
 		if mode&0o007 != 0 {
 			t.Errorf("token file mode %o is readable by others", mode)
 		}
+	}
+}
+
+// TestLaunchSurvivesTheJobControllerTouchingTheJob reproduces a bug found in
+// development: the job controller updates a new Job right after it is
+// created, so releasing it with a full Update of the stale object conflicts.
+func TestLaunchSurvivesTheJobControllerTouchingTheJob(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	kube.PrependReactor("update", "jobs", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.NewConflict(schema.GroupResource{Group: "batch", Resource: "jobs"}, "orthanc-7-abc123",
+			fmt.Errorf("the object has been modified"))
+	})
+
+	if _, err := l.Launch(context.Background(), run()); err != nil {
+		t.Fatalf("Launch: %v", err)
+	}
+	jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
+	if len(jobs.Items) != 1 || jobs.Items[0].Spec.Suspend == nil || *jobs.Items[0].Spec.Suspend {
+		t.Errorf("the Job was not released: %+v", jobs.Items)
 	}
 }

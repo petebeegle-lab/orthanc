@@ -14,6 +14,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
@@ -119,8 +120,10 @@ func (l *Launcher) Launch(ctx context.Context, r Run) (Run, error) {
 		l.cleanup(created.Name)
 		return r, fmt.Errorf("create the context ConfigMap: %w", err)
 	}
-	created.Spec.Suspend = ptr(false)
-	if _, err := jobs.Update(ctx, created, metav1.UpdateOptions{}); err != nil {
+	// A merge patch touches only suspend. A full Update of the object read at
+	// create time conflicts, because the job controller changes it at once.
+	release := []byte(`{"spec":{"suspend":false}}`)
+	if _, err := jobs.Patch(ctx, created.Name, types.MergePatchType, release, metav1.PatchOptions{}); err != nil {
 		l.cleanup(created.Name)
 		return r, fmt.Errorf("start Job: %w", err)
 	}
