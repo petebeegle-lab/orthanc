@@ -4,6 +4,7 @@
   "pollInterval" .Values.pollInterval
   "allowlist" .Values.allowlist
   "boards" .Values.boards
+  "logsURL" .Values.logsURL
   "agent" (dict
     "namespace" .Release.Namespace
     "image" (include "orthanc.image" (dict "image" .Values.agent.image "root" .))
