@@ -161,8 +161,8 @@ func TestBuildFencesThePod(t *testing.T) {
 	if got := limits.Cpu().String(); got != "2" {
 		t.Errorf("claude CPU limit = %s, want the configured 2", got)
 	}
-	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != int64((50*time.Minute).Seconds()) {
-		t.Errorf("deadline = %v, want 50 minutes", job.Spec.ActiveDeadlineSeconds)
+	if job.Spec.ActiveDeadlineSeconds == nil || *job.Spec.ActiveDeadlineSeconds != int64((45*time.Minute).Seconds()) {
+		t.Errorf("deadline = %v, want 45 minutes", job.Spec.ActiveDeadlineSeconds)
 	}
 	if job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 0 {
 		t.Errorf("backoffLimit = %v, want 0: retries are the controller's decision", job.Spec.BackoffLimit)
@@ -509,5 +509,37 @@ func TestLaunchSurvivesTheJobControllerTouchingTheJob(t *testing.T) {
 	jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
 	if len(jobs.Items) != 1 || jobs.Items[0].Spec.Suspend == nil || *jobs.Items[0].Spec.Suspend {
 		t.Errorf("the Job was not released: %+v", jobs.Items)
+	}
+}
+
+func TestBuildDeadlineComesFromTheRunAndIsCapped(t *testing.T) {
+	cases := map[string]struct {
+		deadline time.Duration
+		want     time.Duration
+	}{
+		"unset uses the default": {0, 45 * time.Minute},
+		"a lane's own":           {20 * time.Minute, 20 * time.Minute},
+		"the cap itself":         {50 * time.Minute, 50 * time.Minute},
+		"above the cap":          {2 * time.Hour, runner.MaxDeadline},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := run()
+			r.Deadline = tc.deadline
+			job, _, _ := runner.Build(r, opts())
+			got := job.Spec.ActiveDeadlineSeconds
+			if got == nil || *got != int64(tc.want.Seconds()) {
+				t.Errorf("deadline = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if runner.MaxDeadline != 50*time.Minute || runner.DefaultDeadline != 45*time.Minute {
+		t.Errorf("default %v, max %v", runner.DefaultDeadline, runner.MaxDeadline)
+	}
+}
+
+func TestJobNameIsExported(t *testing.T) {
+	if got := runner.JobName(9, "abcd1234"); got != "orthanc-9-abcd1234" {
+		t.Errorf("JobName = %q", got)
 	}
 }

@@ -28,6 +28,9 @@ type Config struct {
 	Allowlist      []string
 	Boards         []Board
 	Agent          Agent
+	// LogsURL is an optional template for a link to a run's logs, with the
+	// tokens {job}, {from} and {to}. It is stored already URL-encoded.
+	LogsURL string
 }
 
 // Agent is how agent Jobs run.
@@ -64,6 +67,7 @@ type file struct {
 	Allowlist      []string  `json:"allowlist"`
 	Boards         []Board   `json:"boards"`
 	Agent          agentFile `json:"agent"`
+	LogsURL        string    `json:"logsURL"`
 }
 
 // Load reads and validates the config file at path.
@@ -96,6 +100,7 @@ func Parse(r io.Reader) (Config, error) {
 		PollInterval:   defaultPollInterval,
 		Allowlist:      f.Allowlist,
 		Boards:         f.Boards,
+		LogsURL:        f.LogsURL,
 	}
 	var errs []error
 	if f.PollInterval != "" {
@@ -135,6 +140,14 @@ func Parse(r io.Reader) (Config, error) {
 			if r == "" || strings.Contains(r, "/") {
 				errs = append(errs, fmt.Errorf("boards[%d]: %q must be a bare repo name in %s", i, r, b.Owner))
 			}
+		}
+	}
+	if u := f.LogsURL; u != "" {
+		switch {
+		case !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://"):
+			errs = append(errs, errors.New("logsURL must start with http:// or https://"))
+		case !strings.Contains(u, "{job}"):
+			errs = append(errs, errors.New("logsURL must contain {job}"))
 		}
 	}
 	agent, agentErrs := parseAgent(f.Agent)

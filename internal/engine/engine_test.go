@@ -308,6 +308,8 @@ func TestAFailedMoveIsRetriedWithoutPostingTwice(t *testing.T) {
 	w := newWorld(t)
 	w.at(lane.Building, "petebeegle")
 	w.poll()
+	// This is the second failure: an earlier retry is on record.
+	w.gh.commentAt(7, self, marker.MustEncode("retry", map[string]string{"run": "earlier", "lane": "Building"}), time.Now().Add(time.Second))
 	w.runs.states["run1"].Phase = runner.Failed
 	w.runs.states["run1"].Reason = "DeadlineExceeded"
 	w.gh.moveErr = errors.New("GitHub is down")
@@ -321,7 +323,7 @@ func TestAFailedMoveIsRetriedWithoutPostingTwice(t *testing.T) {
 
 	var failures int
 	for _, c := range w.gh.comments[7] {
-		if strings.Contains(c.Body, "DeadlineExceeded") {
+		if strings.Contains(c.Body, "timed out after") {
 			failures++
 		}
 	}
@@ -388,5 +390,278 @@ func TestClosingTheIssueFinishesTheCard(t *testing.T) {
 
 	if len(w.runs.deleted) != 1 || w.card.Lane != string(lane.Done) {
 		t.Errorf("deleted = %v, lane = %q; want the run cancelled and the card in Done", w.runs.deleted, w.card.Lane)
+	}
+}
+
+// fail marks a run as having crashed with reason.
+func (f *fakeRuns) fail(id, reason string) {
+	f.states[id].Phase = runner.Failed
+	f.states[id].Reason = reason
+}
+
+func (f *fakeGitHub) commentAt(n int, author, body string, at time.Time) {
+	f.nextID++
+	f.comments[n] = append(f.comments[n], gh.Comment{ID: f.nextID, Author: author, Body: body, CreatedAt: at})
+}
+
+func (f *fakeGitHub) bodies(n int) string {
+	var b strings.Builder
+	for _, c := range f.comments[n] {
+		b.WriteString(c.Body + "\n---\n")
+	}
+	return b.String()
+}
+
+func countMarkers(f *fakeGitHub, n int, kind string) int {
+	var k int
+	for _, c := range f.comments[n] {
+		if ok, _ := marker.Decode(c.Body, kind, new(any)); ok {
+			k++
+		}
+	}
+	return k
+}
+
+// buildingAfterFirstFailure starts a build and fails its first run.
+func buildingAfterFirstFailure(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+	w.runs.fail("run1", "Error: the pod crashed")
+	return w
+}
+
+func TestTheFirstFailureIsRetriedInTheSameLane(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+
+	w.poll()
+
+	if len(w.runs.launched) != 2 {
+		t.Fatalf("launched %d runs, want a retry", len(w.runs.launched))
+	}
+	first, second := w.runs.launched[0], w.runs.launched[1]
+	if second.Lane != lane.Building || second.Branch != first.Branch || !second.Push {
+		t.Errorf("retry = %+v, want the same lane and branch as %+v", second, first)
+	}
+	if len(w.runs.deleted) != 1 || w.runs.deleted[0] != "run1" {
+		t.Errorf("deleted = %v, want the failed Job", w.runs.deleted)
+	}
+	if len(w.gh.moves) != 0 || w.card.Lane != string(lane.Building) {
+		t.Errorf("the card moved on a first failure: %v", w.gh.moves)
+	}
+	if got := countMarkers(w.gh, 7, "retry"); got != 1 {
+		t.Fatalf("retry markers = %d, want 1\n%s", got, w.gh.bodies(7))
+	}
+	if body := w.gh.bodies(7); !strings.Contains(body, "the pod crashed") || !strings.Contains(body, "Retrying once") {
+		t.Errorf("retry comment lacks the reason:\n%s", body)
+	}
+}
+
+func TestASecondFailureBlocksTheCardWithTheErrorAndLogs(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+	w.eng.Namespace = "orthanc"
+	w.poll()
+	w.runs.fail("run2", "Error: out of memory")
+
+	w.poll()
+
+	if len(w.runs.launched) != 2 {
+		t.Errorf("launched %d runs; a second failure must not retry again", len(w.runs.launched))
+	}
+	if w.card.Lane != string(lane.Blocked) {
+		t.Errorf("lane = %q, want Blocked", w.card.Lane)
+	}
+	last := w.gh.comments[7][len(w.gh.comments[7])-1].Body
+	if !strings.Contains(last, "out of memory") || !strings.Contains(last, "orthanc-7-run2") {
+		t.Errorf("failure comment lacks the error or the logs:\n%s", last)
+	}
+	if len(w.runs.deleted) != 2 {
+		t.Errorf("deleted = %v", w.runs.deleted)
+	}
+}
+
+func TestTheRetryCountSurvivesARestart(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+	w.poll()
+	w.runs.fail("run2", "Error: again")
+	w.eng = &engine.Engine{ // a fresh controller over the same GitHub and cluster
+		GitHub: w.gh, Runs: w.runs, Trust: trust.New([]string{"petebeegle"}), Self: self,
+		Log: slog.New(slog.NewTextHandler(w.log, nil)),
+	}
+
+	w.poll()
+
+	if w.card.Lane != string(lane.Blocked) || len(w.runs.launched) != 2 {
+		t.Errorf("lane = %q, runs = %d; want Blocked after the second failure", w.card.Lane, len(w.runs.launched))
+	}
+}
+
+func TestACrashAfterThePostRetriesWithoutPostingTwice(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+	// The controller posted the retry comment, then died before the delete.
+	w.eng.Runs = &failingDelete{fakeRuns: w.runs, broken: true}
+	w.poll()
+	if len(w.gh.comments[7]) != 1 || len(w.runs.launched) != 1 {
+		t.Fatalf("setup: comments %d, launched %d", len(w.gh.comments[7]), len(w.runs.launched))
+	}
+	w.eng.Runs = w.runs
+
+	w.poll()
+
+	if got := countMarkers(w.gh, 7, "retry"); got != 1 {
+		t.Errorf("retry comments = %d, want 1", got)
+	}
+	if len(w.runs.launched) != 2 || w.card.Lane != string(lane.Building) {
+		t.Errorf("launched %d, lane %q: want a retry and no block", len(w.runs.launched), w.card.Lane)
+	}
+}
+
+// failingDelete fails Cancel while broken is set.
+type failingDelete struct {
+	*fakeRuns
+	broken bool
+}
+
+func (f *failingDelete) Cancel(ctx context.Context, id string) error {
+	if f.broken {
+		return errors.New("API server down")
+	}
+	return f.fakeRuns.Cancel(ctx, id)
+}
+
+func TestARetryBeforeTheCardsLastMoveDoesNotCount(t *testing.T) {
+	w := newWorld(t)
+	old := time.Now().Add(-time.Hour)
+	w.gh.commentAt(7, self, "Retrying once.\n\n"+marker.MustEncode("retry", map[string]string{"run": "old", "lane": "Building"}), old)
+	w.at(lane.Building, "petebeegle") // the human dragged it back after the block
+	w.poll()
+	w.runs.fail("run1", "Error: x")
+
+	w.poll()
+
+	if w.card.Lane != string(lane.Building) || len(w.runs.launched) != 2 {
+		t.Errorf("lane %q, launched %d: want a fresh retry after the human's move", w.card.Lane, len(w.runs.launched))
+	}
+}
+
+func TestOnlyOrthancsOwnRetryMarkersCount(t *testing.T) {
+	for _, author := range []string{"petebeegle", "stranger"} {
+		t.Run(author, func(t *testing.T) {
+			w := newWorld(t)
+			w.at(lane.Building, "petebeegle")
+			w.poll()
+			w.gh.commentAt(7, author, marker.MustEncode("retry", map[string]string{"run": "old", "lane": "Building"}), time.Now().Add(time.Minute))
+			w.runs.fail("run1", "Error: x")
+
+			w.poll()
+
+			if w.card.Lane == string(lane.Blocked) || len(w.runs.launched) != 2 {
+				t.Errorf("a retry marker by %s blocked the card", author)
+			}
+		})
+	}
+}
+
+func TestARetryMarkerForAnotherLaneDoesNotCount(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+	w.gh.commentAt(7, self, marker.MustEncode("retry", map[string]string{"run": "old", "lane": "Planning"}), time.Now().Add(time.Minute))
+	w.runs.fail("run1", "Error: x")
+
+	w.poll()
+
+	if w.card.Lane == string(lane.Blocked) {
+		t.Error("a Planning retry counted against Building")
+	}
+}
+
+func TestAFailureAfterTheHumanMovedTheCardIsNotRetried(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+	w.at(lane.Backlog, "petebeegle")
+
+	w.poll()
+
+	if len(w.runs.launched) != 1 || w.card.Lane != string(lane.Backlog) {
+		t.Errorf("launched %d, lane %q", len(w.runs.launched), w.card.Lane)
+	}
+}
+
+func TestTheLanesTimeoutReachesTheRunAndIsCapped(t *testing.T) {
+	w := newWorld(t)
+	w.eng.Timeouts = map[lane.Lane]time.Duration{lane.Planning: 20 * time.Minute, lane.Building: 2 * time.Hour}
+	w.at(lane.Ready, "petebeegle")
+	w.poll()
+	w.runs.finish("run1", outcome(agentrun.Plan, "p", false))
+	w.poll()
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+
+	if got := w.runs.launched[0].Deadline; got != 20*time.Minute {
+		t.Errorf("planning deadline = %v, want 20m", got)
+	}
+	if got := w.runs.launched[1].Deadline; got != runner.MaxDeadline {
+		t.Errorf("building deadline = %v, want the %v cap", got, runner.MaxDeadline)
+	}
+}
+
+func TestATimeoutIsReportedAsOne(t *testing.T) {
+	w := newWorld(t)
+	w.eng.Timeouts = map[lane.Lane]time.Duration{lane.Building: 30 * time.Minute}
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+	w.runs.fail("run1", "DeadlineExceeded: Job was active longer than specified deadline")
+
+	w.poll()
+
+	if body := w.gh.bodies(7); !strings.Contains(body, "timed out after 30m") {
+		t.Errorf("comment does not say it timed out:\n%s", body)
+	}
+}
+
+func TestATimeoutWithNoLaneSettingSaysTheDefault(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+	w.runs.fail("run1", "DeadlineExceeded")
+	w.poll()
+	if body := w.gh.bodies(7); !strings.Contains(body, "timed out after 45m") {
+		t.Errorf("comment = %s", body)
+	}
+}
+
+// The homelab-shaped template: URL-encoded JSON with literal tokens.
+const logsTemplate = "https://grafana.example.com/explore?schemaVersion=1&orgId=1&panes=%7B%22run%22:%7B%22queries%22:%5B%7B%22expr%22:%22%7Bnamespace=%5C%22orthanc%5C%22,%20pod=~%5C%22{job}-.*%5C%22%7D%22%7D%5D,%22range%22:%7B%22from%22:%22{from}%22,%22to%22:%22{to}%22%7D%7D%7D"
+
+func TestTheLogLinkFillsOnlyTheThreeTokens(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+	w.eng.LogsURL = logsTemplate
+	created := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 12, 20, 12, 30, 0, 0, time.UTC)
+	w.runs.states["run1"].Created = created
+	w.eng.Now = func() time.Time { return now }
+
+	w.poll()
+
+	want := strings.NewReplacer(
+		"{job}", "orthanc-7-run1",
+		"{from}", fmt.Sprint(created.Add(-time.Minute).UnixMilli()),
+		"{to}", fmt.Sprint(now.UnixMilli()),
+	).Replace(logsTemplate)
+	if body := w.gh.bodies(7); !strings.Contains(body, want) {
+		t.Errorf("comment lacks the exact link\nwant %s\ngot  %s", want, body)
+	}
+	if strings.Contains(w.gh.bodies(7), "{job}") || strings.Contains(w.gh.bodies(7), "{from}") {
+		t.Error("a token was left unfilled")
+	}
+}
+
+func TestWithoutALogsURLTheCommentNamesTheJobAndNamespace(t *testing.T) {
+	w := buildingAfterFirstFailure(t)
+	w.eng.Namespace = "orthanc"
+
+	w.poll()
+
+	if body := w.gh.bodies(7); !strings.Contains(body, "Job `orthanc-7-run1` in namespace `orthanc`") {
+		t.Errorf("comment = %s", body)
 	}
 }

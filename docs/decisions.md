@@ -18,8 +18,10 @@ these come from is in issue #1.
   last. If any step fails, the Job remains and the next poll repeats the steps.
   Each comment carries its run ID, so a repeated post is skipped.
 - Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
-  which reach Loki. Metrics go to Prometheus. Each orthanc comment links to its
-  run in Grafana.
+  which reach Loki. Metrics go to Prometheus. A failure comment links to its
+  run in Grafana. The link is a template from the Helm values, URL-encoded
+  already, whose `{job}`, `{from}` and `{to}` tokens orthanc fills with the
+  Job name and the run's time range, and nothing else.
 
 **Why.** Reviews already happen in GitHub, so the tickets live next to the code
 they produce. With no store, there is nothing to back up or migrate, and
@@ -97,8 +99,8 @@ account.
 - Then the controller posts the result, opens or updates the PR
   (`Closes #N`), and moves the card.
 - Claude Code runs with permission prompts off. The pod is the fence.
-- A run is capped at 50 minutes, under the one-hour life of an installation
-  token.
+- A run is capped at 45 minutes by default, set per lane, and never above 50:
+  the cap sits under the one-hour life of an installation token.
 
 **Why.** Each run gets a fresh workspace, and a crashed agent can't take the
 controller down. An agent misled by text in an issue can change only what
@@ -108,6 +110,36 @@ another branch, but keeping the token away from the agent does.
 
 **Rules out.** Running agents inside the controller pod, and handing any
 GitHub token to the container Claude runs in.
+
+## A failed run is retried once, then blocked
+
+- A run fails when it crashes, times out, or ends with no result (no outcome
+  line, no result, or an error in the outcome). A question, or a build that
+  committed nothing, is a result, not a failure, and is never retried.
+- The first failure in a lane is retried at once: orthanc comments the reason
+  and a link to the logs, deletes the failed Job, and launches a new run in
+  the same lane on the same branch. The second failure posts the error and the
+  logs link, and moves the card to **Blocked**.
+- The count lives in a `retry` marker in that comment. It names the lane and
+  the failed run. A failure is the second when orthanc's own comment carries a
+  marker for the same lane, posted after the card's last move, naming a
+  different run. Markers by anyone else are ignored. A marker naming the run
+  now failing means the controller crashed between the comment and the new
+  Job, so the retry is still owed.
+- A human dragging the card back into the lane is a new move, which resets
+  the count: they get a fresh retry.
+- A run that fails after the card has moved is reported as a comment and
+  isn't retried, since the human's move wins.
+- Timeouts are set per lane. The default is 45 minutes and the cap is 50,
+  under the life of the push token; a larger setting is clamped.
+
+**Why.** Most failures are transient: a pod evicted, an API blip. One retry
+absorbs those without a human. A second failure in a row is more likely to
+need a person, and retrying again would burn subscription quota on a run that
+keeps failing. Keeping the count in a comment keeps GitHub the only state.
+
+**Rules out.** Unlimited retries, retrying questions and empty builds, and a
+retry counter held in the controller's memory.
 
 ## Claude Code headless, on a subscription token
 
