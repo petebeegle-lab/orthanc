@@ -3,6 +3,7 @@ package agentrun_test
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 )
@@ -50,5 +51,21 @@ func TestParseOutcomeTakesTheLastLine(t *testing.T) {
 func TestParseOutcomeWithNoLineIsAnError(t *testing.T) {
 	if _, err := agentrun.ParseOutcome(strings.NewReader("nothing here\n")); err == nil {
 		t.Error("ParseOutcome succeeded on logs with no outcome line")
+	}
+}
+
+func TestAHeldOutcomeRoundTripsThroughLogs(t *testing.T) {
+	at := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
+	in := agentrun.Outcome{UsageLimit: true, ResetsAt: &at}
+	out, err := agentrun.ParseOutcome(strings.NewReader(in.Line() + "\n"))
+	if err != nil {
+		t.Fatalf("ParseOutcome: %v", err)
+	}
+	if !out.UsageLimit || out.ResetsAt == nil || !out.ResetsAt.Equal(at) {
+		t.Errorf("outcome = %+v", out)
+	}
+	plain, _ := agentrun.ParseOutcome(strings.NewReader(agentrun.Outcome{Error: "x"}.Line() + "\n"))
+	if plain.UsageLimit || plain.ResetsAt != nil {
+		t.Errorf("a plain outcome reads as held: %+v", plain)
 	}
 }
