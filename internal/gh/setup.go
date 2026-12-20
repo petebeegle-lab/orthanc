@@ -63,33 +63,4 @@ func (c *Client) SetStatusOptions(ctx context.Context, fieldID string, opts []Op
 	return c.graphql(ctx, "SetStatusOptions", setStatusOptionsMutation, map[string]any{"field": fieldID, "options": opts}, nil)
 }
 
-// Label is a repository label.
-type Label struct {
-	Name        string `json:"name"`
-	Color       string `json:"color"`
-	Description string `json:"description,omitempty"`
-}
-
-// Labels lists a repository's labels (repo is owner/name).
-func (c *Client) Labels(ctx context.Context, repo string) ([]Label, error) {
-	var all []Label
-	url := "/repos/" + repo + "/labels?per_page=100"
-	for url != "" {
-		var page []Label
-		h, err := c.rest(ctx, "GET", url, nil, &page)
-		if err != nil {
-			return nil, err
-		}
-		all = append(all, page...)
-		url = nextLink(h)
-	}
-	return all, nil
-}
-
-// CreateLabel adds a label to a repository (repo is owner/name).
-func (c *Client) CreateLabel(ctx context.Context, repo string, l Label) error {
-	_, err := c.rest(ctx, "POST", "/repos/"+repo+"/labels", l, nil)
-	return err
-}
-
 func itoa(n int) string { return strconv.Itoa(n) }

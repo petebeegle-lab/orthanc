@@ -15,17 +15,16 @@ these come from is in issue #1.
 
 - People work entirely in GitHub: issues, a Projects board, comments, pull
   requests and reviews. orthanc has no UI of its own.
-- The controller stores nothing. A card's lane is its Status field. Run history,
-  the lane an issue was blocked from, and similar bookkeeping live in hidden
-  HTML-comment markers on the issue. A restarted controller rebuilds its view
-  from these.
+- The controller stores nothing. A card's lane is its Status field. Run history
+  and similar bookkeeping live in hidden HTML-comment markers on the issue. A
+  restarted controller rebuilds its view from these.
 - A finished run's Job is the record that its result still needs handling.
   The engine posts the result first, then moves the card, and deletes the Job
   last. If any step fails, the Job remains and the next poll repeats the steps.
   Each comment carries its run ID, so a repeated post is skipped.
 - Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
-  which reach Loki. Metrics go to Prometheus. A failure comment links to its
-  run in Grafana. The link is a template from the Helm values, URL-encoded
+  which reach Loki. Metrics go to Prometheus. Every comment and PR body links to
+  its run in Grafana. The link is a template from the Helm values, URL-encoded
   already, whose `{job}`, `{from}` and `{to}` tokens orthanc fills with the
   Job name and the run's time range, and nothing else.
 
@@ -36,18 +35,22 @@ nothing to fall out of sync with what the human sees.
 **Rules out.** A database, a persistent volume for the controller, and a web
 UI.
 
-## The Status field is the lane; labels are settings
+## The Status field is the only lane state
 
 - A card's column on the board is the issue's lane. Dragging the card is a
   transition.
-- Labels only adjust how an issue is handled and never move it:
-  `orthanc:paused` skips the issue, and `model:<name>` overrides the model.
+- orthanc reads no labels. To pause an issue, drag it to Blocked: nothing
+  launches from there. Dragging mid-run cancels the run (the human's move
+  wins). To let a run finish first, wait for its result to land the card in a
+  review lane or Blocked, then park it. Dragging it back out starts a fresh run.
 
 **Why.** A Projects board can only make columns from a single-select field or
 an iteration, never from labels. One source of truth avoids two-way
-label-to-field sync and its conflicts.
+label-to-field sync and its conflicts. Blocked already stops all work, so a
+second "paused" mechanism would only add a way for the two to disagree.
 
-**Rules out.** Lane labels such as `state:building`.
+**Rules out.** Lane labels such as `state:building`, and labels as settings
+(pause or model).
 
 ## orthanc polls GitHub
 
@@ -190,8 +193,8 @@ retry counter held in the controller's memory.
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
   deletes the Job and launches again, through the queue. If the card moved
   meanwhile, it just deletes the Job.
-- Default models: Opus for Planning, Sonnet for Building. A lane's config or a
-  `model:` label overrides them.
+- Default models: Opus for Planning, Sonnet for Building. A lane's config in
+  `.github/orthanc.yaml` overrides them.
 
 **Why.** Claude Code already honours each repo's `AGENTS.md`, skills and MCP
 configuration. A subscription is a flat cost. An interface for other agents
@@ -369,3 +372,36 @@ happens.
 
 **Rules out.** Docs kept in a separate repository or folder, and a hand-kept
 list of documented names.
+
+## Metrics are in-memory counters, recorded when the Job is deleted
+
+- The controller serves Prometheus metrics on `--metrics-addr` (default
+  `:9090`): runs by lane and outcome, run duration, queue time, and the tokens
+  and cost Claude reported.
+- A run is counted once, right after its Job is deleted. A Job is deleted only
+  after its result is handled, and `Launcher.All` skips Jobs already being
+  deleted, so a post or move that is retried on a later poll can't count the
+  run twice. A delete that fails records nothing; the next poll tries again.
+- `outcome` is `plan`, `summary`, `question`, `no_changes`, `failed`,
+  `timed_out`, `usage_limit` (a held run, counted when it is relaunched or
+  dropped) or `cancelled` (the card moved mid-run; the run ends at the cancel).
+  A run's duration is its Job's start to its completion or failure.
+- Queue time is how long a card waited for a slot, from its last move to its
+  launch. Only a card's first run in a lane counts it: a retry or a relaunch
+  after a hold would report the earlier run as waiting.
+- Tokens and cost come from the `result` event of Claude's stream-json output.
+  The claude step records them in its status file, and finish copies them into
+  the outcome line on every path, so the controller never reads the transcript.
+  The cost is Claude Code's estimate at API prices, not money spent on a
+  subscription; tokens are the better signal.
+- The exposition format is written by `internal/metrics` with the standard
+  library: two kinds of metric don't need `client_golang` and its dependencies.
+- The counters live in memory and start at zero on a restart. Prometheus's
+  `rate` and `increase` allow for that. They are telemetry, not state, so
+  "GitHub is the only state" still holds: nothing reads them back.
+
+**Why.** Run details stay out of GitHub, and a dashboard needs numbers over
+time. Recording at the delete gives each run exactly one count without storing
+anything.
+
+**Rules out.** Persisting metrics, and a metrics library for two metric types.

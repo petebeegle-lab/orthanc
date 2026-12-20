@@ -1,0 +1,17 @@
+# HELP things_total Things, with a\nnewline and a \\ slash.
+# TYPE things_total counter
+things_total{kind="a",who="y"} 1.5
+things_total{kind="b",who="x"} 2
+things_total{kind="q",who="say \"hi\"\\\nnow"} 1
+# HELP wait_seconds Waiting.
+# TYPE wait_seconds histogram
+wait_seconds_bucket{kind="a",le="1"} 1
+wait_seconds_bucket{kind="a",le="10"} 2
+wait_seconds_bucket{kind="a",le="+Inf"} 3
+wait_seconds_sum{kind="a"} 55.5
+wait_seconds_count{kind="a"} 3
+wait_seconds_bucket{kind="b",le="1"} 0
+wait_seconds_bucket{kind="b",le="10"} 1
+wait_seconds_bucket{kind="b",le="+Inf"} 1
+wait_seconds_sum{kind="b"} 10
+wait_seconds_count{kind="b"} 1

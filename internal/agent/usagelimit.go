@@ -72,12 +72,15 @@ func (w *usageWatcher) see(line []byte) {
 		Type    string `json:"type"`
 		IsError bool   `json:"is_error"`
 		Result  string `json:"result"`
+		// Decoded apart, so a malformed usage cannot hide the result itself.
+		Usage json.RawMessage `json:"usage"`
+		Cost  json.RawMessage `json:"total_cost_usd"`
 	}
 	if json.Unmarshal(line, &ev) != nil || ev.Type != "result" {
 		return
 	}
 	// Only the last result counts: Claude emits one per run.
-	w.Status = agentrun.ClaudeStatus{}
+	w.Status = agentrun.ClaudeStatus{Usage: usageOf(ev.Usage, ev.Cost)}
 	if !ev.IsError {
 		return
 	}
@@ -104,4 +107,24 @@ func resetTime(msg string) *time.Time {
 	}
 	t := time.Unix(secs, 0).UTC()
 	return &t
+}
+
+// usageOf reads a result event's token counts and cost. Anything missing or
+// malformed counts as zero, and nothing recorded gives nil.
+func usageOf(usage, cost json.RawMessage) *agentrun.Usage {
+	var tok struct {
+		Input         int64 `json:"input_tokens"`
+		Output        int64 `json:"output_tokens"`
+		CacheRead     int64 `json:"cache_read_input_tokens"`
+		CacheCreation int64 `json:"cache_creation_input_tokens"`
+	}
+	_ = json.Unmarshal(usage, &tok)
+	var usd float64
+	_ = json.Unmarshal(cost, &usd)
+	u := agentrun.Usage{InputTokens: max(tok.Input, 0), OutputTokens: max(tok.Output, 0),
+		CacheReadTokens: max(tok.CacheRead, 0), CacheCreationTokens: max(tok.CacheCreation, 0), CostUSD: max(usd, 0)}
+	if u.IsZero() {
+		return nil
+	}
+	return &u
 }

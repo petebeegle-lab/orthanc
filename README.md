@@ -13,3 +13,31 @@ Documentation is in `docs/` and builds as a Docusaurus site: run `make docs`
 to view it.
 
 Status: being designed and built. See the issues.
+
+## Metrics and logs
+
+The controller serves Prometheus metrics on `:9090/metrics` (`--metrics-addr`,
+Helm value `metrics.port`). They are counted in memory and start again at zero
+when the controller restarts.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `orthanc_runs_total` | counter | `lane`, `outcome` |
+| `orthanc_run_duration_seconds` | histogram | `lane`, `outcome` |
+| `orthanc_run_queue_seconds` | histogram | `lane` |
+| `orthanc_run_tokens_total` | counter | `lane`, `model`, `kind` |
+| `orthanc_run_cost_usd_total` | counter | `lane`, `model` |
+
+`outcome` is `plan`, `summary`, `question`, `no_changes`, `failed`,
+`timed_out`, `usage_limit` or `cancelled`. `kind` is `input`, `output`,
+`cache_read` or `cache_creation`. The cost is Claude Code's estimate at API
+prices, not money spent on a subscription.
+
+The chart's pod annotations (`prometheus.io/scrape`, `port`, `path`) make the
+controller discoverable. Set `metrics.podMonitor.enabled` for a `PodMonitor`,
+and `metrics.scrapeFrom` to the endpoints allowed past the default-deny
+network policy.
+
+Every comment and pull request body orthanc writes links to the run's logs
+when the Helm value `logsURL` is set, and names the Job and namespace when it
+is not.

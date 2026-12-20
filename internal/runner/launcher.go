@@ -67,16 +67,19 @@ const (
 
 // State is a run as read back from its Job.
 type State struct {
-	ID      string
-	Repo    string
-	Issue   int
-	Lane    lane.Lane
-	Branch  string
-	Phase   Phase
-	Created time.Time
-	Outcome *agentrun.Outcome // set once the run has finished, if it printed one
-	Reason  string            // why a run failed, or why its outcome is missing
-	RetryAt *time.Time        // set on a Job held for the usage limit
+	ID       string
+	Repo     string
+	Issue    int
+	Lane     lane.Lane
+	Branch   string
+	Phase    Phase
+	Created  time.Time
+	Model    string            // the Claude model, from the Job's annotation
+	Started  time.Time         // when the Job started; zero if it never did
+	Finished time.Time         // when it completed or failed; zero while it runs
+	Outcome  *agentrun.Outcome // set once the run has finished, if it printed one
+	Reason   string            // why a run failed, or why its outcome is missing
+	RetryAt  *time.Time        // set on a Job held for the usage limit
 }
 
 // Done reports whether the run has finished.
@@ -191,6 +194,9 @@ func (l *Launcher) All(ctx context.Context) ([]State, error) {
 	}
 	out := make([]State, 0, len(list.Items))
 	for i := range list.Items {
+		if list.Items[i].DeletionTimestamp != nil {
+			continue // already deleted: its run is handled
+		}
 		out = append(out, stateOf(&list.Items[i]))
 	}
 	return out, nil
@@ -258,8 +264,12 @@ func stateOf(job *batchv1.Job) State {
 		Issue:   issue,
 		Lane:    lane.Lane(job.Annotations[annotationLane]),
 		Branch:  job.Annotations[annotationBranch],
+		Model:   job.Annotations[annotationModel],
 		Phase:   Running,
 		Created: job.CreationTimestamp.Time,
+	}
+	if t := job.Status.StartTime; t != nil {
+		st.Started = t.Time
 	}
 	if job.Spec.Suspend != nil && *job.Spec.Suspend {
 		st.Phase = Pending
@@ -274,9 +284,14 @@ func stateOf(job *batchv1.Job) State {
 		switch c.Type {
 		case batchv1.JobComplete:
 			st.Phase = Succeeded
+			st.Finished = c.LastTransitionTime.Time
+			if t := job.Status.CompletionTime; t != nil {
+				st.Finished = t.Time
+			}
 		case batchv1.JobFailed:
 			st.Phase = Failed
 			st.Reason = joinReason(c.Reason, c.Message)
+			st.Finished = c.LastTransitionTime.Time
 		}
 	}
 	return st

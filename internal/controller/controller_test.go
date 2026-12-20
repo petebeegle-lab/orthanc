@@ -13,23 +13,19 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/controller"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
-	"github.com/petebeegle-lab/orthanc/internal/setup"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
 )
 
 type fakeReader struct {
-	board  gh.Board
-	labels []gh.Label
-	err    error
-	reads  int
+	board gh.Board
+	err   error
+	reads int
 }
 
 func (f *fakeReader) ReadBoard(context.Context, string, int) (gh.Board, error) {
 	f.reads++
 	return f.board, f.err
 }
-
-func (f *fakeReader) Labels(context.Context, string) ([]gh.Label, error) { return f.labels, nil }
 
 type recorder struct{ polls [][]controller.View }
 
@@ -125,7 +121,7 @@ func TestPollOnceReportsReadErrorsWithoutObserving(t *testing.T) {
 }
 
 func TestCheckRefusesAnIncompleteBoard(t *testing.T) {
-	r := &fakeReader{board: gh.Board{ID: "PVT", Status: gh.StatusField{ID: "F", Options: []gh.Option{{Name: "Ready"}}}}, labels: setup.DesiredLabels()}
+	r := &fakeReader{board: gh.Board{ID: "PVT", Status: gh.StatusField{ID: "F", Options: []gh.Option{{Name: "Ready"}}}}}
 	var log bytes.Buffer
 
 	err := newController(r, &recorder{}, &log).Check(context.Background())
@@ -135,7 +131,7 @@ func TestCheckRefusesAnIncompleteBoard(t *testing.T) {
 }
 
 func TestCheckPassesACompleteBoard(t *testing.T) {
-	r := &fakeReader{board: gh.Board{ID: "PVT", Status: completeStatus()}, labels: setup.DesiredLabels()}
+	r := &fakeReader{board: gh.Board{ID: "PVT", Status: completeStatus()}}
 	var log bytes.Buffer
 
 	if err := newController(r, &recorder{}, &log).Check(context.Background()); err != nil {
@@ -144,7 +140,7 @@ func TestCheckPassesACompleteBoard(t *testing.T) {
 }
 
 func TestRunChecksThenPollsUntilCancelled(t *testing.T) {
-	r := &fakeReader{board: gh.Board{ID: "PVT", Status: completeStatus()}, labels: setup.DesiredLabels()}
+	r := &fakeReader{board: gh.Board{ID: "PVT", Status: completeStatus()}}
 	rec := &recorder{}
 	var log bytes.Buffer
 	c := newController(r, rec, &log)

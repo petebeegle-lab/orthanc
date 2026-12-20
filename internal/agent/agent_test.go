@@ -469,3 +469,93 @@ func TestFinishReportsAHeldRunWithoutPushing(t *testing.T) {
 		t.Error("a held run pushed its branch")
 	}
 }
+
+const usageResult = `{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.5,"usage":{"input_tokens":3,"output_tokens":4,"cache_read_input_tokens":5,"cache_creation_input_tokens":6}}` + "\n"
+
+func TestRunClaudeRecordsTokensAndCostFromTheLastResult(t *testing.T) {
+	w := newWorld(t)
+	first := `{"type":"result","is_error":false,"result":"x","total_cost_usd":9,"usage":{"input_tokens":999}}` + "\n"
+	fakeClaude(t, first+usageResult, 0)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	want := agentrun.Usage{InputTokens: 3, OutputTokens: 4, CacheReadTokens: 5, CacheCreationTokens: 6, CostUSD: 0.5}
+	if s := readStatus(t, w); s.Usage == nil || *s.Usage != want {
+		t.Errorf("usage = %+v, want %+v", s.Usage, want)
+	}
+}
+
+func TestRunClaudeRecordsNoUsageWhenItIsMissingOrMalformed(t *testing.T) {
+	for name, stream := range map[string]string{
+		"missing":   `{"type":"result","is_error":false,"result":"x"}` + "\n",
+		"malformed": `{"type":"result","is_error":false,"result":"x","usage":"lots","total_cost_usd":"free"}` + "\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			fakeClaude(t, stream, 0)
+			if _, err := runClaude(t, w); err != nil {
+				t.Fatal(err)
+			}
+			if s := readStatus(t, w); s.Usage != nil {
+				t.Errorf("usage = %+v, want none", s.Usage)
+			}
+		})
+	}
+}
+
+func TestRunClaudeRecordsUsageOnAUsageLimitToo(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, `{"type":"result","is_error":true,"result":"usage limit reached","usage":{"input_tokens":7}}`+"\n", 1)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); !s.UsageLimit || s.Usage == nil || s.Usage.InputTokens != 7 {
+		t.Errorf("status = %+v", s)
+	}
+}
+
+func TestFinishCopiesUsageIntoTheOutcomeOnEveryPath(t *testing.T) {
+	want := agentrun.Usage{InputTokens: 1, OutputTokens: 2, CostUSD: 0.1}
+	setStatus := func(t *testing.T, w *world, st agentrun.ClaudeStatus) {
+		w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
+		b, _ := json.Marshal(st)
+		writeFile(t, w.cfg.StatusFile, string(b))
+	}
+	check := func(t *testing.T, w *world, wantErr bool) {
+		out := finishOutcome(t, w, wantErr)
+		if out.Usage == nil || *out.Usage != want {
+			t.Errorf("usage = %+v, want %+v (outcome %+v)", out.Usage, want, out)
+		}
+	}
+	t.Run("result", func(t *testing.T) {
+		w := newWorld(t)
+		w.cfg.Push = false
+		writeResult(t, w, agentrun.Summary, "ok")
+		setStatus(t, w, agentrun.ClaudeStatus{Usage: &want})
+		check(t, w, false)
+	})
+	t.Run("usage limit", func(t *testing.T) {
+		w := newWorld(t)
+		setStatus(t, w, agentrun.ClaudeStatus{UsageLimit: true, Usage: &want})
+		check(t, w, false)
+	})
+	t.Run("error", func(t *testing.T) {
+		w := newWorld(t)
+		w.cfg.Push = false
+		setStatus(t, w, agentrun.ClaudeStatus{Usage: &want}) // no result file
+		check(t, w, true)
+	})
+}
+
+func finishOutcome(t *testing.T, w *world, wantErr bool) agentrun.Outcome {
+	t.Helper()
+	var logs bytes.Buffer
+	if err := agent.Finish(t.Context(), w.cfg, &logs); (err != nil) != wantErr {
+		t.Fatalf("Finish = %v, wantErr %v", err, wantErr)
+	}
+	out, err := agentrun.ParseOutcome(&logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}

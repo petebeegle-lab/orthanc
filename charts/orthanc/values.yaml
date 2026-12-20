@@ -39,7 +39,8 @@ allowlist: []
 #     repos: [orthanc]
 boards: []
 
-# An optional template for the link to a run's logs in failure comments. When
+# An optional template for the link to a run's logs, put in every comment and
+# PR body orthanc writes (it is where the Grafana base URL goes). When
 # empty, comments name the Job and its namespace instead. It must start with
 # http:// or https:// and contain {job}. Three tokens are filled in:
 #   {job}   the Job name, e.g. orthanc-9-abcd1234
@@ -87,3 +88,20 @@ networkPolicy:
     - ghcr.io
     - cgr.dev
   extraAgentFQDNs: []
+
+# The controller serves Prometheus metrics on this port at /metrics. Pods carry
+# the prometheus.io/* annotations that homelab's Alloy discovers; agent pods are
+# not scraped.
+metrics:
+  port: 9090
+  # Also render a PodMonitor, for a cluster whose Alloy (or Prometheus) reads
+  # the Prometheus Operator's CRDs.
+  podMonitor:
+    enabled: false
+  # The networkPolicy denies ingress by default. List what may scrape the
+  # metrics port, as Cilium endpoint selectors, for example:
+  #   - matchLabels:
+  #       k8s:io.kubernetes.pod.namespace: monitoring
+  #       app.kubernetes.io/name: alloy
+  # With none, nothing can reach the port while the networkPolicy is enabled.
+  scrapeFrom: []

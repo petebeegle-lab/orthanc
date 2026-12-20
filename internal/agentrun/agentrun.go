@@ -81,7 +81,23 @@ type Outcome struct {
 	UsageLimit bool `json:"usageLimit,omitempty"`
 	// ResetsAt is when Claude said the limit lifts, if it said.
 	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+	// Usage is what Claude reported spending, for metrics. Nil when the
+	// transcript had no usage.
+	Usage *Usage `json:"usage,omitempty"`
 }
+
+// Usage is the token counts and cost from Claude Code's stream-json result
+// event. Cost is Claude Code's estimate at API prices, not money spent.
+type Usage struct {
+	InputTokens         int64   `json:"input,omitempty"`
+	OutputTokens        int64   `json:"output,omitempty"`
+	CacheReadTokens     int64   `json:"cacheRead,omitempty"`
+	CacheCreationTokens int64   `json:"cacheCreation,omitempty"`
+	CostUSD             float64 `json:"costUSD,omitempty"`
+}
+
+// IsZero reports whether u records nothing.
+func (u Usage) IsZero() bool { return u == Usage{} }
 
 const linePrefix = "ORTHANC-OUTCOME "
 
@@ -121,4 +137,5 @@ func ParseOutcome(r io.Reader) (Outcome, error) {
 type ClaudeStatus struct {
 	UsageLimit bool       `json:"usageLimit"`
 	ResetsAt   *time.Time `json:"resetsAt,omitempty"`
+	Usage      *Usage     `json:"usage,omitempty"`
 }

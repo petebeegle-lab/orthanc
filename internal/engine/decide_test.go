@@ -110,6 +110,17 @@ func TestDecide(t *testing.T) {
 		{"usage limit, card moved away mid-hold: just discard", engine.Input{Lane: lane.PlanReview, Mover: engine.Human, Now: t0, Run: held(lane.Planning, ptrTime(t0.Add(time.Hour)))},
 			[]engine.Action{del}},
 
+		// Blocked is how a human parks an issue.
+		{"human drags to Blocked, no run: nothing", engine.Input{Lane: lane.Blocked, Mover: engine.Human}, nil},
+		{"human drags to Blocked mid-run: cancel", engine.Input{Lane: lane.Blocked, Mover: engine.Human, Run: running(lane.Building)},
+			[]engine.Action{cancel, P(engine.PostCancelled)}},
+		{"result arrives while parked in Blocked: comment only", engine.Input{Lane: lane.Blocked, Mover: engine.Human, Run: finished(lane.Planning, result(agentrun.Plan, false))},
+			[]engine.Action{P(engine.PostLate), del}},
+		{"usage limit hold, card parked in Blocked: just discard", engine.Input{Lane: lane.Blocked, Mover: engine.Human, Now: t0, Run: held(lane.Building, nil)},
+			[]engine.Action{del}},
+		{"human drags from Blocked to Building: build", engine.Input{Lane: lane.Building, Mover: engine.Human},
+			[]engine.Action{A(engine.Launch, lane.Building)}},
+
 		// Closing.
 		{"closed issue: to Done", engine.Input{Lane: lane.PRReview, Closed: true, Mover: engine.Human},
 			[]engine.Action{A(engine.Move, lane.Done)}},

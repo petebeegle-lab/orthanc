@@ -36,6 +36,7 @@ const (
 	managedBy        = "orthanc"
 	annotationLane   = "orthanc.dev/lane-name"
 	annotationBranch = "orthanc.dev/branch"
+	annotationModel  = "orthanc.dev/model"
 	// AnnotationRetryAt is set on a finished Job whose run hit the Claude usage
 	// limit: an RFC 3339 time before which nothing launches.
 	AnnotationRetryAt = "orthanc.dev/retry-at"
@@ -109,7 +110,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	}
 	meta := func(n string) metav1.ObjectMeta {
 		return metav1.ObjectMeta{Name: n, Namespace: o.Namespace, Labels: labels, Annotations: map[string]string{
-			annotationLane: string(r.Lane), annotationBranch: r.Branch,
+			annotationLane: string(r.Lane), annotationBranch: r.Branch, annotationModel: r.Model,
 		}}
 	}
 
