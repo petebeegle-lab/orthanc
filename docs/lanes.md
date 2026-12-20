@@ -1,0 +1,57 @@
+---
+id: lanes
+title: Lanes
+sidebar_position: 3
+---
+
+A card's lane is the value of its board's `Status` field. Dragging the card is
+how you tell orthanc what to do. `orthanc setup` creates these options, in this
+order.
+
+| Lane | Worked by | Meaning |
+| --- | --- | --- |
+| `Backlog` | nobody | Issues that are not ready to start. |
+| `Ready` | you | Drag a card here to start work. orthanc moves it to `Planning`. |
+| `Planning` | an agent | An agent reads the issue and posts a plan comment. |
+| `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
+| `Building` | an agent | An agent builds the change, and orthanc opens a pull request. |
+| `PR Review` | you | Review the pull request. Comment, and move the card back to `Building` for another round. |
+| `Blocked` | you | A run failed twice, asked a question, or built nothing. Read the comment, then move the card on. |
+| `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
+
+Only `Planning` and `Building` are agent lanes. A run starts when a card
+enters one of them, whoever moved it there, as long as the person who moved it
+is on the allowlist.
+
+## Waiting for a slot
+
+At most `maxConcurrentRuns` runs are active at once, across every board. A card
+dragged into `Ready` stays there until a slot is free, and then moves to
+`Planning` as the run starts. Waiting cards start in the order they entered
+their lane. Nothing is written to GitHub while a card waits.
+
+## Your move wins
+
+If you drag a card out of an agent lane during a run, orthanc cancels the run
+and discards its work. If you drag it while a run is finishing, the result is
+posted as a comment and the card stays where you put it.
+
+You may drag a card straight into an agent lane. A card in `Building` with no
+plan builds from the issue body alone.
+
+## Failed runs and `Blocked`
+
+A run fails when it crashes, times out, or ends with no result. orthanc retries
+the first failure in a lane at once, and says why in a comment. The second
+failure posts the error and moves the card to `Blocked`. Dragging the card back
+into the lane is a new move, so you get a fresh retry.
+
+A question from the agent, or a build that committed nothing, is a result and
+not a failure. It moves the card to `Blocked` without a retry.
+
+## The Claude usage limit
+
+When a run hits the Claude usage limit, orthanc holds it and starts it again
+once the limit resets, or after `usageLimitBackoff` if Claude gave no time. A
+held run isn't a failure and doesn't use up the retry. Nothing launches while
+any run is held.

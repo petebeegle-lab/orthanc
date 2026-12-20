@@ -43,5 +43,9 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 - GitHub and Kubernetes are reached through small interfaces. Tests use fakes:
   `httptest` servers for GitHub, the client-go fake clientset for Jobs. The
   test suite runs offline.
+- A change to a user-visible surface updates `docs/` in the same pull request.
+  Tests enforce the names (config keys, flags, lanes, labels, chart values),
+  and `make docs-build` checks the site. They can't catch changed behaviour:
+  reread the page.
 - Prefer the standard library. Logs use `log/slog`. Images are built with
   `ko`.

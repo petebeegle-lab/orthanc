@@ -1,3 +1,9 @@
+---
+id: decisions
+title: Decisions
+sidebar_position: 8
+---
+
 # Decisions
 
 These are the choices that shape orthanc and that the code doesn't explain on
@@ -337,3 +343,29 @@ information.
 compiling the tools on a runner with no layer cache.
 
 **Rules out.** Putting `COPY . .` before the tool installs.
+
+## Documentation is a Docusaurus site built from `docs/`
+
+- The site lives in `website/` and reads its pages from `docs/`, so the prose
+  stays beside this file and the Node tooling stays out of the Go tree. It is
+  docs only, with no blog, search plugin or analytics, and it builds offline.
+  `make docs` starts it and `make docs-build` builds it. The build fails on a
+  broken link or page.
+- Plain `.md` files are CommonMark (`markdown.format: 'detect'`), so text with
+  `<` or `{` doesn't break the build.
+- A change to a user-visible surface updates `docs/` in the same pull request.
+  Go tests enforce the names: they read the config keys, flags, environment
+  variables, lanes, labels and chart values from the code, and fail unless each
+  appears as inline code on its page (`internal/docscheck`). Each test also
+  checks that an injected unknown name is reported.
+- The tests catch an undocumented name, not a changed behaviour or a stale
+  sentence. The AGENTS.md rule and the pull request checklist cover those, and
+  reviewers judge them.
+- The site isn't deployed yet.
+
+**Why.** The tests run in `make test`, which CI already runs, and they read the
+real names instead of a list kept by hand, so they fail where the drift
+happens.
+
+**Rules out.** Docs kept in a separate repository or folder, and a hand-kept
+list of documented names.

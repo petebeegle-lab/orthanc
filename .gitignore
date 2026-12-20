@@ -8,3 +8,8 @@ coverage.*
 # Local scratch
 /.tmp/
 .env
+
+# Documentation site
+/website/node_modules/
+/website/build/
+/website/.docusaurus/
