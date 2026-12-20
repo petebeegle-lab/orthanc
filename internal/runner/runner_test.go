@@ -511,3 +511,32 @@ func TestLaunchSurvivesTheJobControllerTouchingTheJob(t *testing.T) {
 		t.Errorf("the Job was not released: %+v", jobs.Items)
 	}
 }
+
+func TestHoldRecordsWhenToRetryAndAllReportsIt(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	ctx := context.Background()
+	r, err := l.Launch(ctx, run())
+	if err != nil {
+		t.Fatal(err)
+	}
+	setJobCondition(t, kube, batchv1.JobComplete, "")
+	all, _ := l.All(ctx)
+	if len(all) != 1 || all[0].RetryAt != nil {
+		t.Fatalf("before the hold: %+v", all)
+	}
+
+	until := time.Date(2026, 12, 20, 15, 1, 0, 0, time.UTC)
+	if err := l.Hold(ctx, r.ID, until); err != nil {
+		t.Fatalf("Hold: %v", err)
+	}
+	all, _ = l.All(ctx)
+	if len(all) != 1 || all[0].RetryAt == nil || !all[0].RetryAt.Equal(until) {
+		t.Errorf("All = %+v, want RetryAt %v", all, until)
+	}
+	if all[0].Lane != run().Lane {
+		t.Errorf("the hold lost the Job's other annotations: %+v", all[0])
+	}
+	if err := l.Hold(ctx, "nope", until); !stderrors.Is(err, runner.ErrNoRun) {
+		t.Errorf("Hold of an unknown run = %v, want ErrNoRun", err)
+	}
+}

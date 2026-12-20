@@ -33,6 +33,9 @@ const (
 	managedBy        = "orthanc"
 	annotationLane   = "orthanc.dev/lane-name"
 	annotationBranch = "orthanc.dev/branch"
+	// AnnotationRetryAt is set on a finished Job whose run hit the Claude usage
+	// limit: an RFC 3339 time before which nothing launches.
+	AnnotationRetryAt = "orthanc.dev/retry-at"
 )
 
 // Options are the settings shared by every run, from the Helm values.
