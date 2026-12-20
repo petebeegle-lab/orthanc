@@ -7,6 +7,7 @@ package engine
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
@@ -49,6 +50,7 @@ type Input struct {
 	Closed bool
 	Mover  Mover
 	Run    *runner.State // the issue's run, if it has a Job; nil otherwise
+	Now    time.Time     // for a held run's back-off
 	// Retried is true when orthanc already retried this lane since the card's
 	// last move, so a failure now is the second.
 	Retried bool
@@ -64,6 +66,7 @@ const (
 	Post                        // write a comment or PR; see PostKind
 	CancelRun                   // stop a running Job
 	DeleteRun                   // remove a finished Job once its result is handled
+	Hold                        // record that the run hit the usage limit, and when to retry
 )
 
 // PostKind is what a Post writes.
@@ -78,6 +81,7 @@ const (
 	PostFailure                   // why the run failed
 	PostLate                      // a result that arrived after the human moved the card
 	PostCancelled                 // a run stopped because the card moved
+	PostHeld                      // a run on hold for the Claude usage limit
 	PostRetry                     // a failed run is being retried once
 )
 
@@ -96,6 +100,8 @@ func (a Action) String() string {
 		return "move(" + string(a.Lane) + ")"
 	case Post:
 		return fmt.Sprintf("post(%d)", a.Post)
+	case Hold:
+		return "hold"
 	case CancelRun:
 		return "cancel"
 	default:
@@ -130,6 +136,19 @@ func Decide(in Input) []Action {
 				return []Action{{Kind: CancelRun}, {Kind: Post, Post: PostCancelled}}
 			}
 			return nil
+		}
+		if r.Outcome != nil && r.Outcome.UsageLimit {
+			// On hold for the usage limit: not a failure, so no result to
+			// handle. The Job stays as the record until the retry.
+			switch {
+			case in.Lane != r.Lane:
+				return []Action{{Kind: DeleteRun}} // the human's move wins
+			case r.RetryAt == nil:
+				return []Action{{Kind: Post, Post: PostHeld}, {Kind: Hold}}
+			case in.Now.Before(*r.RetryAt):
+				return nil
+			}
+			return []Action{{Kind: DeleteRun}, {Kind: Launch, Lane: r.Lane}}
 		}
 		if in.Lane != r.Lane {
 			// Moved while the run was finishing: report, don't move.

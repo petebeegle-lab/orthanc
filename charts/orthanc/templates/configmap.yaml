@@ -2,6 +2,8 @@
   "appID" (int64 .Values.github.appID)
   "privateKeyPath" "/var/run/orthanc/github/private-key.pem"
   "pollInterval" .Values.pollInterval
+  "maxConcurrentRuns" (int .Values.maxConcurrentRuns)
+  "usageLimitBackoff" .Values.usageLimitBackoff
   "allowlist" .Values.allowlist
   "boards" .Values.boards
   "logsURL" .Values.logsURL

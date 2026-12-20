@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -75,6 +76,7 @@ type State struct {
 	Created time.Time
 	Outcome *agentrun.Outcome // set once the run has finished, if it printed one
 	Reason  string            // why a run failed, or why its outcome is missing
+	RetryAt *time.Time        // set on a Job held for the usage limit
 }
 
 // Done reports whether the run has finished.
@@ -158,6 +160,23 @@ func (l *Launcher) Cancel(ctx context.Context, id string) error {
 		return err
 	}
 	return l.Kube.BatchV1().Jobs(l.Opts.Namespace).Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: ptr(metav1.DeletePropagationBackground)})
+}
+
+// Hold records on a run's Job that it hit the usage limit and is to be
+// retried at until. The annotation is how a held run survives a restart.
+func (l *Launcher) Hold(ctx context.Context, id string, until time.Time) error {
+	job, err := l.job(ctx, id)
+	if err != nil {
+		return err
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
+		"annotations": map[string]string{AnnotationRetryAt: until.UTC().Format(time.RFC3339)},
+	}})
+	if err != nil {
+		return err
+	}
+	_, err = l.Kube.BatchV1().Jobs(l.Opts.Namespace).Patch(ctx, job.Name, types.MergePatchType, patch, metav1.PatchOptions{})
+	return err
 }
 
 // All lists every run that still has a Job, finished or not, without reading
@@ -244,6 +263,9 @@ func stateOf(job *batchv1.Job) State {
 	}
 	if job.Spec.Suspend != nil && *job.Spec.Suspend {
 		st.Phase = Pending
+	}
+	if t, err := time.Parse(time.RFC3339, job.Annotations[AnnotationRetryAt]); err == nil {
+		st.RetryAt = &t
 	}
 	for _, c := range job.Status.Conditions {
 		if c.Status != corev1.ConditionTrue {

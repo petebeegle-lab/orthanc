@@ -34,6 +34,7 @@ type fakeGitHub struct {
 	nextID   int64
 	prs      map[string]*gh.PR // by head branch
 	created  []gh.NewPR
+	reads    int // calls to Comments
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -49,6 +50,7 @@ func (f *fakeGitHub) MoveCard(_ context.Context, _, _, _, option string) error {
 }
 
 func (f *fakeGitHub) Comments(_ context.Context, _ string, n int) ([]gh.Comment, error) {
+	f.reads++
 	return f.comments[n], nil
 }
 
@@ -93,6 +95,7 @@ type fakeRuns struct {
 	launched []runner.Run
 	states   map[string]*runner.State
 	deleted  []string
+	holds    []time.Time
 }
 
 func newFakeRuns() *fakeRuns { return &fakeRuns{states: map[string]*runner.State{}} }
@@ -390,6 +393,240 @@ func TestClosingTheIssueFinishesTheCard(t *testing.T) {
 
 	if len(w.runs.deleted) != 1 || w.card.Lane != string(lane.Done) {
 		t.Errorf("deleted = %v, lane = %q; want the run cancelled and the card in Done", w.runs.deleted, w.card.Lane)
+	}
+}
+
+// Fakes for the limit, the queue and the hold.
+
+func (f *fakeRuns) Hold(_ context.Context, id string, until time.Time) error {
+	st, ok := f.states[id]
+	if !ok {
+		return runner.ErrNoRun
+	}
+	st.RetryAt = &until
+	f.holds = append(f.holds, until)
+	return nil
+}
+
+// occupy adds a Job for an issue that is not on the board.
+func (f *fakeRuns) occupy(id string, phase runner.Phase) {
+	f.states[id] = &runner.State{ID: id, Repo: repo, Issue: 900 + len(f.states), Lane: lane.Building, Phase: phase, Created: time.Now()}
+}
+
+var t0 = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+// observe polls cards, each given as {issue number, lane, minutes after t0 the human moved it}.
+func (w *world) observe(eng *engine.Engine, cards ...[3]int) {
+	w.t.Helper()
+	var views []controller.View
+	for _, c := range cards {
+		views = append(views, controller.View{MoveTrusted: true, Card: gh.Card{
+			ItemID: fmt.Sprintf("I%d", c[0]), Lane: string(lane.Default()[c[1]]),
+			Issue:    gh.Issue{Repo: repo, Number: c[0], Title: "Issue", Author: "petebeegle", State: "OPEN"},
+			LastMove: &gh.Move{Actor: "petebeegle", At: t0.Add(time.Duration(c[2]) * time.Minute)},
+		}})
+	}
+	eng.Observe(context.Background(), config.Board{Owner: "petebeegle-lab", Project: 1, Repos: []string{"orthanc"}}, w.board, views)
+}
+
+func (w *world) engine(limit int) *engine.Engine {
+	return &engine.Engine{
+		GitHub: w.gh, Runs: w.runs, Trust: trust.New([]string{"petebeegle"}), Self: self, Limit: limit,
+		Log: slog.New(slog.NewTextHandler(w.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		Now: func() time.Time { return t0 }, Backoff: 30 * time.Minute,
+	}
+}
+
+func laneIndex(t *testing.T, l lane.Lane) int {
+	t.Helper()
+	for i, x := range lane.Default() {
+		if x == l {
+			return i
+		}
+	}
+	t.Fatalf("no lane %s", l)
+	return 0
+}
+
+func launchedIssues(w *world) []int {
+	var out []int
+	for _, r := range w.runs.launched {
+		out = append(out, r.Issue)
+	}
+	return out
+}
+
+func TestNoLaunchWhenTheLimitIsReached(t *testing.T) {
+	for name, phases := range map[string][2]runner.Phase{
+		"two running":              {runner.Running, runner.Running},
+		"one running, one Pending": {runner.Running, runner.Pending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.runs.occupy("a", phases[0])
+			w.runs.occupy("b", phases[1])
+			w.observe(w.engine(2), [3]int{7, laneIndex(t, lane.Building), 0})
+			if len(w.runs.launched) != 0 {
+				t.Errorf("launched %v past the limit", launchedIssues(w))
+			}
+		})
+	}
+}
+
+func TestFinishedJobsDoNotCount(t *testing.T) {
+	w := newWorld(t)
+	w.runs.occupy("a", runner.Succeeded)
+	w.runs.occupy("b", runner.Failed)
+	w.runs.occupy("c", runner.Running)
+	w.observe(w.engine(2), [3]int{7, laneIndex(t, lane.Building), 0})
+	if len(w.runs.launched) != 1 {
+		t.Errorf("launched %v, want one", launchedIssues(w))
+	}
+}
+
+func TestOneLaunchPerFreeSlotAndTheEarliestMoveGoesFirst(t *testing.T) {
+	w := newWorld(t)
+	w.runs.occupy("a", runner.Running)
+	b := laneIndex(t, lane.Building)
+	// Board order is not queue order: 7 entered its lane last.
+	w.observe(w.engine(2), [3]int{7, b, 3}, [3]int{8, b, 1}, [3]int{9, b, 2})
+	if got := fmt.Sprint(launchedIssues(w)); got != "[8]" {
+		t.Errorf("launched %s, want [8]", got)
+	}
+	if !strings.Contains(w.log.String(), "queued") {
+		t.Errorf("the log does not say the others are queued:\n%s", w.log.String())
+	}
+	if len(w.gh.comments[7])+len(w.gh.comments[9]) != 0 {
+		t.Error("queuing wrote to GitHub")
+	}
+}
+
+func TestSeveralSlotsStartTheQueueInOrder(t *testing.T) {
+	w := newWorld(t)
+	b := laneIndex(t, lane.Building)
+	w.observe(w.engine(2), [3]int{7, b, 3}, [3]int{8, b, 1}, [3]int{9, b, 2}, [3]int{6, b, 2})
+	if got := fmt.Sprint(launchedIssues(w)); got != "[8 6]" { // 9 and 6 tie: lower issue number first
+		t.Errorf("launched %s, want [8 6]", got)
+	}
+}
+
+func TestAQueuedReadyCardStaysInReady(t *testing.T) {
+	w := newWorld(t)
+	w.runs.occupy("a", runner.Running)
+	w.observe(w.engine(1), [3]int{7, laneIndex(t, lane.Ready), 0})
+	if len(w.gh.moves) != 0 || len(w.runs.launched) != 0 {
+		t.Errorf("moves %v, launched %v: a queued card must wait where it is", w.gh.moves, launchedIssues(w))
+	}
+	w.runs.states["a"].Phase = runner.Succeeded
+	w.observe(w.engine(1), [3]int{7, laneIndex(t, lane.Ready), 0})
+	if strings.Join(w.gh.moves, ",") != "Planning" || len(w.runs.launched) != 1 {
+		t.Errorf("after a slot freed: moves %v, launched %v", w.gh.moves, launchedIssues(w))
+	}
+}
+
+func TestACrashedControllerCountsFromTheJobs(t *testing.T) {
+	w := newWorld(t)
+	w.runs.occupy("a", runner.Running)
+	b := laneIndex(t, lane.Building)
+	cards := [][3]int{{7, b, 2}, {8, b, 1}}
+	w.observe(w.engine(1), cards...)
+	// A restart: a new Engine with no memory, over the same Jobs.
+	w.observe(w.engine(1), cards...)
+	if len(w.runs.launched) != 0 {
+		t.Fatalf("launched %v past the limit after a restart", launchedIssues(w))
+	}
+	w.runs.states["a"].Phase = runner.Succeeded
+	w.observe(w.engine(1), cards...)
+	if got := fmt.Sprint(launchedIssues(w)); got != "[8]" {
+		t.Errorf("launched %s, want [8]", got)
+	}
+}
+
+func TestADefaultLimitOfTwoApplies(t *testing.T) {
+	w := newWorld(t)
+	b := laneIndex(t, lane.Building)
+	w.observe(w.engine(0), [3]int{7, b, 1}, [3]int{8, b, 2}, [3]int{9, b, 3})
+	if len(w.runs.launched) != 2 {
+		t.Errorf("launched %v, want two", launchedIssues(w))
+	}
+}
+
+func heldJob(w *world, id string, retryAt *time.Time) {
+	w.runs.states[id] = &runner.State{ID: id, Repo: repo, Issue: 7, Lane: lane.Building, Phase: runner.Succeeded,
+		Created: t0, RetryAt: retryAt, Outcome: &agentrun.Outcome{UsageLimit: true}}
+}
+
+func TestAHoldPausesEveryLaunch(t *testing.T) {
+	w := newWorld(t)
+	later := t0.Add(10 * time.Minute)
+	heldJob(w, "held", &later)
+	b := laneIndex(t, lane.Building)
+	w.observe(w.engine(2), [3]int{8, b, 1}, [3]int{9, b, 2})
+	if len(w.runs.launched) != 0 {
+		t.Errorf("launched %v during a usage-limit hold", launchedIssues(w))
+	}
+	if !strings.Contains(w.log.String(), "usage limit") {
+		t.Errorf("the log does not say why nothing launched:\n%s", w.log.String())
+	}
+	// Once the time passes, the waiting cards go, and so does the retry.
+	e := w.engine(2)
+	e.Now = func() time.Time { return later }
+	w.observe(e, [3]int{7, b, 0}, [3]int{8, b, 1}, [3]int{9, b, 2})
+	if got := fmt.Sprint(launchedIssues(w)); got != "[7 8]" {
+		t.Errorf("after the hold launched %s, want [7 8]", got)
+	}
+	if len(w.runs.deleted) != 1 || w.runs.deleted[0] != "held" {
+		t.Errorf("deleted %v, want the held Job", w.runs.deleted)
+	}
+}
+
+// TestAHoldReadsNoCommentsWhileItWaits guards the retry count against a
+// hold: a held run is not a failure, so polling it must not read the
+// comments, which a long hold would otherwise do on every poll.
+func TestAHoldReadsNoCommentsWhileItWaits(t *testing.T) {
+	w := newWorld(t)
+	later := t0.Add(10 * time.Minute)
+	heldJob(w, "held", &later)
+	w.observe(w.engine(2), [3]int{7, laneIndex(t, lane.Building), 0})
+	if w.gh.reads != 0 {
+		t.Errorf("Comments read %d times while the run was held", w.gh.reads)
+	}
+}
+
+func TestAUsageLimitPutsTheRunOnHoldWithoutFailingIt(t *testing.T) {
+	reset := t0.Add(2 * time.Hour)
+	past := t0.Add(-time.Hour)
+	cases := map[string]struct {
+		resetsAt *time.Time
+		want     time.Time
+	}{
+		"reset time plus a minute": {&reset, reset.Add(time.Minute)},
+		"no reset time: back-off":  {nil, t0.Add(30 * time.Minute)},
+		"reset already past":       {&past, t0.Add(30 * time.Minute)},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			heldJob(w, "held", nil)
+			w.runs.states["held"].Outcome.ResetsAt = tc.resetsAt
+			w.observe(w.engine(2), [3]int{7, laneIndex(t, lane.Building), 0})
+
+			if len(w.runs.holds) != 1 || !w.runs.holds[0].Equal(tc.want) {
+				t.Errorf("holds = %v, want %v", w.runs.holds, tc.want)
+			}
+			if len(w.gh.moves) != 0 || len(w.runs.deleted) != 0 || len(w.runs.launched) != 0 {
+				t.Errorf("moves %v, deleted %v, launched %v: a hold changes none of these", w.gh.moves, w.runs.deleted, w.runs.launched)
+			}
+			cs := w.gh.comments[7]
+			if len(cs) != 1 || !strings.Contains(cs[0].Body, "usage limit") || !strings.Contains(cs[0].Body, tc.want.Format(time.RFC3339)) || strings.Contains(cs[0].Body, "failed") {
+				t.Errorf("comments = %+v", cs)
+			}
+			// The next poll, with the hold recorded, says nothing more.
+			w.observe(w.engine(2), [3]int{7, laneIndex(t, lane.Building), 0})
+			if len(w.gh.comments[7]) != 1 || len(w.runs.launched) != 0 {
+				t.Errorf("a second poll changed things: %+v, launched %v", w.gh.comments[7], launchedIssues(w))
+			}
+		})
 	}
 }
 

@@ -111,11 +111,38 @@ another branch, but keeping the token away from the agent does.
 **Rules out.** Running agents inside the controller pod, and handing any
 GitHub token to the container Claude runs in.
 
+## Runs are limited and queued
+
+- At most `maxConcurrentRuns` agent Jobs are active at once (Helm value,
+  default 2), across every board. The count comes from the labelled Jobs in
+  the cluster, not from memory, so it holds across a restart. A suspended Job
+  counts, so a half-launched run never lets an extra one through.
+- A card that needs a launch waits for a free slot. Waiting cards start in the
+  order they entered their lane, by the time of the move that put them there,
+  then by issue number. The queue is rebuilt from the board on every poll.
+- A card dragged into **Ready** stays in Ready until a slot is free. Then the
+  move to Planning and the launch happen together. So an agent lane on the
+  board always means an agent is on the card or about to start. Nothing is
+  written to GitHub while a card waits; the log says `queued`.
+- Hitting the Claude usage limit applies to the whole account, since every
+  run shares one token. While any held Job's `orthanc.dev/retry-at` is in the
+  future, nothing launches.
+- The order holds within one board. With several boards, the board polled
+  first gets the free slots first.
+
+**Why.** Every piece of state is a Job, a Job annotation or the board, so
+"GitHub is the only state" still holds, with the cluster as the run record.
+
+**Rules out.** A counter or queue kept in the controller, and a "Queued"
+comment on each waiting card, which would add GitHub writes on every poll.
+
 ## A failed run is retried once, then blocked
 
 - A run fails when it crashes, times out, or ends with no result (no outcome
   line, no result, or an error in the outcome). A question, or a build that
-  committed nothing, is a result, not a failure, and is never retried.
+  committed nothing, is a result, not a failure, and is never retried. Nor is
+  a run held for the usage limit: it waits and relaunches without using up
+  the retry.
 - The first failure in a lane is retried at once: orthanc comments the reason
   and a link to the logs, deletes the failed Job, and launches a new run in
   the same lane on the same branch. The second failure posts the error and the
@@ -148,6 +175,15 @@ retry counter held in the controller's memory.
 - It signs in with a long-lived OAuth token from `claude setup-token`, kept in
   1Password. Hitting a usage limit puts the run on hold and retries it later.
   It doesn't count as a failure.
+- A hold is detected in the `claude` step, which reads the stream-json `result`
+  event: an error that names a usage limit, with the reset time if it has one.
+  The step writes `claude-status.json` itself after Claude exits, so the agent
+  can't forge it, and exits 0. `finish` then reports a `usageLimit` outcome
+  and pushes nothing. The controller annotates the finished Job with
+  `orthanc.dev/retry-at` (the reset time plus a minute, else now plus
+  `usageLimitBackoff`) and keeps it as the record. When that time passes it
+  deletes the Job and launches again, through the queue. If the card moved
+  meanwhile, it just deletes the Job.
 - Default models: Opus for Planning, Sonnet for Building. A lane's config or a
   `model:` label overrides them.
 

@@ -60,6 +60,13 @@ boards: []
 logsURL: ""
 
 pollInterval: 45s
+
+# The most agent Jobs running at once, across every board. Cards past the limit
+# wait in their lane and start in the order they entered it.
+maxConcurrentRuns: 2
+# How long a run that hit the Claude usage limit waits before it retries, when
+# Claude gave no reset time.
+usageLimitBackoff: 30m
 logLevel: info
 
 resources:

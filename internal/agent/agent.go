@@ -35,6 +35,7 @@ type Config struct {
 	Branch     string // the only branch this run may push
 	RepoDir    string
 	ResultFile string
+	StatusFile string // where RunClaude records a usage limit; Finish reads it
 	ScratchDir string
 	TokenFile  string // optional; read by Prepare and Finish only
 	GitName    string
@@ -51,6 +52,7 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		Branch:     getenv(agentrun.EnvBranch),
 		RepoDir:    agentrun.RepoDir,
 		ResultFile: agentrun.ResultFile,
+		StatusFile: agentrun.ClaudeStatusFile,
 		ScratchDir: agentrun.ScratchDir,
 		TokenFile:  agentrun.TokenFile,
 		GitName:    getenv(agentrun.EnvGitName),
@@ -188,8 +190,24 @@ func RunClaude(ctx context.Context, cfg Config, promptFile, model string, stdout
 	}
 	cmd := exec.CommandContext(ctx, "claude", ClaudeArgs(string(prompt), model)...)
 	cmd.Dir = cfg.RepoDir
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	return cmd.Run()
+	watch := &usageWatcher{out: stdout}
+	cmd.Stdout, cmd.Stderr = watch, stderr
+	runErr := cmd.Run()
+	watch.Close()
+
+	// Written here, after Claude has exited, so nothing the agent left at
+	// this path counts. A run that hit the usage limit succeeds: finish must
+	// still run to report it.
+	if cfg.StatusFile != "" {
+		b, _ := json.Marshal(watch.Status)
+		if err := os.WriteFile(cfg.StatusFile, b, 0o644); err != nil {
+			return fmt.Errorf("write the claude status: %w", err)
+		}
+	}
+	if watch.Status.UsageLimit {
+		return nil
+	}
+	return runErr
 }
 
 // Finish reads the agent's result, pushes its commits when the lane pushes,
@@ -207,6 +225,10 @@ func Finish(ctx context.Context, cfg Config, out io.Writer) error {
 
 func finish(ctx context.Context, cfg Config) (agentrun.Outcome, error) {
 	var o agentrun.Outcome
+	if st := readStatus(cfg.StatusFile); st.UsageLimit {
+		// On hold: no result to read, and partial work is not pushed.
+		return agentrun.Outcome{UsageLimit: true, ResetsAt: st.ResetsAt}, nil
+	}
 	res, err := readResult(cfg.ResultFile)
 	if err != nil {
 		return o, err
@@ -269,6 +291,19 @@ func finish(ctx context.Context, cfg Config) (agentrun.Outcome, error) {
 	}
 	o.Pushed, o.Head = true, newSHA
 	return o, nil
+}
+
+// readStatus reads what RunClaude recorded. A missing or unreadable file means
+// no usage limit, so the run is judged by its result as before.
+func readStatus(path string) agentrun.ClaudeStatus {
+	var st agentrun.ClaudeStatus
+	if path == "" {
+		return st
+	}
+	if b, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(b, &st)
+	}
+	return st
 }
 
 func readResult(path string) (agentrun.Result, error) {

@@ -3,6 +3,7 @@ package engine_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/engine"
@@ -31,6 +32,8 @@ func TestDecide(t *testing.T) {
 	P := func(p engine.PostKind) engine.Action { return engine.Action{Kind: engine.Post, Post: p} }
 	del := engine.Action{Kind: engine.DeleteRun}
 	cancel := engine.Action{Kind: engine.CancelRun}
+	hold := engine.Action{Kind: engine.Hold}
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
 	cases := []struct {
 		name string
@@ -96,6 +99,17 @@ func TestDecide(t *testing.T) {
 		{"failure after the human moved the card is not retried", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Run: failed(lane.Building, "x")},
 			[]engine.Action{P(engine.PostLate), del}},
 
+		// Usage limit: a hold, never a failure.
+		{"usage limit, first seen: say so and record the hold", engine.Input{Lane: lane.Building, Mover: engine.Human, Now: t0, Run: held(lane.Building, nil)},
+			[]engine.Action{P(engine.PostHeld), hold}},
+		{"usage limit, back-off not over: wait", engine.Input{Lane: lane.Building, Mover: engine.Human, Now: t0, Run: held(lane.Building, ptrTime(t0.Add(time.Minute)))}, nil},
+		{"usage limit, back-off over: discard the Job and launch again", engine.Input{Lane: lane.Building, Mover: engine.Human, Now: t0, Run: held(lane.Building, ptrTime(t0))},
+			[]engine.Action{del, A(engine.Launch, lane.Building)}},
+		{"usage limit, card moved away: just discard", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Now: t0, Run: held(lane.Building, nil)},
+			[]engine.Action{del}},
+		{"usage limit, card moved away mid-hold: just discard", engine.Input{Lane: lane.PlanReview, Mover: engine.Human, Now: t0, Run: held(lane.Planning, ptrTime(t0.Add(time.Hour)))},
+			[]engine.Action{del}},
+
 		// Closing.
 		{"closed issue: to Done", engine.Input{Lane: lane.PRReview, Closed: true, Mover: engine.Human},
 			[]engine.Action{A(engine.Move, lane.Done)}},
@@ -141,6 +155,26 @@ func TestBranchName(t *testing.T) {
 	for title, want := range cases {
 		if got := engine.BranchName(7, title); got != want {
 			t.Errorf("BranchName(%q) = %q, want %q", title, got, want)
+		}
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }
+
+// held is a finished run that hit the usage limit.
+func held(l lane.Lane, retryAt *time.Time) *runner.State {
+	return &runner.State{ID: "r1", Lane: l, Phase: runner.Succeeded, RetryAt: retryAt, Outcome: &agentrun.Outcome{UsageLimit: true}}
+}
+
+func TestAHeldRunIsNeverAFailure(t *testing.T) {
+	t0 := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	for _, retry := range []*time.Time{nil, ptrTime(t0.Add(-time.Hour)), ptrTime(t0), ptrTime(t0.Add(time.Hour))} {
+		for _, l := range []lane.Lane{lane.Planning, lane.Building, lane.Backlog} {
+			for _, a := range engine.Decide(engine.Input{Lane: l, Mover: engine.Human, Now: t0, Run: held(lane.Building, retry)}) {
+				if a.Kind == engine.Post && (a.Post == engine.PostFailure || a.Post == engine.PostLate) || a.Kind == engine.Move {
+					t.Errorf("lane %s retry %v: got %v", l, retry, a)
+				}
+			}
 		}
 	}
 }

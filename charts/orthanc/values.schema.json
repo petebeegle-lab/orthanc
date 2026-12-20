@@ -52,6 +52,8 @@
       }
     },
     "pollInterval": { "type": "string", "pattern": "^[0-9]+(s|m)$" },
+    "maxConcurrentRuns": { "type": "integer", "minimum": 1 },
+    "usageLimitBackoff": { "type": "string", "pattern": "^[0-9]+(s|m|h)$" },
     "logLevel": { "enum": ["debug", "info", "warn", "error"] },
     "resources": { "type": "object" },
     "networkPolicy": {

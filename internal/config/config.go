@@ -20,14 +20,21 @@ const MinPollInterval = 15 * time.Second
 
 const defaultPollInterval = 45 * time.Second
 
+const (
+	defaultMaxConcurrentRuns = 2
+	defaultUsageLimitBackoff = 30 * time.Minute
+)
+
 // Config is the controller's configuration.
 type Config struct {
-	AppID          int64
-	PrivateKeyPath string
-	PollInterval   time.Duration
-	Allowlist      []string
-	Boards         []Board
-	Agent          Agent
+	AppID             int64
+	PrivateKeyPath    string
+	PollInterval      time.Duration
+	MaxConcurrentRuns int           // agent Jobs active at once, across every board
+	UsageLimitBackoff time.Duration // how long a usage-limited run waits when Claude gave no reset time
+	Allowlist         []string
+	Boards            []Board
+	Agent             Agent
 	// LogsURL is an optional template for a link to a run's logs, with the
 	// tokens {job}, {from} and {to}. It is stored already URL-encoded.
 	LogsURL string
@@ -61,13 +68,15 @@ type Board struct {
 }
 
 type file struct {
-	AppID          int64     `json:"appID"`
-	PrivateKeyPath string    `json:"privateKeyPath"`
-	PollInterval   string    `json:"pollInterval"`
-	Allowlist      []string  `json:"allowlist"`
-	Boards         []Board   `json:"boards"`
-	Agent          agentFile `json:"agent"`
-	LogsURL        string    `json:"logsURL"`
+	AppID             int64     `json:"appID"`
+	PrivateKeyPath    string    `json:"privateKeyPath"`
+	PollInterval      string    `json:"pollInterval"`
+	MaxConcurrentRuns *int      `json:"maxConcurrentRuns"`
+	UsageLimitBackoff string    `json:"usageLimitBackoff"`
+	Allowlist         []string  `json:"allowlist"`
+	Boards            []Board   `json:"boards"`
+	Agent             agentFile `json:"agent"`
+	LogsURL           string    `json:"logsURL"`
 }
 
 // Load reads and validates the config file at path.
@@ -95,12 +104,14 @@ func Parse(r io.Reader) (Config, error) {
 	}
 
 	c := Config{
-		AppID:          f.AppID,
-		PrivateKeyPath: f.PrivateKeyPath,
-		PollInterval:   defaultPollInterval,
-		Allowlist:      f.Allowlist,
-		Boards:         f.Boards,
-		LogsURL:        f.LogsURL,
+		AppID:             f.AppID,
+		PrivateKeyPath:    f.PrivateKeyPath,
+		PollInterval:      defaultPollInterval,
+		MaxConcurrentRuns: defaultMaxConcurrentRuns,
+		UsageLimitBackoff: defaultUsageLimitBackoff,
+		Allowlist:         f.Allowlist,
+		Boards:            f.Boards,
+		LogsURL:           f.LogsURL,
 	}
 	var errs []error
 	if f.PollInterval != "" {
@@ -112,6 +123,24 @@ func Parse(r io.Reader) (Config, error) {
 			errs = append(errs, fmt.Errorf("pollInterval %v is below the minimum %v", d, MinPollInterval))
 		default:
 			c.PollInterval = d
+		}
+	}
+	if f.MaxConcurrentRuns != nil {
+		if *f.MaxConcurrentRuns < 1 {
+			errs = append(errs, fmt.Errorf("maxConcurrentRuns %d must be at least 1", *f.MaxConcurrentRuns))
+		} else {
+			c.MaxConcurrentRuns = *f.MaxConcurrentRuns
+		}
+	}
+	if f.UsageLimitBackoff != "" {
+		d, err := time.ParseDuration(f.UsageLimitBackoff)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("usageLimitBackoff: %w", err))
+		case d <= 0:
+			errs = append(errs, fmt.Errorf("usageLimitBackoff %v must be positive", d))
+		default:
+			c.UsageLimitBackoff = d
 		}
 	}
 	if c.AppID <= 0 {

@@ -3,11 +3,14 @@ package agent_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agent"
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
@@ -328,5 +331,141 @@ func TestClaudeArgs(t *testing.T) {
 	}
 	if args[len(args)-1] != "do the thing" {
 		t.Errorf("prompt is not the last argument: %q", args)
+	}
+}
+
+// fakeClaude puts a `claude` script on PATH that prints stdout and exits with code.
+func fakeClaude(t *testing.T, stdout string, code int) {
+	t.Helper()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "out.txt")
+	writeFile(t, out, stdout)
+	writeFile(t, filepath.Join(dir, "claude"), fmt.Sprintf("#!/bin/sh\ncat %q\nexit %d\n", out, code))
+	if err := os.Chmod(filepath.Join(dir, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func runClaude(t *testing.T, w *world) (stdout string, err error) {
+	t.Helper()
+	w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
+	if err := os.MkdirAll(w.cfg.RepoDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	prompt := filepath.Join(w.workspace, "prompt.md")
+	writeFile(t, prompt, "do it")
+	var out bytes.Buffer
+	err = agent.RunClaude(t.Context(), w.cfg, prompt, "", &out, io.Discard)
+	return out.String(), err
+}
+
+func readStatus(t *testing.T, w *world) agentrun.ClaudeStatus {
+	t.Helper()
+	b, err := os.ReadFile(w.cfg.StatusFile)
+	if err != nil {
+		t.Fatalf("no status file: %v", err)
+	}
+	var s agentrun.ClaudeStatus
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+const limitStream = `{"type":"system","subtype":"init"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"working"}]}}
+{"type":"result","subtype":"success","is_error":true,"result":"Claude AI usage limit reached|1798000000"}
+`
+
+func TestRunClaudeRecordsAUsageLimitAndSucceeds(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, limitStream, 1)
+	stdout, err := runClaude(t, w)
+	if err != nil {
+		t.Fatalf("RunClaude = %v, want nil so that finish runs", err)
+	}
+	if !strings.Contains(stdout, "usage limit reached") {
+		t.Errorf("the transcript was not passed through: %q", stdout)
+	}
+	s := readStatus(t, w)
+	if !s.UsageLimit || s.ResetsAt == nil || s.ResetsAt.Unix() != 1798000000 {
+		t.Errorf("status = %+v, want a limit resetting at 1798000000", s)
+	}
+}
+
+func TestRunClaudeRecordsALimitWithNoResetTime(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, `{"type":"result","is_error":true,"result":"You've hit your limit"}`+"\n", 1)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); !s.UsageLimit || s.ResetsAt != nil {
+		t.Errorf("status = %+v, want a limit with no reset time", s)
+	}
+}
+
+func TestRunClaudeOverwritesAStatusTheAgentLeft(t *testing.T) {
+	w := newWorld(t)
+	w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
+	writeFile(t, w.cfg.StatusFile, `{"usageLimit":true}`)
+	fakeClaude(t, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`+"\n", 0)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); s.UsageLimit {
+		t.Errorf("status = %+v, want no limit", s)
+	}
+}
+
+func TestRunClaudeOtherErrorsAreStillFailures(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, `{"type":"result","is_error":true,"result":"API Error: 500"}`+"\n", 1)
+	if _, err := runClaude(t, w); err == nil {
+		t.Error("RunClaude = nil for a non-limit error")
+	}
+	if s := readStatus(t, w); s.UsageLimit {
+		t.Errorf("status = %+v", s)
+	}
+}
+
+func TestRunClaudeIgnoresLimitTalkInsideAnAssistantMessage(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, `{"type":"assistant","message":{"content":[{"type":"text","text":"usage limit reached"}]}}
+{"type":"result","is_error":false,"result":"I added a usage limit reached message"}
+`, 0)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); s.UsageLimit {
+		t.Errorf("status = %+v, want no limit", s)
+	}
+}
+
+func TestFinishReportsAHeldRunWithoutPushing(t *testing.T) {
+	w := newWorld(t)
+	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	agentCommits(t, w, "a.txt", "partial\n", "partial work")
+	writeResult(t, w, agentrun.Summary, "should be ignored")
+	w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
+	at := time.Date(2026, 12, 20, 15, 0, 0, 0, time.UTC)
+	b, _ := json.Marshal(agentrun.ClaudeStatus{UsageLimit: true, ResetsAt: &at})
+	writeFile(t, w.cfg.StatusFile, string(b))
+
+	var logs bytes.Buffer
+	if err := agent.Finish(t.Context(), w.cfg, &logs); err != nil {
+		t.Fatalf("Finish = %v, want nil (exit 0)", err)
+	}
+	out, err := agentrun.ParseOutcome(&logs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !out.UsageLimit || out.ResetsAt == nil || !out.ResetsAt.Equal(at) || out.Result != nil || out.Pushed || out.Error != "" {
+		t.Errorf("outcome = %+v", out)
+	}
+	if _, ok := remoteHas(t, w, "refs/heads/"+w.cfg.Branch); ok {
+		t.Error("a held run pushed its branch")
 	}
 }

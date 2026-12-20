@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 )
 
 // Paths inside the agent pod.
@@ -18,11 +19,14 @@ const (
 	Workspace  = "/workspace"             // emptyDir shared by every step
 	RepoDir    = "/workspace/repo"        // the clone the agent works in
 	ResultFile = "/workspace/result.json" // the agent's Result, outside the repo
-	ContextDir = "/context"               // ConfigMap: prompt.md and context files
-	PromptFile = "/context/prompt.md"
-	TokenDir   = "/run/orthanc/push" // Secret: the push token, mounted only in prepare and finish
-	TokenFile  = "/run/orthanc/push/token"
-	ScratchDir = "/tmp/orthanc" // finish's private git directory
+	// ClaudeStatusFile is written by the claude step once Claude exits and read
+	// by finish. It says whether the run hit the Claude usage limit.
+	ClaudeStatusFile = "/workspace/claude-status.json"
+	ContextDir       = "/context" // ConfigMap: prompt.md and context files
+	PromptFile       = "/context/prompt.md"
+	TokenDir         = "/run/orthanc/push" // Secret: the push token, mounted only in prepare and finish
+	TokenFile        = "/run/orthanc/push/token"
+	ScratchDir       = "/tmp/orthanc" // finish's private git directory
 )
 
 // Environment variables set on the agent pod's containers.
@@ -72,6 +76,11 @@ type Outcome struct {
 	Pushed bool    `json:"pushed"`
 	Head   string  `json:"head,omitempty"` // the pushed commit
 	Error  string  `json:"error,omitempty"`
+	// UsageLimit means Claude hit its usage limit: hold the run and retry it,
+	// do not fail it. Result and Pushed are empty then.
+	UsageLimit bool `json:"usageLimit,omitempty"`
+	// ResetsAt is when Claude said the limit lifts, if it said.
+	ResetsAt *time.Time `json:"resetsAt,omitempty"`
 }
 
 const linePrefix = "ORTHANC-OUTCOME "
@@ -106,4 +115,10 @@ func ParseOutcome(r io.Reader) (Outcome, error) {
 		return Outcome{}, fmt.Errorf("decode outcome: %w", err)
 	}
 	return o, nil
+}
+
+// ClaudeStatus is the file at ClaudeStatusFile.
+type ClaudeStatus struct {
+	UsageLimit bool       `json:"usageLimit"`
+	ResetsAt   *time.Time `json:"resetsAt,omitempty"`
 }

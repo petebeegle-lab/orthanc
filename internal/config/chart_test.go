@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 
@@ -85,6 +86,40 @@ func TestTheChartMountsTheAppKeyReadableByTheController(t *testing.T) {
 		if v.Secret != nil && (v.Secret.DefaultMode&0o040 == 0 || v.Secret.DefaultMode&0o007 != 0) {
 			t.Errorf("volume %s mode %o: want group-readable and closed to others", v.Name, v.Secret.DefaultMode)
 		}
+	}
+}
+
+// TestTheChartRendersTheRunLimits checks the defaults and an override reach
+// the controller's config.
+func TestTheChartRendersTheRunLimits(t *testing.T) {
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Skip("helm is not installed")
+	}
+	render := func(extra ...string) (config.Config, error) {
+		args := append([]string{"template", "orthanc", "../../charts/orthanc", "--namespace", "orthanc",
+			"--values", "../../charts/orthanc/ci/test-values.yaml", "--show-only", "templates/configmap.yaml"}, extra...)
+		out, err := exec.Command("helm", args...).Output()
+		if err != nil {
+			return config.Config{}, err
+		}
+		var cm struct {
+			Data map[string]string `json:"data"`
+		}
+		if err := yaml.Unmarshal(out, &cm); err != nil {
+			t.Fatal(err)
+		}
+		return config.Parse(strings.NewReader(cm.Data["config.json"]))
+	}
+	c, err := render()
+	if err != nil || c.MaxConcurrentRuns != 2 || c.UsageLimitBackoff != 30*time.Minute {
+		t.Errorf("defaults: %+v, %v", c, err)
+	}
+	c, err = render("--set", "maxConcurrentRuns=4", "--set", "usageLimitBackoff=1h")
+	if err != nil || c.MaxConcurrentRuns != 4 || c.UsageLimitBackoff != time.Hour {
+		t.Errorf("overrides: %+v, %v", c, err)
+	}
+	if _, err := render("--set", "maxConcurrentRuns=0"); err == nil {
+		t.Error("the chart accepted maxConcurrentRuns: 0")
 	}
 }
 

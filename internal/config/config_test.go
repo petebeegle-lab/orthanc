@@ -105,6 +105,44 @@ func TestParseRejects(t *testing.T) {
 	}
 }
 
+func TestRunLimitsDefault(t *testing.T) {
+	c, err := config.Parse(strings.NewReader(valid))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.MaxConcurrentRuns != 2 || c.UsageLimitBackoff != 30*time.Minute {
+		t.Errorf("MaxConcurrentRuns = %d, UsageLimitBackoff = %v; want 2 and 30m", c.MaxConcurrentRuns, c.UsageLimitBackoff)
+	}
+}
+
+func TestRunLimitsAreRead(t *testing.T) {
+	in := strings.Replace(valid, `"pollInterval": "45s",`, `"pollInterval": "45s", "maxConcurrentRuns": 5, "usageLimitBackoff": "1h",`, 1)
+	c, err := config.Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.MaxConcurrentRuns != 5 || c.UsageLimitBackoff != time.Hour {
+		t.Errorf("MaxConcurrentRuns = %d, UsageLimitBackoff = %v", c.MaxConcurrentRuns, c.UsageLimitBackoff)
+	}
+}
+
+func TestRunLimitsRejects(t *testing.T) {
+	for name, tc := range map[string]struct{ add, wantErr string }{
+		"zero runs":     {`"maxConcurrentRuns": 0,`, "maxConcurrentRuns"},
+		"negative runs": {`"maxConcurrentRuns": -1,`, "maxConcurrentRuns"},
+		"bad backoff":   {`"usageLimitBackoff": "later",`, "usageLimitBackoff"},
+		"zero backoff":  {`"usageLimitBackoff": "0s",`, "usageLimitBackoff"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := strings.Replace(valid, `"pollInterval": "45s",`, `"pollInterval": "45s", `+tc.add, 1)
+			_, err := config.Parse(strings.NewReader(in))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Errorf("Parse error = %v, want it to mention %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestLogsURLIsOptional(t *testing.T) {
 	c, err := config.Parse(strings.NewReader(valid))
 	if err != nil || c.LogsURL != "" {
