@@ -2,11 +2,13 @@ package engine
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"embed"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -50,32 +52,99 @@ type Runs interface {
 	Get(ctx context.Context, id string) (runner.State, error)
 	Cancel(ctx context.Context, id string) error
 	All(ctx context.Context) ([]runner.State, error)
+	Hold(ctx context.Context, id string, until time.Time) error
 }
 
 // Engine is the controller's Observer that acts on the board.
 type Engine struct {
-	GitHub GitHub
-	Runs   Runs
-	Trust  trust.Allowlist
-	Self   string // the App's bot login
-	Log    *slog.Logger
-	Models map[lane.Lane]string // defaults to DefaultModels
+	GitHub  GitHub
+	Runs    Runs
+	Trust   trust.Allowlist
+	Self    string // the App's bot login
+	Log     *slog.Logger
+	Models  map[lane.Lane]string // defaults to DefaultModels
+	Limit   int                  // most runs at once; 0 means DefaultLimit
+	Backoff time.Duration        // how long a usage-limited run waits when Claude gave no reset time; 0 means DefaultBackoff
+	Now     func() time.Time     // defaults to time.Now
 }
 
-// Observe handles every card on a freshly polled board.
+// DefaultLimit is how many runs may be active at once when Limit is not set.
+const DefaultLimit = 2
+
+// DefaultBackoff is how long a usage-limited run waits when Claude gave no
+// reset time.
+const DefaultBackoff = 30 * time.Minute
+
+// holdSlack is added to Claude's reset time, so the retry doesn't land on the
+// second the limit lifts.
+const holdSlack = time.Minute
+
+func (e *Engine) now() time.Time {
+	if e.Now != nil {
+		return e.Now()
+	}
+	return time.Now()
+}
+
+func (e *Engine) limit() int {
+	if e.Limit > 0 {
+		return e.Limit
+	}
+	return DefaultLimit
+}
+
+// retryAt is when a run held for the usage limit may start again: a minute
+// after the reset time Claude gave, if that is still ahead, else the back-off.
+func (e *Engine) retryAt(o *agentrun.Outcome) time.Time {
+	now := e.now()
+	if o != nil && o.ResetsAt != nil && o.ResetsAt.After(now) {
+		return o.ResetsAt.Add(holdSlack)
+	}
+	backoff := e.Backoff
+	if backoff <= 0 {
+		backoff = DefaultBackoff
+	}
+	return now.Add(backoff)
+}
+
+// candidate is a card whose actions include a Launch, waiting for a slot.
+type candidate struct {
+	card    gh.Card
+	run     *runner.State
+	in      Input
+	actions []Action
+	since   time.Time // when the card entered its lane
+}
+
+// Observe handles every card on a freshly polled board. Everything but a
+// Launch happens at once. Launches are queued: they start in the order the
+// cards entered their lanes, while fewer than the limit of runs are active.
+// The count comes from the Jobs and the queue from the board, so nothing is
+// kept between polls.
 func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, views []controller.View) {
 	runs, err := e.Runs.All(ctx)
 	if err != nil {
 		e.Log.ErrorContext(ctx, "list runs", "err", err)
 		return
 	}
+	now := e.now()
 	latest := map[string]runner.State{}
+	active := 0
+	var holdUntil time.Time
 	for _, st := range runs {
 		k := key(st.Repo, st.Issue)
 		if cur, ok := latest[k]; !ok || st.Created.After(cur.Created) {
 			latest[k] = st
 		}
+		// A Job that has not finished holds a slot, a suspended one included.
+		if !st.Done() {
+			active++
+		}
+		if st.RetryAt != nil && st.RetryAt.After(now) && st.RetryAt.After(holdUntil) {
+			holdUntil = *st.RetryAt
+		}
 	}
+	var queue []candidate
 	for _, v := range views {
 		c := v.Card
 		var run *runner.State
@@ -89,24 +158,57 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 			run = &st
 		}
 		var actor string
+		var since time.Time
 		if c.LastMove != nil {
-			actor = c.LastMove.Actor
+			actor, since = c.LastMove.Actor, c.LastMove.At
 		}
 		in := Input{
 			Lane:   lane.Lane(c.Lane),
 			Closed: c.Issue.State == "CLOSED",
 			Mover:  MoverOf(actor, c.LastMove != nil, e.Self, e.Trust.Allows),
 			Run:    run,
+			Now:    now,
 		}
 		actions := Decide(in)
 		if len(actions) == 0 {
 			continue
 		}
-		e.Log.InfoContext(ctx, "acting", "issue", c.Issue.Number, "lane", c.Lane, "mover", in.Mover.String(), "actions", fmt.Sprint(actions))
-		if err := e.execute(ctx, board, c, run, actions); err != nil {
-			e.Log.ErrorContext(ctx, "action failed; will retry next poll", "issue", c.Issue.Number, "err", err)
+		if slices.ContainsFunc(actions, func(a Action) bool { return a.Kind == Launch }) {
+			queue = append(queue, candidate{card: c, run: run, in: in, actions: actions, since: since})
+			continue
+		}
+		e.act(ctx, board, c, run, in, actions)
+	}
+
+	slices.SortStableFunc(queue, func(a, b candidate) int {
+		if d := a.since.Compare(b.since); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.card.Issue.Number, b.card.Issue.Number)
+	})
+	limit := e.limit()
+	for i, q := range queue {
+		switch {
+		case holdUntil.After(now):
+			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", "usage limit hold", "until", holdUntil.Format(time.RFC3339))
+		case active >= limit:
+			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", "concurrency limit", "active", active, "limit", limit)
+		default:
+			if e.act(ctx, board, q.card, q.run, q.in, q.actions) {
+				active++
+			}
 		}
 	}
+}
+
+// act runs one card's actions and reports whether they all succeeded.
+func (e *Engine) act(ctx context.Context, board gh.Board, c gh.Card, run *runner.State, in Input, actions []Action) bool {
+	e.Log.InfoContext(ctx, "acting", "issue", c.Issue.Number, "lane", c.Lane, "mover", in.Mover.String(), "actions", fmt.Sprint(actions))
+	if err := e.execute(ctx, board, c, run, actions); err != nil {
+		e.Log.ErrorContext(ctx, "action failed; will retry next poll", "issue", c.Issue.Number, "err", err)
+		return false
+	}
+	return true
 }
 
 func key(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLower(repo), n) }
@@ -119,6 +221,8 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, c gh.Card, run *ru
 			err = e.move(ctx, board, c, a.Lane)
 		case Launch:
 			err = e.launch(ctx, c, a.Lane)
+		case Hold:
+			err = e.Runs.Hold(ctx, run.ID, e.retryAt(run.Outcome))
 		case CancelRun, DeleteRun:
 			err = e.Runs.Cancel(ctx, run.ID)
 			if errors.Is(err, runner.ErrNoRun) {
@@ -266,6 +370,9 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s",
 			strings.ToLower(string(run.Lane)), c.Lane, what))
+	case PostHeld:
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+			"Hit the Claude usage limit. The run is on hold and will retry at %s.", e.retryAt(run.Outcome).UTC().Format(time.RFC3339)))
 	case PostCancelled:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"Stopped the %s run: the card moved to **%s**.", strings.ToLower(string(run.Lane)), c.Lane))
