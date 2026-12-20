@@ -26,6 +26,7 @@ COPY --from=build /usr/local/go /usr/local/go
 COPY --from=build /out/ /usr/local/bin/
 ENV PATH=/usr/local/go/bin:$PATH \
     DISABLE_AUTOUPDATER=1
+LABEL org.opencontainers.image.source=https://github.com/petebeegle-lab/orthanc
 # uid 1000 is the image's "node" user; the Job runs as it.
 USER 1000:1000
 WORKDIR /workspace

@@ -66,7 +66,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+          # The source label links the new package to this repository, which
+          # is what lets the workflow's token write to it.
           docker build --file build/agent/Dockerfile --build-arg VERSION="$VERSION" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --provenance=false --sbom=false \
             --tag "$IMAGE:$VERSION" --tag "$IMAGE:latest" .
           docker push "$IMAGE:$VERSION"
           docker push "$IMAGE:latest"
@@ -75,5 +79,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "$GH_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+          # helm push turns Chart.yaml's first source into the package's
+          # org.opencontainers.image.source, linking it to this repository.
+          grep -q '^sources:' charts/orthanc/Chart.yaml ||
+            printf 'sources:\n  - https://github.com/%s\n' "$GITHUB_REPOSITORY" >> charts/orthanc/Chart.yaml
           helm package charts/orthanc --version "$VERSION" --app-version "$VERSION" --destination dist
           helm push "dist/orthanc-$VERSION.tgz" oci://ghcr.io/petebeegle-lab/charts
