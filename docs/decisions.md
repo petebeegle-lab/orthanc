@@ -318,3 +318,22 @@ means there is no webhook `sender` to read, but the timeline gives the same
 information.
 
 **Rules out.** Acting on a card's lane without knowing who put it there.
+
+## CI caches the agent image build
+
+- setup-go owns the host Go cache (`GOMODCACHE`, `GOCACHE`) for `make test`
+  and lint.
+- The agent image's golangci-lint and ko are built in their own `tools` stage
+  of `build/agent/Dockerfile`. Its only inputs are the pinned base image and
+  the two tool versions, so a source change doesn't rebuild them.
+- CI builds the agent image with `docker/build-push-action` and a
+  `type=gha` layer cache, not `make agent-image`. build-push-action hands the
+  Actions cache token to BuildKit itself; `make agent-image` stays the local
+  command.
+- `RUN --mount=type=cache` speeds local builds. `type=gha` doesn't save those
+  mounts, so in CI the gain comes from layer order.
+
+**Why.** The agent-image build took 3m35s of a 4m27s `check` run, mostly
+compiling the tools on a runner with no layer cache.
+
+**Rules out.** Putting `COPY . .` before the tool installs.

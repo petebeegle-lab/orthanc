@@ -3,17 +3,27 @@
 # repository orthanc works on is orthanc itself; per-repo images come with
 # .github/orthanc.yaml (#12).
 
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS tools
+# Only the pinned base and versions feed this stage, so source changes never
+# rebuild the tools. Bump a version here and the layer rebuilds.
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    GOBIN=/out go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 \
+ && GOBIN=/out go install github.com/google/ko@v0.19.2
+
 FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 COPY . .
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
+RUN --mount=type=cache,target=/root/.cache/go-build \
+    --mount=type=cache,target=/go/pkg/mod \
+    CGO_ENABLED=0 go build -trimpath \
       -ldflags "-s -w -X github.com/petebeegle-lab/orthanc/internal/version.Version=${VERSION}" \
       -o /out/orthanc-agent ./cmd/orthanc-agent
-RUN GOBIN=/out go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 \
- && GOBIN=/out go install github.com/google/ko@v0.19.2
 
 FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG CLAUDE_CODE_VERSION=2.1.353
@@ -23,6 +33,7 @@ RUN apt-get update \
  && npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force
 COPY --from=build /usr/local/go /usr/local/go
+COPY --from=tools /out/ /usr/local/bin/
 COPY --from=build /out/ /usr/local/bin/
 ENV PATH=/usr/local/go/bin:$PATH \
     DISABLE_AUTOUPDATER=1
