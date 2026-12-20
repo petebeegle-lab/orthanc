@@ -25,13 +25,23 @@ type queuedRun struct {
 	Wait time.Duration
 }
 
+type configValid struct {
+	repo  string
+	valid bool
+}
+
 type fakeMetrics struct {
 	finished []finishedRun
 	queued   []queuedRun
+	valid    []configValid
 }
 
 func (m *fakeMetrics) RunFinished(l lane.Lane, outcome, model string, d time.Duration, u *agentrun.Usage) {
 	m.finished = append(m.finished, finishedRun{l, outcome, model, d, u})
+}
+
+func (m *fakeMetrics) RepoConfigValid(repo string, valid bool) {
+	m.valid = append(m.valid, configValid{repo, valid})
 }
 
 func (m *fakeMetrics) Queued(l lane.Lane, wait time.Duration) {

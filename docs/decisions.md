@@ -187,8 +187,10 @@ retry counter held in the controller's memory.
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
   deletes the Job and launches again, through the queue. If the card moved
   meanwhile, it just deletes the Job.
-- Default models: Opus for Planning, Sonnet for Building. A lane's config in
-  `.github/orthanc.yaml` overrides them.
+- Default models: Opus for Planning, Sonnet for Building. The repo's
+  `.github/orthanc.yaml`
+  overrides them, per lane. orthanc reads no labels, so the order is the repo
+  file, then these defaults.
 
 **Why.** Claude Code already honours each repo's `AGENTS.md`, skills and MCP
 configuration. A subscription is a flat cost. An interface for other agents
@@ -234,10 +236,22 @@ copying or restating them.
 
 ## Config and prompts come from the default branch
 
-- Each target repo can carry `.github/orthanc.yaml`, which lists its lanes, the
-  agent lanes' prompt files, models and timeouts. orthanc reads it, and the
-  prompts, only from the default branch. Built-in defaults apply when the file
-  or a prompt is missing.
+- Each target repo can carry `.github/orthanc.yaml`, which sets the agent
+  lanes' models, timeouts and prompt files, and an `agentImage`. It does not
+  list lanes: they are built in, and later come from the board (#15). orthanc
+  reads it, and the prompts, only from the default branch, at the head commit,
+  with conditional requests. Built-in defaults apply when the file or a prompt
+  is missing.
+- A run's settings are fixed when it launches, and the commit they came from
+  is the Job's `orthanc.dev/config-sha` annotation. A repo prompt is appended
+  to the built-in one, never replacing it, so the result-file contract stays
+  with orthanc.
+- `agentImage` replaces only the `claude` container. `prepare` and `finish`
+  always use orthanc's image, so a repo's image never sees the push token. It
+  must be pinned by digest and is as trusted as the default branch.
+- An invalid file stops new launches for that repo (cards wait in their lane;
+  runs going are unaffected). The error is logged once per commit and
+  `orthanc_repo_config_valid{repo}` is 0.
 
 **Why.** If config were read from the agent's branch, an agent could rewrite
 its own instructions in its own pull request.
@@ -249,11 +263,16 @@ its own instructions in its own pull request.
 - The Helm values list boards, each with a list of repos. For now a board may
   list only one repo.
 
-**Why.** Lanes come from each repo's config, so a board shared by repos with
-different lanes would conflict. Keying the values by board lets shared boards
-arrive as a code change, not a config break.
+**Why.** Lanes are the board's, not the repo's: today the built-in pipeline,
+later defined per board (#15). A board shared by repos would also share one
+set of lanes, so what is left to settle is how per-repo values (models,
+timeouts, prompts, images) and the one concurrency limit behave across
+repos, and a repo's invalid file must not stall the others' cards. Keying the
+values by board lets shared boards arrive as a code change, not a config
+break.
 
-**Rules out.** Shared boards until their lanes are defined per board.
+**Rules out.** Shared boards until per-repo values on a shared board are
+defined.
 
 ## Development watches a sandbox repository
 

@@ -24,6 +24,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/engine"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/metrics"
+	"github.com/petebeegle-lab/orthanc/internal/repoconfig"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 	"github.com/petebeegle-lab/orthanc/internal/setup"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
@@ -166,6 +167,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 			LogsURL:   cfg.LogsURL,
 			Namespace: cfg.Agent.Namespace,
 			Metrics:   recorder,
+			Repos:     repoconfig.NewLoader(c),
 		}
 		log.Info("acting as", "owner", b.Owner, "bot", bot.Login)
 	}

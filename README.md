@@ -35,6 +35,11 @@ controller discoverable. Set `metrics.podMonitor.enabled` for a `PodMonitor`,
 and `metrics.scrapeFrom` to the endpoints allowed past the default-deny
 network policy.
 
+`orthanc_repo_config_valid{repo}` is a gauge: 1 when the repo's settings file is
+valid or absent, 0 when it is invalid and new runs wait.
+
+Per-repo settings are in `.github/orthanc.yaml`; see [docs/config.md](docs/config.md).
+
 Every comment and pull request body orthanc writes links to the run's logs
 when the Helm value `logsURL` is set, and names the Job and namespace when it
 is not.
