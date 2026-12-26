@@ -119,6 +119,9 @@ type Engine struct {
 	// Lab supplies the lab's shared context for each run; nil means runs get
 	// none and the Job is as it was without it.
 	Lab LabContexts
+	// Transcripts keeps each run's transcript for its card's retro; nil means
+	// none are kept.
+	Transcripts Transcripts
 
 	logMu  sync.Mutex
 	logged map[string]string // what was last logged per repo and kind, by config SHA
@@ -177,7 +180,7 @@ type candidate struct {
 // cards entered their lanes, while fewer than the limit of runs are active.
 // The count comes from the Jobs and the queue from the board, so nothing is
 // kept between polls.
-func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, views []controller.View) {
+func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, views []controller.View) {
 	runs, err := e.Runs.All(ctx)
 	if err != nil {
 		e.Log.ErrorContext(ctx, "list runs", "err", err)
@@ -185,6 +188,7 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 	}
 	ctx = context.WithValue(ctx, cfgKey{}, e.loadConfigs(ctx, views))
 	ctx = context.WithValue(ctx, labKey{}, e.loadLabs(ctx, views))
+	saver := e.newSaver(ctx, b, board)
 	now := e.now()
 	latest := map[string]runner.State{}
 	active := 0
@@ -212,6 +216,9 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 					e.Log.ErrorContext(ctx, "read run", "issue", c.Issue.Number, "run", st.ID, "err", err)
 					continue
 				}
+				// Not left until the delete: a run can wait to be relaunched for
+				// longer than Kubernetes keeps its Job.
+				saver.save(ctx, &st)
 			}
 			run = &st
 		}
@@ -255,7 +262,7 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 			queue = append(queue, candidate{card: c, run: run, in: in, actions: actions, since: since})
 			continue
 		}
-		e.act(ctx, board, c, run, in, actions)
+		e.act(ctx, board, saver, c, run, in, actions)
 	}
 
 	slices.SortStableFunc(queue, func(a, b candidate) int {
@@ -275,7 +282,7 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 		case active >= limit:
 			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", "concurrency limit", "active", active, "limit", limit)
 		default:
-			if e.act(ctx, board, q.card, q.run, q.in, q.actions) {
+			if e.act(ctx, board, saver, q.card, q.run, q.in, q.actions) {
 				active++
 			}
 		}
@@ -283,9 +290,9 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 }
 
 // act runs one card's actions and reports whether they all succeeded.
-func (e *Engine) act(ctx context.Context, board gh.Board, c gh.Card, run *runner.State, in Input, actions []Action) bool {
+func (e *Engine) act(ctx context.Context, board gh.Board, saver *saver, c gh.Card, run *runner.State, in Input, actions []Action) bool {
 	e.Log.InfoContext(ctx, "acting", "issue", c.Issue.Number, "lane", c.Lane, "mover", in.Mover.String(), "actions", fmt.Sprint(actions))
-	if err := e.execute(ctx, board, c, run, actions); err != nil {
+	if err := e.execute(ctx, board, saver, c, run, actions); err != nil {
 		e.Log.ErrorContext(ctx, "action failed; will retry next poll", "issue", c.Issue.Number, "err", err)
 		return false
 	}
@@ -294,7 +301,7 @@ func (e *Engine) act(ctx context.Context, board gh.Board, c gh.Card, run *runner
 
 func key(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLower(repo), n) }
 
-func (e *Engine) execute(ctx context.Context, board gh.Board, c gh.Card, run *runner.State, actions []Action) error {
+func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh.Card, run *runner.State, actions []Action) error {
 	for _, a := range actions {
 		var err error
 		switch a.Kind {
@@ -305,6 +312,7 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, c gh.Card, run *ru
 		case Hold:
 			err = e.Runs.Hold(ctx, run.ID, e.retryAt(run.Outcome))
 		case CancelRun, DeleteRun:
+			saver.save(ctx, run) // the log goes with the Job
 			err = e.Runs.Cancel(ctx, run.ID)
 			switch {
 			case errors.Is(err, runner.ErrNoRun):

@@ -41,6 +41,16 @@ type Config struct {
 	// LabContext is the owner/name of the repo whose files every run is given;
 	// empty turns it off.
 	LabContext string
+	Retro      Retro
+}
+
+// Retro is the retro on a card's runs. For now it only keeps their transcripts.
+type Retro struct {
+	Enabled bool
+}
+
+type retroFile struct {
+	Enabled bool `json:"enabled"`
 }
 
 // Agent is how agent Jobs run.
@@ -83,6 +93,7 @@ type file struct {
 	Agent             agentFile `json:"agent"`
 	LogsURL           string    `json:"logsURL"`
 	LabContext        string    `json:"labContext"`
+	Retro             retroFile `json:"retro"`
 }
 
 // Load reads and validates the config file at path.
@@ -119,6 +130,7 @@ func Parse(r io.Reader) (Config, error) {
 		Boards:            f.Boards,
 		LogsURL:           f.LogsURL,
 		LabContext:        f.LabContext,
+		Retro:             Retro(f.Retro),
 	}
 	var errs []error
 	if f.PollInterval != "" {

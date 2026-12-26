@@ -15,7 +15,7 @@ these come from is in issue #1.
 
 - People work entirely in GitHub: issues, a Projects board, comments, pull
   requests and reviews. orthanc has no UI of its own.
-- The controller stores nothing. A card's lane is its Status field. Run history
+- The controller stores nothing it decides from. A card's lane is its Status field. Run history
   and similar bookkeeping live in hidden HTML-comment markers on the issue. A
   restarted controller rebuilds its view from these.
 - A finished run's Job is the record that its result still needs handling.
@@ -23,13 +23,15 @@ these come from is in issue #1.
   last. If any step fails, the Job remains and the next poll repeats the steps.
   Each comment carries its run ID, so a repeated post is skipped.
 - Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
-  which reach Loki. Metrics go to Prometheus. Every comment and PR body links to
+  which reach Loki, and with `retro.enabled` on it is also kept in the cluster
+  (see "Transcripts are kept in the cluster for the retro"). Metrics go to
+  Prometheus. Every comment and PR body links to
   its run in Grafana. The link is a template from the Helm values, URL-encoded
   already, whose `{job}`, `{from}` and `{to}` tokens orthanc fills with the
   Job name and the run's time range, and nothing else.
 
 **Why.** Reviews already happen in GitHub, so the tickets live next to the code
-they produce. With no store, there is nothing to back up or migrate, and
+they produce. With no store of its own, there is nothing to back up or migrate, and
 nothing to fall out of sync with what the human sees.
 
 **Rules out.** A database, a persistent volume for the controller, and a web
@@ -282,6 +284,62 @@ growing with every round. A run that starts without the review finds nothing
 to do and blocks the card, so a missing review must not pass unnoticed.
 
 **Rules out.** `--resume` and storing transcripts on a volume.
+
+## Transcripts are kept in the cluster for the retro
+
+- A run's log goes when its Job does, but a retro needs the logs of all of a
+  card's runs. With `retro.enabled` on, the controller copies each run's
+  `claude` log, gzipped, into a ConfigMap named `<job name>-transcript`. It has
+  no owner, so it outlives the Job. It is off by default. The retro itself is
+  issue #65; until then nothing reads the copies.
+- They are records, not state. No decision about a card reads them, and losing
+  one changes nothing on the board, so "GitHub is the only state" still holds.
+- A run is saved at the first poll that sees it finished, or just before its Job
+  is deleted if it is cancelled while running. Waiting for the delete in every
+  case would lose some: a run waiting to be relaunched keeps its Job until it
+  can start, which can take longer than the 24 hours Kubernetes keeps a finished
+  Job.
+- A failed save is logged and never holds up a card. Polling is single-threaded,
+  so reading a log gets 10 seconds and writing the copy another 5, and a run is
+  tried once per poll. A write that failed is tried again only while the Job
+  exists.
+- The first copy stays. A log that can't be read, or not to its end, is recorded
+  with the reason in `orthanc.dev/transcript-error`, along with the whole lines
+  that were read.
+- A copy holds at most 900 KiB compressed, from at most 64 MiB of log with lines
+  of at most 8 MiB: a ConfigMap holds 1 MiB, and the controller has 256 MiB of
+  memory. A longer log keeps its start, ends at a whole line, and says so in
+  `orthanc.dev/transcript-cut`.
+- Each poll lists the board's transcripts and deletes those whose issue has no
+  card on it. Age is never used, because a pull request can stay open for weeks.
+  GitHub leaves archived cards out of a board's items, so archiving a card
+  deletes its transcripts too. Nothing is deleted while GitHub hides the content
+  of any item, since lost access would look like removed cards. Nor is anything
+  deleted when the items read don't match the board's item count: a card dragged
+  between pages while the board is read can be on neither. The list asks for
+  metadata only, so the logs aren't downloaded.
+- **What is lost.** A run that hits its time limit usually leaves only a record
+  that its log is missing, because Kubernetes deletes the pod of a Job past its
+  deadline. A transcript is also lost if the controller is down, or every write
+  fails, until the Job expires, or if the card leaves the board before its run is
+  handled. The kubelet rotates long container logs (at 10 MiB by default) and
+  serves only the newest file, so a very long run can lose its start. Loki, if
+  the cluster has it, may still have these.
+- **Who can read them.** Anyone who can read ConfigMaps in the namespace, which
+  Kubernetes' built-in `view` role allows, as it does pod logs. A transcript can
+  quote the lab's private context or a credential the agent printed, and it now
+  stays for as long as the card does. Agent pods have no service account token,
+  so agents can't read them.
+- With the value on, the controller may also `list` and `delete` ConfigMaps. RBAC
+  can't filter by label, so that covers every ConfigMap in the namespace. The
+  code deletes only ones it listed by the transcript labels, by UID.
+
+**Why.** The controller can already reach the Kubernetes API. Reading from Loki
+would need its address, credentials and a new egress rule, and would tie the
+retro to one logging setup. A finalizer on the Job would close the 24-hour gap,
+but it changes every Job and could leave one stuck.
+
+**Rules out.** Reading transcripts from Loki, and deleting them by age.
 
 ## The human's move wins
 
@@ -641,7 +699,7 @@ downgrades Docusaurus.
   after a hold would report the earlier run as waiting.
 - Tokens and cost come from the `result` event of Claude's stream-json output.
   The claude step records them in its status file, and finish copies them into
-  the outcome line on every path, so the controller never reads the transcript.
+  the outcome line on every path, so metrics never need the transcript.
   The cost is Claude Code's estimate at API prices, not money spent on a
   subscription; tokens are the better signal.
 - The exposition format is written by `internal/metrics` with the standard

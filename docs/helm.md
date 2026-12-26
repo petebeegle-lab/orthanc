@@ -53,7 +53,49 @@ against its time limit. A `preferred` rule falls back to the other nodes.
 | `usageLimitBackoff` | `30m` | How long a usage-limited run waits when Claude gave no reset time. |
 | `logsURL` | empty | A template for the logs link put in every comment and pull request body. See [Configuration](configuration.md). |
 | `labContext` | empty | The `owner/name` of the lab's shared context repository. Every run is given a read-only copy of its files. Empty turns this off. See [Configuration](configuration.md). |
+| `retro` | off | `retro.enabled` keeps each run's transcript in the cluster until its card leaves the board. See [Keeping transcripts](#keeping-transcripts). |
 | `logLevel` | `info` | The controller's log level: `debug`, `info`, `warn` or `error`. |
+
+## Keeping transcripts
+
+A run's log is deleted with its Job. With `retro.enabled` set to `true`, the
+controller first copies the transcript into a ConfigMap named
+`<job name>-transcript`, for a retro on the card's runs. The retro isn't built
+yet, so for now the value only keeps transcripts.
+
+- **Who can read them.** Anyone who can read ConfigMaps in the release's
+  namespace. A transcript can quote the `labContext` files, or a credential the
+  agent printed.
+- **Permissions.** The controller's Role gains `list` and `delete` on every
+  ConfigMap in the namespace, because RBAC can't filter by label.
+- **Size.** Each is at most 900 KiB, and there is no limit on the total. A longer
+  transcript keeps its start.
+- **How long they stay.** Until the card is removed from the board or archived. A
+  card in Done keeps its transcripts while it is on the board.
+
+A run that times out usually leaves only a record that its log is missing. The
+[decision](decisions.md#transcripts-are-kept-in-the-cluster-for-the-retro) lists
+what else can be lost.
+
+List the transcripts of issue 7, and read one:
+
+```sh
+kubectl -n orthanc get configmaps -l orthanc.dev/kind=transcript,orthanc.dev/issue=7
+kubectl -n orthanc get configmap orthanc-7-abcd1234-transcript \
+  -o jsonpath='{.binaryData.transcript\.jsonl\.gz}' | base64 -d | gunzip
+```
+
+An empty result means nothing could be read. The annotations
+`orthanc.dev/transcript-error` and `orthanc.dev/transcript-cut` say why a
+transcript is missing or incomplete.
+
+Removing a board from `boards`, turning the value off, or uninstalling the chart
+leaves the transcripts behind. Delete one board's, or all of them, by label:
+
+```sh
+kubectl -n orthanc delete configmaps -l orthanc.dev/kind=transcript,orthanc.dev/owner=petebeegle-lab,orthanc.dev/project=1
+kubectl -n orthanc delete configmaps -l orthanc.dev/kind=transcript
+```
 
 ## Deployment
 
