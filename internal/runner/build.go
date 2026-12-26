@@ -152,6 +152,10 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	}
 
 	prepare := step("prepare", common, small, workspace, token)
+	// setup holds no token: it fetches shared skills and dependencies into the
+	// home that claude then uses.
+	setup := step("setup", append(append([]corev1.EnvVar{}, common...), corev1.EnvVar{Name: "HOME", Value: "/home/agent"}),
+		o.Resources, workspace, corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
 	claudeEnv := append(append([]corev1.EnvVar{}, common...),
 		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
 		corev1.EnvVar{Name: "HOME", Value: "/home/agent"},
@@ -170,7 +174,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		{Name: volContext, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cm.Name}}}},
 		{Name: volToken, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secret.Name, DefaultMode: ptr(int32(0o440))}}},
 	}
-	for _, s := range []string{"prepare", "claude", "finish"} {
+	for _, s := range []string{"prepare", "setup", "claude", "finish"} {
 		volumes = append(volumes, corev1.Volume{Name: "tmp-" + s, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	}
 
@@ -193,7 +197,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 						FSGroup:        ptr(int64(1000)),
 						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 					},
-					InitContainers: []corev1.Container{prepare, claude},
+					InitContainers: []corev1.Container{prepare, setup, claude},
 					Containers:     []corev1.Container{finish},
 					Volumes:        volumes,
 				},

@@ -1,8 +1,9 @@
-// Package agent is the code inside an agent Job. Its three steps run as
+// Package agent is the code inside an agent Job. Its four steps run as
 // separate containers, in order:
 //
 //   - Prepare clones the repository and checks out the run's branch. It holds
 //     the push token, if the repository needs one to clone.
+//   - RunSetup runs the image's setup script: skills and dependencies, no token.
 //   - RunClaude runs Claude Code in the clone. It holds no GitHub token.
 //   - Finish reads the agent's result and pushes its commits. It holds the
 //     push token, and trusts nothing the agent could have changed: it copies

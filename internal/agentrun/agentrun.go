@@ -27,6 +27,9 @@ const (
 	TokenDir         = "/run/orthanc/push" // Secret: the push token, mounted only in prepare and finish
 	TokenFile        = "/run/orthanc/push/token"
 	ScratchDir       = "/tmp/orthanc" // finish's private git directory
+	// SetupScript is baked into the agent image and run by the setup step. It is
+	// never read from the clone, which holds the agent's branch.
+	SetupScript = "/usr/local/lib/orthanc/setup.sh"
 )
 
 // Environment variables set on the agent pod's containers.

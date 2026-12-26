@@ -13,7 +13,7 @@ func TestMainRejectsUnknownSteps(t *testing.T) {
 	if code := agent.Main(t.Context(), []string{"dance"}, func(string) string { return "" }, &out, &errOut); code != 2 {
 		t.Errorf("exit code = %d, want 2", code)
 	}
-	if !strings.Contains(errOut.String(), "prepare, claude or finish") {
+	if !strings.Contains(errOut.String(), "prepare, setup, claude or finish") {
 		t.Errorf("stderr = %q", errOut.String())
 	}
 }
