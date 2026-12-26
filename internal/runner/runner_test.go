@@ -244,9 +244,15 @@ func (f *fakeTokens) RepoToken(_ context.Context, repo string) (string, time.Tim
 	return "ghs_push", time.Now().Add(time.Hour), f.err
 }
 
-type fakeLogs struct{ text map[string]string }
+type fakeLogs struct {
+	text map[string]string
+	errs map[string]error // by container
+}
 
 func (f fakeLogs) Logs(_ context.Context, _, pod, container string) (io.ReadCloser, error) {
+	if err := f.errs[container]; err != nil {
+		return nil, err
+	}
 	return io.NopCloser(strings.NewReader(f.text[pod+"/"+container])), nil
 }
 
@@ -722,5 +728,53 @@ func TestStateReportsTheJobsOwnDeadline(t *testing.T) {
 	st, err := l.Get(context.Background(), r.ID)
 	if err != nil || st.Deadline != 20*time.Minute {
 		t.Errorf("deadline = %v, %v; want 20m", st.Deadline, err)
+	}
+}
+
+func failInitSteps(t *testing.T, kube *fake.Clientset, statuses ...corev1.ContainerStatus) {
+	t.Helper()
+	ctx := context.Background()
+	pods, _ := kube.CoreV1().Pods("orthanc").List(ctx, metav1.ListOptions{})
+	pod := pods.Items[0]
+	pod.Status.InitContainerStatuses = statuses
+	if _, err := kube.CoreV1().Pods("orthanc").Update(ctx, &pod, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func exited(name string, code int32, reason string) corev1.ContainerStatus {
+	return corev1.ContainerStatus{Name: name, State: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: code, Reason: reason}}}
+}
+
+func TestGetNamesTheFailedInitStep(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	r, _ := l.Launch(context.Background(), run())
+	setJobCondition(t, kube, batchv1.JobFailed, "BackoffLimitExceeded")
+	failInitSteps(t, kube, exited("prepare", 0, "Completed"), exited("claude", 1, "Error"))
+	l.Logs = fakeLogs{errs: map[string]error{"finish": stderrors.New("is waiting to start")}}
+
+	st, err := l.Get(context.Background(), r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Phase != runner.Failed || !strings.Contains(st.Reason, "BackoffLimitExceeded") ||
+		!strings.Contains(st.Reason, `step "claude" exited 1`) || strings.Contains(st.Reason, "finish logs") {
+		t.Errorf("state = %+v", st)
+	}
+}
+
+func TestGetNamesAFailedPrepareStep(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	r, _ := l.Launch(context.Background(), run())
+	setJobCondition(t, kube, batchv1.JobFailed, "BackoffLimitExceeded")
+	failInitSteps(t, kube, exited("prepare", 128, "OOMKilled"))
+	l.Logs = fakeLogs{errs: map[string]error{"finish": stderrors.New("is waiting to start")}}
+
+	st, err := l.Get(context.Background(), r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(st.Reason, `step "prepare" exited 128`) || !strings.Contains(st.Reason, "OOMKilled") || strings.Contains(st.Reason, "finish logs") {
+		t.Errorf("reason = %q", st.Reason)
 	}
 }

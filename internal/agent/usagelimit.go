@@ -26,6 +26,8 @@ type usageWatcher struct {
 	line   []byte
 	skip   bool // the current line is over maxLine
 	Status agentrun.ClaudeStatus
+	// rejectedResetsAt is the reset time of the latest rejected rate_limit_event.
+	rejectedResetsAt *time.Time
 }
 
 func (w *usageWatcher) Write(p []byte) (int, error) {
@@ -72,11 +74,29 @@ func (w *usageWatcher) see(line []byte) {
 		Type    string `json:"type"`
 		IsError bool   `json:"is_error"`
 		Result  string `json:"result"`
+		// Claude Code's structured API error, which does not drift with wording.
+		APIErrorStatus int    `json:"api_error_status"`
+		APIErrorType   string `json:"api_error_type"`
+		APIError       string `json:"api_error"`
+		RateLimitInfo  struct {
+			Status   string `json:"status"`
+			ResetsAt int64  `json:"resetsAt"`
+		} `json:"rate_limit_info"`
 		// Decoded apart, so a malformed usage cannot hide the result itself.
 		Usage json.RawMessage `json:"usage"`
 		Cost  json.RawMessage `json:"total_cost_usd"`
 	}
-	if json.Unmarshal(line, &ev) != nil || ev.Type != "result" {
+	if json.Unmarshal(line, &ev) != nil {
+		return
+	}
+	if ev.Type == "rate_limit_event" {
+		if ev.RateLimitInfo.Status == "rejected" && ev.RateLimitInfo.ResetsAt > 0 {
+			t := time.Unix(ev.RateLimitInfo.ResetsAt, 0).UTC()
+			w.rejectedResetsAt = &t
+		}
+		return
+	}
+	if ev.Type != "result" {
 		return
 	}
 	// Only the last result counts: Claude emits one per run.
@@ -84,14 +104,28 @@ func (w *usageWatcher) see(line []byte) {
 	if !ev.IsError {
 		return
 	}
-	lower := strings.ToLower(ev.Result)
+	if !isUsageLimit(ev.APIError, ev.APIErrorType, ev.APIErrorStatus, ev.Result) {
+		return
+	}
+	w.Status.UsageLimit = true
+	if w.Status.ResetsAt = resetTime(ev.Result); w.Status.ResetsAt == nil {
+		w.Status.ResetsAt = w.rejectedResetsAt
+	}
+}
+
+// isUsageLimit reads the structured API error first, and falls back to the
+// result text for Claude Code versions without it.
+func isUsageLimit(apiError, errType string, status int, result string) bool {
+	if apiError == "usage_limit_reached" || (errType == "rate_limit_error" && status == 429) {
+		return true
+	}
+	lower := strings.ToLower(result)
 	for _, p := range limitPhrases {
 		if strings.Contains(lower, p) {
-			w.Status.UsageLimit = true
-			w.Status.ResetsAt = resetTime(ev.Result)
-			return
+			return true
 		}
 	}
+	return false
 }
 
 // resetTime reads the "|<unix seconds>" suffix Claude Code puts on a limit
