@@ -314,8 +314,10 @@ to do and blocks the card, so a missing review must not pass unnoticed.
   card on it. Age is never used, because a pull request can stay open for weeks.
   GitHub leaves archived cards out of a board's items, so archiving a card
   deletes its transcripts too. Nothing is deleted while GitHub hides the content
-  of any item, since lost access would look like removed cards. The list asks
-  for metadata only, so the logs aren't downloaded.
+  of any item, since lost access would look like removed cards. Nor is anything
+  deleted when the items read don't match the board's item count: a card dragged
+  between pages while the board is read can be on neither. The list asks for
+  metadata only, so the logs aren't downloaded.
 - **What is lost.** A run that hits its time limit usually leaves only a record
   that its log is missing, because Kubernetes deletes the pod of a Job past its
   deadline. A transcript is also lost if the controller is down, or every write

@@ -33,7 +33,13 @@ func issueItem(id string, status any, number int, timeline arr) obj {
 	}
 }
 
+// boardPage is one page of a board whose items all fit on it.
 func boardPage(items arr, hasNext bool, cursor string) obj {
+	return boardPageOf(len(items), items, hasNext, cursor)
+}
+
+// boardPageOf is one page of a board that GitHub says holds total items.
+func boardPageOf(total int, items arr, hasNext bool, cursor string) obj {
 	return obj{"data": obj{"organization": obj{"projectV2": obj{
 		"id":    "PVT_1",
 		"title": "orthanc",
@@ -41,7 +47,7 @@ func boardPage(items arr, hasNext bool, cursor string) obj {
 			obj{"id": "o1", "name": "Ready", "color": "BLUE", "description": "Start here"},
 			obj{"id": "o2", "name": "Done", "color": "GREEN", "description": ""},
 		}},
-		"items": obj{"nodes": items, "pageInfo": obj{"hasNextPage": hasNext, "endCursor": cursor}},
+		"items": obj{"totalCount": total, "nodes": items, "pageInfo": obj{"hasNextPage": hasNext, "endCursor": cursor}},
 	}}}}
 }
 
@@ -150,5 +156,42 @@ func TestReadBoardCountsItemsItCannotSee(t *testing.T) {
 	}
 	if b.Unreadable != 2 || len(b.Cards) != 1 {
 		t.Errorf("unreadable = %d, cards = %d; want 2 (a draft is readable) and 1", b.Unreadable, len(b.Cards))
+	}
+}
+
+// GitHub pages through the items in board order, so a card dragged to an
+// earlier page between two requests is on neither.
+func TestReadBoardNoticesItemsItMissed(t *testing.T) {
+	card := func(id string, n int) obj { return issueItem(id, "Ready", n, arr{}) }
+	for name, tc := range map[string]struct {
+		first, second obj
+		want          bool
+	}{
+		"every item": {boardPageOf(2, arr{card("I1", 1)}, true, "C1"), boardPageOf(2, arr{card("I2", 2)}, false, ""), false},
+		"one dragged past the cursor": {
+			boardPageOf(3, arr{card("I1", 1)}, true, "C1"), boardPageOf(3, arr{card("I2", 2)}, false, ""), true},
+		"one missed and one read twice": {
+			boardPageOf(3, arr{card("I1", 1), card("I2", 2)}, true, "C1"), boardPageOf(3, arr{card("I2", 2)}, false, ""), true},
+		"one missed as another was removed": {
+			boardPageOf(3, arr{card("I1", 1), card("I2", 2)}, true, "C1"), boardPageOf(2, arr{}, false, ""), true},
+		"one missed as another was added": {
+			boardPageOf(2, arr{card("I1", 1)}, true, "C1"), boardPageOf(3, arr{card("I3", 3)}, false, ""), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.op("ReadBoard", func(vars map[string]any) any {
+				if vars["after"] == nil {
+					return tc.first
+				}
+				return tc.second
+			})
+			b, err := gh.NewClient(f.srv.Client(), f.srv.URL).ReadBoard(context.Background(), "petebeegle-lab", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.Incomplete != tc.want {
+				t.Errorf("incomplete = %v, want %v", b.Incomplete, tc.want)
+			}
+		})
 	}
 }

@@ -184,6 +184,14 @@ func TestTranscriptsGoWhenTheirCardLeavesTheBoard(t *testing.T) {
 			t.Errorf("deleted %d transcripts that may belong to the unseen card", f.deletes)
 		}
 	})
+	t.Run("a board read with items missing", func(t *testing.T) {
+		w, f := setup(t)
+		w.board.Incomplete = true
+		w.poll()
+		if f.deletes != 0 || !strings.Contains(w.log.String(), "not cleaned up") {
+			t.Errorf("deleted %d transcripts that may belong to a missed card, want none and a log line:\n%s", f.deletes, w.log)
+		}
+	})
 	t.Run("a delete that fails", func(t *testing.T) {
 		w, f := setup(t)
 		f.delErr = errors.New("api down")

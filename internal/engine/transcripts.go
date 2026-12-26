@@ -55,6 +55,10 @@ func (e *Engine) cleanTranscripts(ctx context.Context, board gh.Board, saved []r
 		e.Log.DebugContext(ctx, "transcripts are not cleaned up: some cards can't be read", "cards", board.Unreadable)
 		return // lost access would look like removed cards
 	}
+	if board.Incomplete {
+		e.Log.InfoContext(ctx, "transcripts are not cleaned up this poll: the board changed while it was read")
+		return // a card that was missed would look like a removed one
+	}
 	onBoard := map[string]bool{}
 	for _, c := range board.Cards {
 		onBoard[key(c.Issue.Repo, c.Issue.Number)] = true

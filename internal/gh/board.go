@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"slices"
 	"time"
 )
 
@@ -14,6 +15,9 @@ type Board struct {
 	// Unreadable counts the items GitHub returned without their content, because
 	// the App may not see it. Any of them could be an issue's card.
 	Unreadable int
+	// Incomplete is true when the pages don't add up to the board's item count:
+	// a card moved between two requests can be on neither page.
+	Incomplete bool
 }
 
 // StatusField is the board's single-select Status field. Its options are the
@@ -87,6 +91,7 @@ const readBoardQuery = `query ReadBoard($owner: String!, $number: Int!, $after: 
         ... on ProjectV2SingleSelectField { id options { id name color description } }
       }
       items(first: 50, after: $after) {
+        totalCount
         pageInfo { hasNextPage endCursor }
         nodes {
           id
@@ -134,7 +139,8 @@ type readBoardData struct {
 				Options []Option `json:"options"`
 			} `json:"field"`
 			Items struct {
-				PageInfo struct {
+				TotalCount int `json:"totalCount"`
+				PageInfo   struct {
 					HasNextPage bool   `json:"hasNextPage"`
 					EndCursor   string `json:"endCursor"`
 				} `json:"pageInfo"`
@@ -184,6 +190,8 @@ type readBoardData struct {
 func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board, error) {
 	var b Board
 	var after any
+	seen := map[string]bool{} // item IDs
+	var totals []int          // the item count each page gave
 	for {
 		var d readBoardData
 		vars := map[string]any{"owner": owner, "number": number, "after": after}
@@ -198,7 +206,9 @@ func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board
 		if p.Field != nil {
 			b.Status = StatusField{ID: p.Field.ID, Options: p.Field.Options}
 		}
+		totals = append(totals, p.Items.TotalCount)
 		for _, n := range p.Items.Nodes {
+			seen[n.ID] = true
 			if n.Content == nil {
 				b.Unreadable++
 				continue
@@ -237,6 +247,9 @@ func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board
 			b.Cards = append(b.Cards, card)
 		}
 		if !p.Items.PageInfo.HasNextPage {
+			// Every page's count, not just the last: an item removed meanwhile
+			// could hide one that was missed.
+			b.Incomplete = slices.ContainsFunc(totals, func(n int) bool { return n != len(seen) })
 			return b, nil
 		}
 		after = p.Items.PageInfo.EndCursor
