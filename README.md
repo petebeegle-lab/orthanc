@@ -9,6 +9,9 @@ It runs as a Go controller on Kubernetes. Each agent run is its own Job. The
 build produces two container images (`orthanc` and `orthanc-agent`) and a Helm
 chart, all published to GHCR.
 
+Documentation is in `docs/` and builds as a Docusaurus site: run `make docs`
+to view it.
+
 Status: being designed and built. See the issues.
 
 ## Metrics and logs
