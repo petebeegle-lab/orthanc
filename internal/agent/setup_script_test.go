@@ -19,9 +19,11 @@ import (
 // build cache Go uses there. Nothing may reach the network.
 func goHome(t *testing.T) string {
 	t.Helper()
-	home := t.TempDir()
+	// With telemetry on, go leaves a process behind that writes to the home while
+	// the test deletes it.
+	home := writeFiles(t, t.TempDir(), map[string]string{".config/go/telemetry/mode": "off"})
 	t.Setenv("HOME", home)
-	for _, name := range []string{"XDG_CACHE_HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS"} {
+	for _, name := range []string{"XDG_CONFIG_HOME", "XDG_CACHE_HOME", "GOCACHE", "GOMODCACHE", "GOPATH", "GOFLAGS"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("GOPROXY", "off")
