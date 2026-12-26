@@ -50,15 +50,17 @@ type Agent struct {
 	ClaudeTokenSecret string // Secret with the Claude OAuth token
 	ClaudeTokenKey    string // its key; default "token"
 	Resources         corev1.ResourceRequirements
+	Affinity          *corev1.Affinity // which nodes runs may use; nil leaves it to the scheduler
 }
 
 type agentFile struct {
-	Namespace         string `json:"namespace"`
-	Image             string `json:"image"`
-	ClaudeTokenSecret string `json:"claudeTokenSecret"`
-	ClaudeTokenKey    string `json:"claudeTokenKey"`
-	CPU               string `json:"cpu"`
-	Memory            string `json:"memory"`
+	Namespace         string           `json:"namespace"`
+	Image             string           `json:"image"`
+	ClaudeTokenSecret string           `json:"claudeTokenSecret"`
+	ClaudeTokenKey    string           `json:"claudeTokenKey"`
+	CPU               string           `json:"cpu"`
+	Memory            string           `json:"memory"`
+	Affinity          *corev1.Affinity `json:"affinity"`
 }
 
 // Board is one Projects board and the repositories whose issues it holds.
@@ -206,6 +208,10 @@ func parseAgent(a agentFile) (Agent, []error) {
 	out := Agent{Namespace: a.Namespace, Image: a.Image, ClaudeTokenSecret: a.ClaudeTokenSecret, ClaudeTokenKey: a.ClaudeTokenKey}
 	if out.ClaudeTokenKey == "" {
 		out.ClaudeTokenKey = "token"
+	}
+	// The chart renders an unset affinity as {}.
+	if a.Affinity != nil && *a.Affinity != (corev1.Affinity{}) {
+		out.Affinity = a.Affinity
 	}
 	var errs []error
 	for name, v := range map[string]string{"agent.namespace": a.Namespace, "agent.image": a.Image, "agent.claudeTokenSecret": a.ClaudeTokenSecret} {

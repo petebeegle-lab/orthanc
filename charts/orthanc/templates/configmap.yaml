@@ -14,7 +14,8 @@
     "claudeTokenSecret" .Values.claude.tokenSecret.name
     "claudeTokenKey" .Values.claude.tokenSecret.key
     "cpu" (toString .Values.agent.cpu)
-    "memory" .Values.agent.memory)
+    "memory" .Values.agent.memory
+    "affinity" .Values.agent.affinity)
 -}}
 apiVersion: v1
 kind: ConfigMap

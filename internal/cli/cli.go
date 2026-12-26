@@ -157,6 +157,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 				ClaudeTokenSecret: cfg.Agent.ClaudeTokenSecret,
 				ClaudeTokenKey:    cfg.Agent.ClaudeTokenKey,
 				Resources:         cfg.Agent.Resources,
+				Affinity:          cfg.Agent.Affinity,
 				GitName:           bot.Login,
 				GitEmail:          bot.Email,
 			}},

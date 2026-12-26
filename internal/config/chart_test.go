@@ -140,6 +140,40 @@ func TestTheChartRendersTheRunLimits(t *testing.T) {
 	}
 }
 
+// TestTheChartPassesTheAgentAffinityThrough checks agent.affinity reaches the
+// controller's config, and that it is unset by default.
+func TestTheChartPassesTheAgentAffinityThrough(t *testing.T) {
+	parse := func(extra ...string) config.Config {
+		t.Helper()
+		out, err := render(t, "templates/configmap.yaml", extra...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cm struct {
+			Data map[string]string `json:"data"`
+		}
+		if err := yaml.Unmarshal([]byte(out), &cm); err != nil {
+			t.Fatal(err)
+		}
+		c, err := config.Parse(strings.NewReader(cm.Data["config.json"]))
+		if err != nil {
+			t.Fatalf("the controller rejects the chart's config: %v", err)
+		}
+		return c
+	}
+	if a := parse().Agent.Affinity; a != nil {
+		t.Errorf("default affinity = %+v, want none", a)
+	}
+	a := parse("--set-json", `agent.affinity={"nodeAffinity":{"preferredDuringSchedulingIgnoredDuringExecution":[{"weight":100,"preference":{"matchExpressions":[{"key":"kubernetes.io/hostname","operator":"NotIn","values":["slow"]}]}}]}}`).Agent.Affinity
+	if a == nil || a.NodeAffinity == nil || len(a.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution) != 1 {
+		t.Fatalf("affinity = %+v, want the one preferred term", a)
+	}
+	term := a.NodeAffinity.PreferredDuringSchedulingIgnoredDuringExecution[0]
+	if term.Weight != 100 || term.Preference.MatchExpressions[0].Values[0] != "slow" {
+		t.Errorf("term = %+v", term)
+	}
+}
+
 // TestTheChartPassesLogsURLThroughUnchanged guards the encoding rule: the
 // template is stored already URL-encoded, so Helm must not re-escape its '%'
 // or '{'.

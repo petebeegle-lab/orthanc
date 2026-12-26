@@ -15,6 +15,14 @@ agent:
   # Limits for the step that runs Claude; its memory request equals the limit.
   cpu: "2"
   memory: 4Gi
+  # A Kubernetes affinity for the agent pods, passed through as is. Empty leaves
+  # the choice to the scheduler. To keep runs off a slow node:
+  #   nodeAffinity:
+  #     requiredDuringSchedulingIgnoredDuringExecution:
+  #       nodeSelectorTerms:
+  #         - matchExpressions:
+  #             - {key: kubernetes.io/hostname, operator: NotIn, values: [slow-node]}
+  affinity: {}
 
 github:
   # The GitHub App's numeric ID (required).
