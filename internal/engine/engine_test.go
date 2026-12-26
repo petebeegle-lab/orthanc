@@ -104,7 +104,7 @@ func newFakeRuns() *fakeRuns { return &fakeRuns{states: map[string]*runner.State
 func (f *fakeRuns) Launch(_ context.Context, r runner.Run) (runner.Run, error) {
 	r.ID = fmt.Sprintf("run%d", len(f.launched)+1)
 	f.launched = append(f.launched, r)
-	f.states[r.ID] = &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Branch: r.Branch, Phase: runner.Running, Created: time.Now()}
+	f.states[r.ID] = &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Branch: r.Branch, Phase: runner.Running, Created: time.Now(), Deadline: r.Deadline}
 	return r, nil
 }
 

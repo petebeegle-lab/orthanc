@@ -9,6 +9,9 @@ It runs as a Go controller on Kubernetes. Each agent run is its own Job. The
 build produces two container images (`orthanc` and `orthanc-agent`) and a Helm
 chart, all published to GHCR.
 
+Documentation is in `docs/` and builds as a Docusaurus site: run `make docs`
+to view it.
+
 Status: being designed and built. See the issues.
 
 ## Metrics and logs
@@ -34,6 +37,11 @@ The chart's pod annotations (`prometheus.io/scrape`, `port`, `path`) make the
 controller discoverable. Set `metrics.podMonitor.enabled` for a `PodMonitor`,
 and `metrics.scrapeFrom` to the endpoints allowed past the default-deny
 network policy.
+
+`orthanc_repo_config_valid{repo}` is a gauge: 1 when the repo's settings file is
+valid or absent, 0 when it is invalid and new runs wait.
+
+Per-repo settings are in `.github/orthanc.yaml`; see [docs/config.md](docs/config.md).
 
 Every comment and pull request body orthanc writes links to the run's logs
 when the Helm value `logsURL` is set, and names the Job and namespace when it

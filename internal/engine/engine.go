@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"text/template"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
+	"github.com/petebeegle-lab/orthanc/internal/repoconfig"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
 )
@@ -65,6 +67,14 @@ type Metrics interface {
 	RunFinished(l lane.Lane, outcome, model string, d time.Duration, usage *agentrun.Usage)
 	// Queued reports how long a card waited before its first run in l started.
 	Queued(l lane.Lane, wait time.Duration)
+	// RepoConfigValid reports whether repo's .github/orthanc.yaml lets runs
+	// launch: true when it is valid or absent, false when it is invalid.
+	RepoConfigValid(repo string, valid bool)
+}
+
+// RepoConfigs reads a repo's settings from the default branch.
+type RepoConfigs interface {
+	Load(ctx context.Context, repo string) (repoconfig.Loaded, error)
 }
 
 // Engine is the controller's Observer that acts on the board.
@@ -87,6 +97,12 @@ type Engine struct {
 	Namespace string
 	// Metrics receives run telemetry; nil means none.
 	Metrics Metrics
+	// Repos supplies each repo's .github/orthanc.yaml; nil means every repo
+	// runs on the built-in defaults.
+	Repos RepoConfigs
+
+	logMu  sync.Mutex
+	logged map[string]string // what was last logged per repo and kind, by config SHA
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.
@@ -148,6 +164,7 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 		e.Log.ErrorContext(ctx, "list runs", "err", err)
 		return
 	}
+	ctx = context.WithValue(ctx, cfgKey{}, e.loadConfigs(ctx, views))
 	now := e.now()
 	latest := map[string]runner.State{}
 	active := 0
@@ -221,6 +238,8 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 	limit := e.limit()
 	for i, q := range queue {
 		switch {
+		case e.configBlocks(ctx, q.card.Issue.Repo) != "":
+			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", e.configBlocks(ctx, q.card.Issue.Repo))
 		case holdUntil.After(now):
 			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", "usage limit hold", "until", holdUntil.Format(time.RFC3339))
 		case active >= limit:
@@ -312,10 +331,17 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if models == nil {
 		models = DefaultModels
 	}
+	cfg := configOf(ctx, repo)
+	if text := cfg.Prompts[l]; text != "" {
+		trimmed := strings.TrimRight(prompt.String(), "\n")
+		prompt.Reset()
+		prompt.WriteString(trimmed + "\n\n## Repository instructions\n\n" + text)
+	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
-		Repo: repo, Issue: n, Lane: l, Model: models[l],
-		Deadline: e.deadline(l),
-		Base:     base, Branch: branch, Push: l == lane.Building,
+		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]),
+		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
+		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
+		Base: base, Branch: branch, Push: l == lane.Building,
 		Prompt: prompt.String(), Context: files,
 	})
 	if err != nil {
@@ -436,7 +462,7 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 func (e *Engine) failureReason(run *runner.State) string {
 	switch {
 	case strings.Contains(run.Reason, "DeadlineExceeded"):
-		return "it timed out after " + formatDuration(e.deadline(run.Lane)) + "."
+		return "it timed out after " + formatDuration(cmp.Or(run.Deadline, e.deadline(run.Lane))) + "."
 	case run.Outcome != nil && run.Outcome.Error != "":
 		return run.Outcome.Error
 	case run.Reason != "":
@@ -621,4 +647,90 @@ func outcomeLabel(r *runner.State) string {
 	default:
 		return "no_changes"
 	}
+}
+
+// cfgState is what one poll learned of a repo's settings.
+type cfgState struct {
+	loaded repoconfig.Loaded
+	known  bool // false when GitHub could not be asked
+}
+
+type cfgKey struct{}
+
+// loadConfigs reads each repo's settings once per poll, so every launch in it
+// shares one commit's settings. It reports the validity gauge and logs an
+// invalid file, or a prompt file that is missing, once per config SHA.
+func (e *Engine) loadConfigs(ctx context.Context, views []controller.View) map[string]cfgState {
+	out := map[string]cfgState{}
+	if e.Repos == nil {
+		return out
+	}
+	for _, v := range views {
+		repo := v.Card.Issue.Repo
+		k := strings.ToLower(repo)
+		if _, ok := out[k]; ok {
+			continue
+		}
+		l, err := e.Repos.Load(ctx, repo)
+		if err != nil {
+			e.Log.ErrorContext(ctx, "read repo config; no new runs start in this repo until it can be read", "repo", repo, "err", err)
+			out[k] = cfgState{}
+			continue
+		}
+		out[k] = cfgState{loaded: l, known: true}
+		if e.Metrics != nil {
+			e.Metrics.RepoConfigValid(repo, l.Err == nil)
+		}
+		if l.Err != nil && e.firstTime(k, "invalid", l.SHA) {
+			e.Log.ErrorContext(ctx, "invalid repo config", "repo", repo, "sha", l.SHA, "err", l.Err)
+		}
+		if len(l.MissingPrompts) > 0 && e.firstTime(k, "prompt", l.SHA) {
+			e.Log.WarnContext(ctx, "repo prompt not found; using the built-in prompt alone", "repo", repo, "sha", l.SHA, "files", l.MissingPrompts)
+		}
+	}
+	return out
+}
+
+// firstTime reports whether kind has not been logged for repo at sha, and
+// records it. It is memory only: after a restart the message is logged once
+// more, which is harmless.
+func (e *Engine) firstTime(repo, kind, sha string) bool {
+	e.logMu.Lock()
+	defer e.logMu.Unlock()
+	if e.logged == nil {
+		e.logged = map[string]string{}
+	}
+	k := repo + "|" + kind
+	if e.logged[k] == sha {
+		return false
+	}
+	e.logged[k] = sha
+	return true
+}
+
+// configOf is the settings loaded for repo at the start of this poll: the
+// defaults when none were loaded or the file is invalid.
+func configOf(ctx context.Context, repo string) repoconfig.Loaded {
+	m, _ := ctx.Value(cfgKey{}).(map[string]cfgState)
+	st := m[strings.ToLower(repo)]
+	if st.loaded.Err != nil {
+		return repoconfig.Loaded{SHA: st.loaded.SHA}
+	}
+	return st.loaded
+}
+
+// configBlocks says why no run may start in repo, or "" when one may.
+func (e *Engine) configBlocks(ctx context.Context, repo string) string {
+	if e.Repos == nil {
+		return ""
+	}
+	m, _ := ctx.Value(cfgKey{}).(map[string]cfgState)
+	st := m[strings.ToLower(repo)]
+	switch {
+	case !st.known:
+		return "repo config unavailable"
+	case st.loaded.Err != nil:
+		return "invalid repo config"
+	}
+	return ""
 }

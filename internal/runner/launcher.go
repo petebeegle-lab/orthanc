@@ -80,6 +80,7 @@ type State struct {
 	Outcome  *agentrun.Outcome // set once the run has finished, if it printed one
 	Reason   string            // why a run failed, or why its outcome is missing
 	RetryAt  *time.Time        // set on a Job held for the usage limit
+	Deadline time.Duration     // the Job's own time limit; zero if it has none
 }
 
 // Done reports whether the run has finished.
@@ -267,6 +268,9 @@ func stateOf(job *batchv1.Job) State {
 		Model:   job.Annotations[annotationModel],
 		Phase:   Running,
 		Created: job.CreationTimestamp.Time,
+	}
+	if d := job.Spec.ActiveDeadlineSeconds; d != nil {
+		st.Deadline = time.Duration(*d) * time.Second
 	}
 	if t := job.Status.StartTime; t != nil {
 		st.Started = t.Time

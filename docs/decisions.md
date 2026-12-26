@@ -1,3 +1,9 @@
+---
+id: decisions
+title: Decisions
+sidebar_position: 8
+---
+
 # Decisions
 
 These are the choices that shape orthanc and that the code doesn't explain on
@@ -189,8 +195,10 @@ retry counter held in the controller's memory.
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
   deletes the Job and launches again, through the queue. If the card moved
   meanwhile, it just deletes the Job.
-- Default models: Opus for Planning, Sonnet for Building. A lane's config in
-  `.github/orthanc.yaml` overrides them.
+- Default models: Opus for Planning, Sonnet for Building. The repo's
+  `.github/orthanc.yaml`
+  overrides them, per lane. orthanc reads no labels, so the order is the repo
+  file, then these defaults.
 
 **Why.** Claude Code already honours each repo's `AGENTS.md`, skills and MCP
 configuration. A subscription is a flat cost. An interface for other agents
@@ -236,10 +244,22 @@ copying or restating them.
 
 ## Config and prompts come from the default branch
 
-- Each target repo can carry `.github/orthanc.yaml`, which lists its lanes, the
-  agent lanes' prompt files, models and timeouts. orthanc reads it, and the
-  prompts, only from the default branch. Built-in defaults apply when the file
-  or a prompt is missing.
+- Each target repo can carry `.github/orthanc.yaml`, which sets the agent
+  lanes' models, timeouts and prompt files, and an `agentImage`. It does not
+  list lanes: they are built in, and later come from the board (#15). orthanc
+  reads it, and the prompts, only from the default branch, at the head commit,
+  with conditional requests. Built-in defaults apply when the file or a prompt
+  is missing.
+- A run's settings are fixed when it launches, and the commit they came from
+  is the Job's `orthanc.dev/config-sha` annotation. A repo prompt is appended
+  to the built-in one, never replacing it, so the result-file contract stays
+  with orthanc.
+- `agentImage` replaces only the `setup` and `claude` containers. `prepare` and `finish`
+  always use orthanc's image, so a repo's image never sees the push token. It
+  must be pinned by digest and is as trusted as the default branch.
+- An invalid file stops new launches for that repo (cards wait in their lane;
+  runs going are unaffected). The error is logged once per commit and
+  `orthanc_repo_config_valid{repo}` is 0.
 
 **Why.** If config were read from the agent's branch, an agent could rewrite
 its own instructions in its own pull request.
@@ -251,11 +271,16 @@ its own instructions in its own pull request.
 - The Helm values list boards, each with a list of repos. For now a board may
   list only one repo.
 
-**Why.** Lanes come from each repo's config, so a board shared by repos with
-different lanes would conflict. Keying the values by board lets shared boards
-arrive as a code change, not a config break.
+**Why.** Lanes are the board's, not the repo's: today the built-in pipeline,
+later defined per board (#15). A board shared by repos would also share one
+set of lanes, so what is left to settle is how per-repo values (models,
+timeouts, prompts, images) and the one concurrency limit behave across
+repos, and a repo's invalid file must not stall the others' cards. Keying the
+values by board lets shared boards arrive as a code change, not a config
+break.
 
-**Rules out.** Shared boards until their lanes are defined per board.
+**Rules out.** Shared boards until per-repo values on a shared board are
+defined.
 
 ## Development watches a sandbox repository
 
@@ -343,6 +368,32 @@ compiling the tools on a runner with no layer cache.
 
 **Rules out.** Putting `COPY . .` before the tool installs.
 
+## Documentation is a Docusaurus site built from `docs/`
+
+- The site lives in `website/` and reads its pages from `docs/`, so the prose
+  stays beside this file and the Node tooling stays out of the Go tree. It is
+  docs only, with no blog, search plugin or analytics, and it builds offline.
+  `make docs` starts it and `make docs-build` builds it. The build fails on a
+  broken link or page.
+- Plain `.md` files are CommonMark (`markdown.format: 'detect'`), so text with
+  `<` or `{` doesn't break the build.
+- A change to a user-visible surface updates `docs/` in the same pull request.
+  Go tests enforce the names: they read the config keys, flags, environment
+  variables, lanes and chart values from the code, and fail unless each
+  appears as inline code on its page (`internal/docscheck`). Each test also
+  checks that an injected unknown name is reported.
+- The tests catch an undocumented name, not a changed behaviour or a stale
+  sentence. The AGENTS.md rule and the pull request checklist cover those, and
+  reviewers judge them.
+- The site isn't deployed yet.
+
+**Why.** The tests run in `make test`, which CI already runs, and they read the
+real names instead of a list kept by hand, so they fail where the drift
+happens.
+
+**Rules out.** Docs kept in a separate repository or folder, and a hand-kept
+list of documented names.
+
 ## Metrics are in-memory counters, recorded when the Job is deleted
 
 - The controller serves Prometheus metrics on `--metrics-addr` (default
@@ -381,8 +432,8 @@ anything.
 - Between clone and Claude, a `setup` step runs
   `/usr/local/lib/orthanc/setup.sh`. It is baked into the agent image, holds
   no token, and shares Claude's `/home/agent`, so what it installs is there
-  when Claude starts. A repo's own image built `FROM` the agent image can
-  replace or extend the script.
+  when Claude starts. It runs in the same image as Claude, so a repo's
+  `agentImage` can replace or extend the script.
 - The default script runs `go mod download` if the repo has a `go.mod`.
 - It runs on every run. A failure fails the step and the run, and the
   existing retry rule applies.
@@ -393,5 +444,4 @@ Shared skills do not come from this step: they come from the context repo
 
 **Rules out.** Downloading skills or other instructions at runtime in this
 step, and reading the script from the clone: that holds the agent's branch,
-and config comes from the default branch. A per-repo script comes with
-`.github/orthanc.yaml` (#12).
+and config comes from the default branch.

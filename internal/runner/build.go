@@ -5,6 +5,7 @@
 package runner
 
 import (
+	"cmp"
 	"fmt"
 	"strconv"
 	"strings"
@@ -37,6 +38,7 @@ const (
 	annotationLane   = "orthanc.dev/lane-name"
 	annotationBranch = "orthanc.dev/branch"
 	annotationModel  = "orthanc.dev/model"
+	annotationConfig = "orthanc.dev/config-sha"
 	// AnnotationRetryAt is set on a finished Job whose run hit the Claude usage
 	// limit: an RFC 3339 time before which nothing launches.
 	AnnotationRetryAt = "orthanc.dev/retry-at"
@@ -68,6 +70,13 @@ type Run struct {
 	// Anything above MaxDeadline is clamped to it.
 	Deadline time.Duration
 	Prompt   string
+	// ClaudeImage replaces Options.Image for the setup and claude steps only;
+	// empty means no replacement. prepare and finish always use Options.Image, so a repo's
+	// image never sees the push token.
+	ClaudeImage string
+	// ConfigSHA is the commit the repo's settings were read at, recorded on the
+	// Job.
+	ConfigSHA string
 	// Context holds extra files for /context, beside prompt.md: the issue,
 	// comments, plan, PR diff and review threads.
 	Context map[string]string
@@ -109,9 +118,11 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		LabelLane:      laneLabel(r.Lane),
 	}
 	meta := func(n string) metav1.ObjectMeta {
-		return metav1.ObjectMeta{Name: n, Namespace: o.Namespace, Labels: labels, Annotations: map[string]string{
-			annotationLane: string(r.Lane), annotationBranch: r.Branch, annotationModel: r.Model,
-		}}
+		ann := map[string]string{annotationLane: string(r.Lane), annotationBranch: r.Branch, annotationModel: r.Model}
+		if r.ConfigSHA != "" {
+			ann[annotationConfig] = r.ConfigSHA
+		}
+		return metav1.ObjectMeta{Name: n, Namespace: o.Namespace, Labels: labels, Annotations: ann}
 	}
 
 	secret := &corev1.Secret{ObjectMeta: meta(name + "-push"), Type: corev1.SecretTypeOpaque, Data: map[string][]byte{tokenKey: nil}}
@@ -138,11 +149,11 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		Requests: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("100m"), corev1.ResourceMemory: resource.MustParse("128Mi")},
 		Limits:   corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1"), corev1.ResourceMemory: resource.MustParse("512Mi")},
 	}
-	step := func(name string, env []corev1.EnvVar, res corev1.ResourceRequirements, mounts ...corev1.VolumeMount) corev1.Container {
+	step := func(name, image string, env []corev1.EnvVar, res corev1.ResourceRequirements, mounts ...corev1.VolumeMount) corev1.Container {
 		tmp := "tmp-" + name // each step has its own /tmp
 		return corev1.Container{
 			Name:            name,
-			Image:           o.Image,
+			Image:           image,
 			Args:            []string{name},
 			Env:             env,
 			Resources:       res,
@@ -151,10 +162,12 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		}
 	}
 
-	prepare := step("prepare", common, small, workspace, token)
-	// setup holds no token: it downloads dependencies into the home that
-	// claude then uses.
-	setup := step("setup", append(append([]corev1.EnvVar{}, common...), corev1.EnvVar{Name: "HOME", Value: "/home/agent"}),
+	claudeImage := cmp.Or(r.ClaudeImage, o.Image)
+	prepare := step("prepare", o.Image, common, small, workspace, token)
+	// setup downloads dependencies into the home that claude then uses. It runs
+	// in claude's image, so a repo's image can bring its own setup script, and
+	// like claude it never holds the push token.
+	setup := step("setup", claudeImage, append(append([]corev1.EnvVar{}, common...), corev1.EnvVar{Name: "HOME", Value: "/home/agent"}),
 		o.Resources, workspace, corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
 	claudeEnv := append(append([]corev1.EnvVar{}, common...),
 		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
@@ -163,10 +176,10 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		// Only the API is on the egress allowlist: no telemetry or error reports.
 		corev1.EnvVar{Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"},
 		claudeToken)
-	claude := step("claude", claudeEnv, o.Resources, workspace,
+	claude := step("claude", claudeImage, claudeEnv, o.Resources, workspace,
 		corev1.VolumeMount{Name: volContext, MountPath: agentrun.ContextDir, ReadOnly: true},
 		corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
-	finish := step("finish", append(append([]corev1.EnvVar{}, common...), claudeToken), small, workspace, token)
+	finish := step("finish", o.Image, append(append([]corev1.EnvVar{}, common...), claudeToken), small, workspace, token)
 
 	volumes := []corev1.Volume{
 		{Name: volWorkspace, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
