@@ -334,6 +334,29 @@ instead of starting a run without it unnoticed.
 **Rules out.** Fetching the context inside the pod, and reading it from an
 agent's branch.
 
+## The shared skills are Matt Pocock's, not Superpowers
+
+- The built-in prompts name three of Matt Pocock's skills: `tdd`,
+  `codebase-design` and `diagnosing-bugs`. Planning uses the first two to
+  choose where to test. Building uses `tdd` for the change and
+  `diagnosing-bugs` when something is broken.
+- The skills expect a person in the session, and a run has none. The approved
+  plan answers for the user. Where it is silent, the agent decides and says so
+  in the summary. It ends the run with a question only when it needs something
+  only a person can give, such as a way to reproduce a bug.
+- The prompts say "if you have" the skill, whatever `labContext` is set to. A
+  run without the skills still reads sensibly, and a repo can ship its own in
+  `.claude/skills`, which the controller doesn't see.
+
+**Why.** Superpowers is a whole workflow. It makes every skill mandatory and
+brings its own steps to brainstorm, plan, execute and finish a branch, which
+orthanc's lanes already are. It also saves plans in the repo, while orthanc
+keeps them in issue comments. One idea was taken from it: every claim names
+the command behind it, which the building prompt asks for.
+
+**Rules out.** Installing Superpowers, and shared skills that can't work
+without a person in the session.
+
 ## One repository per board, with values keyed by board
 
 - The Helm values list boards, each with a list of repos. For now a board may

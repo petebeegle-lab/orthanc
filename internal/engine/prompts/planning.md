@@ -6,12 +6,14 @@ The issue and the trusted discussion are in /context/issue.md. If /context/plan.
 
 {{end}}Read the repository's AGENTS.md (or CLAUDE.md) and the code the issue touches before you plan. Change no files: this run's commits are discarded.
 
+If you have the `codebase-design` and `tdd` skills, use them to choose where to test. With or without them, list those places in the plan, each with what a test there catches and misses. Nobody can answer during this run: where a skill says to confirm a choice with the user, put your choice in the plan. Approving the plan approves it.
+
 Write a plan a reviewer can approve in a few minutes:
 
 - the goal, in a sentence or two;
 - the approach, and why this one;
 - the files to change;
-- the tests to write first, and the evidence the build will report (including e2e, if the repository has it);
+- where to test, the tests to write first there, and the evidence the build will report (including e2e, if the repository has it);
 - risks and open questions.
 
 When you are done, write {{.ResultFile}} as JSON: {"kind": "plan", "body": "<the plan, in Markdown>"}.
