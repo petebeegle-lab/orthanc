@@ -45,6 +45,7 @@ const (
 	managedBy        = "orthanc"
 	annotationLane   = "orthanc.dev/lane-name"
 	annotationBranch = "orthanc.dev/branch"
+	annotationPush   = "orthanc.dev/push-repo"
 	annotationModel  = "orthanc.dev/model"
 	annotationEffort = "orthanc.dev/effort"
 	annotationConfig = "orthanc.dev/config-sha"
@@ -77,7 +78,8 @@ type Run struct {
 	Effort string // Claude Code effort level; empty leaves the default
 	// PushRepo is the repository (owner/name) the run clones and pushes to, when
 	// that isn't the card's; empty means Repo. Base and Branch are branches of
-	// it. The labels, annotations and Job name stay the card's.
+	// it. The labels and Job name stay the card's, and an annotation records
+	// PushRepo, so the run can be handled without the setting it came from.
 	PushRepo string
 	Base     string // the branch new work starts from
 	Branch   string // the only branch this run may push
@@ -174,6 +176,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	}
 	meta := func(n string) metav1.ObjectMeta {
 		ann := map[string]string{annotationLane: string(r.Lane), annotationBranch: r.Branch, annotationModel: r.Model}
+		if r.PushRepo != "" {
+			ann[annotationPush] = r.PushRepo
+		}
 		if r.Effort != "" {
 			ann[annotationEffort] = r.Effort
 		}

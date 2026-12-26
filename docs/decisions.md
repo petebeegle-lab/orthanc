@@ -22,6 +22,9 @@ these come from is in issue #1.
   The engine posts the result first, then moves the card, and deletes the Job
   last. If any step fails, the Job remains and the next poll repeats the steps.
   Each comment carries its run ID, so a repeated post is skipped.
+- Saved transcripts, which only the cluster holds, can start a retro. They never
+  move a card or start one of its runs (see "A retro writes to the lab's context
+  repository").
 - Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
   which reach Loki, and with `retro.enabled` on it is also kept in the cluster
   (see "Transcripts are kept in the cluster for the retro"). Metrics go to
@@ -127,10 +130,8 @@ account.
   a match it drops the result, pushes nothing, and fails the run with a fixed
   message. It does this before it checks that the result is valid, because that
   error quotes the kind.
-- A run can be limited to one directory (`runner.Run.WriteDir`). No lane sets
-  this yet; the retro will
-  ([#65](https://github.com/petebeegle-lab/orthanc/issues/65)). The push step
-  then refuses the push unless every commit changes only regular files under
+- A run can be limited to one directory (`runner.Run.WriteDir`). Only the retro
+  is. The push step then refuses the push unless every commit changes only regular files under
   that directory and `.md` files at the root.
   - Some paths are refused even inside that directory, in any case:
     `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` at any depth, and
@@ -154,11 +155,11 @@ account.
 - A run may name a push repository other than its card's. It then clones and
   pushes to that one, and its token covers that one instead of the card's, never
   both. The Job's labels and name keep the card's repository and issue, because
-  they say which card the run belongs to. No lane does this yet; the retro
-  (issue #65) will.
+  they say which card the run belongs to, and an annotation,
+  `orthanc.dev/push-repo`, records the other one. Only the retro does this.
 - Kubernetes deletes a finished Job after 24 hours. A run may opt out, so that
   its outcome isn't lost while the controller is down. Whoever launches such a
-  run must delete its Job, because nothing else will. No lane does this yet.
+  run must delete its Job, because nothing else will. Only the retro does this.
 - The push Secret and the context ConfigMap are owned by the Job, so deleting
   the Job deletes them. The Job is created suspended and released only once
   both exist.
@@ -362,7 +363,8 @@ needs only a different secret.
   first line and gives the `git diff` command for all of it, which works in the
   clone without a token. So does the file for a diff GitHub finds too large to
   serve. Only the diff is ever cut: a discussion that is over the limit by
-  itself stops the launch with an error in the log.
+  itself stops the launch with an error in the log. A retro's cut diff only says
+  that the rest isn't available, because its clone is of another repository.
 - If GitHub can't return the PR's discussion or diff, the run doesn't start,
   and the next poll tries again.
 
@@ -378,16 +380,17 @@ answer such as "the second one" means nothing without its question.
 - A run's log goes when its Job does, but a retro needs the logs of all of a
   card's runs. With `retro.enabled` on, the controller copies each run's
   `claude` log, gzipped, into a ConfigMap named `<job name>-transcript`. It has
-  no owner, so it outlives the Job. It is off by default. The retro itself is
-  issue #65; until then nothing reads the copies.
+  no owner, so it outlives the Job. It is off by default. Only the retro reads
+  the copies.
 - A run can be given saved transcripts. They are mounted read-only at
   `/transcripts`, one `<run>.jsonl.gz` each, in the `claude` container only. The
   kubelet mounts the ConfigMaps, so the controller never reads the logs. They
   don't go in the run's context ConfigMap, because one transcript can fill it.
   Each is optional: one with no log, or deleted before the pod starts, is a
-  missing file and doesn't stop the pod. No lane gives a run any yet.
-- They are records, not state. No decision about a card reads them, and losing
-  one changes nothing on the board, so "GitHub is the only state" still holds.
+  missing file and doesn't stop the pod. Only a retro is given any.
+- They show that a retro is owed, and nothing else is decided from them. Losing
+  one changes nothing on the board, so "GitHub is the only state" still holds. A
+  card that loses all of them gets no retro.
 - A run is saved at the first poll that sees it finished, or just before its Job
   is deleted if it is cancelled while running. Waiting for the delete in every
   case would lose some: a run waiting to be relaunched keeps its Job until it
@@ -412,6 +415,8 @@ answer such as "the second one" means nothing without its question.
   deleted when the items read don't match the board's item count: a card dragged
   between pages while the board is read can be on neither. The list asks for
   metadata only, so the logs aren't downloaded.
+- A card's transcripts are also deleted once its retro has ended, or when it is in
+  Done and none of its pull requests is merged or open.
 - **What is lost.** A run that hits its time limit usually leaves only a record
   that its log is missing, because Kubernetes deletes the pod of a Job past its
   deadline. A transcript is also lost if the controller is down, or every write
@@ -434,6 +439,59 @@ retro to one logging setup. A finalizer on the Job would close the 24-hour gap,
 but it changes every Job and could leave one stuck.
 
 **Rules out.** Reading transcripts from Loki, and deleting them by age.
+
+## A retro writes to the lab's context repository
+
+- With `retro.enabled` on, a card in Done with a merged pull request gets one more
+  run, in the lane name `Retro`, which is not a column. It reads the card's
+  transcripts, issue, plan and merged pull request, and opens a pull request on
+  the `labContext` repository. It never moves the card. `retro.enabled` without
+  `labContext` stops the controller at startup.
+- **What it may do.** It clones and pushes to the context repository, with a token
+  for that one alone, on the branch `orthanc/retro-<repo>-<issue>`. It may change
+  only the card repository's directory and the Markdown files at the root, never
+  `AGENTS.md` or `skills/`. It uses none of the card repository's settings, prompts
+  or images.
+- **A person merging is the control on what later runs are told.** The allowlist
+  can't filter a transcript, which holds web pages and command output, so a retro
+  can be misled. Nothing it writes reaches another run until a person merges it.
+- **GitHub doesn't enforce that.** `main` in a private repository can't be
+  protected on the organization's free plan. That only the named branch is pushed
+  is a rule in orthanc's code: the push step alone holds the token, and pushes
+  that one branch.
+- **What survives a restart.** Saved transcripts show that a retro is owed, its Job that
+  one is under way, and a `retro` marker in orthanc's own comment on the issue that
+  it is done. So a restart at any step neither loses a retro nor runs a second one.
+  The pull request is looked up by every branch the transcripts name, because
+  renaming an issue changes its branch. While one is open and none is merged, the
+  card waits, with no time limit.
+- **Cards go first.** At most one retro starts in a poll, after every waiting card,
+  and only when no other retro has a Job. One that is held, or that has finished
+  and isn't handled yet, counts. The card that has been in Done longest goes first.
+  A card held back only by its repository's invalid config doesn't stop retros.
+- Retro Jobs are taken out before runs are matched to cards, so the rule that
+  cancels runs on closed issues never sees them. A suspended retro Job is left over
+  from a crash, because polls run one at a time and the Deployment uses `Recreate`,
+  so it is deleted and the retro is started again.
+- **Ending.** The pull request is opened or found, then the issue gets its comment
+  with the marker, then the Job is deleted. A retro that fails, times out or asks a
+  question isn't retried. One that hits the usage limit is held like any run, and
+  then queues again. A timed-out retro may leave a branch with unfinished work: no
+  pull request is opened, and the controller's log names the branch.
+- **Nothing it found reaches the issue or the logs.** The context repository is
+  private, and the issue may be public. The comment is fixed text, with a link to
+  the pull request and one to the logs. The controller doesn't log the result or
+  the reason a retro failed, and logs GitHub's errors about the retro's pull
+  request by status code, because their message can repeat what was sent. The run's
+  own logs have the details.
+
+**Why.** What a card's runs learned the hard way is lost with their sessions,
+and the next card pays for it again. A pull request gives it to later runs with a
+person in between. Retrying a failed retro would spend a run on something no card
+waits for.
+
+**Rules out.** A retro that merges its own pull request, edits `AGENTS.md`, or
+starts from anything but a finished card.
 
 ## The human's move wins
 
@@ -790,7 +848,8 @@ downgrades Docusaurus.
   A run's duration is its Job's start to its completion or failure.
 - Queue time is how long a card waited for a slot, from its last move to its
   launch. Only a card's first run in a lane counts it: a retry or a relaunch
-  after a hold would report the earlier run as waiting.
+  after a hold would report the earlier run as waiting. A retro has the lane
+  label `retro` in the other metrics, and isn't in this one: no card waits for it.
 - Tokens and cost come from the `result` event of Claude's stream-json output.
   The claude step records them in its status file, and finish copies them into
   the outcome line on every path, so metrics never need the transcript.

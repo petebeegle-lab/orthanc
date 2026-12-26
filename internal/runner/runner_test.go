@@ -1113,3 +1113,21 @@ func TestBuildWithoutTranscriptsHasNoVolumeForThem(t *testing.T) {
 		}
 	}
 }
+
+func TestAllAndGetReportThePushRepository(t *testing.T) {
+	for _, pushRepo := range []string{"", "petebeegle-lab/context"} {
+		l, _, _ := newLauncher(t)
+		r := run()
+		r.PushRepo = pushRepo
+		if _, err := l.Launch(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+		all, err := l.All(context.Background())
+		if err != nil || len(all) != 1 || all[0].PushRepo != pushRepo {
+			t.Errorf("All = %+v, %v; want PushRepo %q", all, err, pushRepo)
+		}
+		if st, err := l.Get(context.Background(), r.ID); err != nil || st.PushRepo != pushRepo {
+			t.Errorf("Get = %+v, %v; want PushRepo %q", st, err, pushRepo)
+		}
+	}
+}

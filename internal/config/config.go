@@ -44,7 +44,8 @@ type Config struct {
 	Retro      Retro
 }
 
-// Retro is the retro on a card's runs. For now it only keeps their transcripts.
+// Retro is the retro on a finished card's runs. It needs their transcripts,
+// which are kept while it is on, and LabContext, where it writes.
 type Retro struct {
 	Enabled bool
 }
@@ -203,6 +204,9 @@ func Parse(r io.Reader) (Config, error) {
 		if !ok || owner == "" || name == "" || strings.ContainsAny(v, " \t") || strings.Count(v, "/") != 1 {
 			errs = append(errs, fmt.Errorf("labContext %q must be owner/name", v))
 		}
+	}
+	if f.Retro.Enabled && f.LabContext == "" {
+		errs = append(errs, errors.New("retro.enabled needs labContext: a retro opens its pull request there"))
 	}
 	agent, agentErrs := parseAgent(f.Agent)
 	c.Agent = agent

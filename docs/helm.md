@@ -53,15 +53,36 @@ against its time limit. A `preferred` rule falls back to the other nodes.
 | `usageLimitBackoff` | `30m` | How long a usage-limited run waits when Claude gave no reset time. |
 | `logsURL` | empty | A template for the logs link put in every comment and pull request body. See [Configuration](configuration.md). |
 | `labContext` | empty | The `owner/name` of the lab's shared context repository. Every run is given a read-only copy of its files. Empty turns this off. See [Configuration](configuration.md). |
-| `retro` | off | `retro.enabled` keeps each run's transcript in the cluster until its card leaves the board. See [Keeping transcripts](#keeping-transcripts). |
+| `retro` | off | `retro.enabled` runs a [retro](lanes.md#the-retro) on each finished card, and keeps runs' transcripts for it. It needs `labContext`. See [The retro](#the-retro). |
 | `logLevel` | `info` | The controller's log level: `debug`, `info`, `warn` or `error`. |
+
+## The retro
+
+Set `labContext`, and `retro.enabled` to `true`. [Configuration](configuration.md#retro)
+lists what the context repository needs. Cards that are already in Done with saved
+transcripts get a retro too, one at a time, starting straight away.
+
+One retro runs at a time, so one that can't be finished blocks the rest, but never
+a card. There are two ways to get there:
+
+- **orthanc can't open the pull request**, or can't comment on the issue. The log
+  repeats `handle the retro` with the cause on every poll. Fix the cause, such as
+  the App's access, and the retro finishes by itself.
+- **Its board was removed from `boards`** while its Job existed. Nothing handles
+  it, so delete the Job by hand:
+
+```sh
+kubectl -n orthanc get jobs -l orthanc.dev/lane=retro
+kubectl -n orthanc delete job orthanc-7-abcd1234
+```
+
+Kubernetes doesn't expire a retro's Job, unlike a card's.
 
 ## Keeping transcripts
 
 A run's log is deleted with its Job. With `retro.enabled` set to `true`, the
 controller first copies the transcript into a ConfigMap named
-`<job name>-transcript`, for a retro on the card's runs. The retro isn't built
-yet, so for now the value only keeps transcripts.
+`<job name>-transcript`, for the retro on the card's runs.
 
 - **Who can read them.** Anyone who can read ConfigMaps in the release's
   namespace. A transcript can quote the `labContext` files, or a credential the
@@ -70,8 +91,9 @@ yet, so for now the value only keeps transcripts.
   ConfigMap in the namespace, because RBAC can't filter by label.
 - **Size.** Each is at most 900 KiB, and there is no limit on the total. A longer
   transcript keeps its start.
-- **How long they stay.** Until the card is removed from the board or archived. A
-  card in Done keeps its transcripts while it is on the board.
+- **How long they stay.** Until the card's retro has ended, or the card is removed
+  from the board or archived. They also go when a card in Done has no merged pull
+  request and none open.
 
 A run that times out usually leaves only a record that its log is missing. The
 [decision](decisions.md#transcripts-are-kept-in-the-cluster-for-the-retro) lists

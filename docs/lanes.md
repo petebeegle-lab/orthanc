@@ -30,6 +30,26 @@ dragged into `Ready` stays there until a slot is free, and then moves to
 `Planning` as the run starts. Waiting cards start in the order they entered
 their lane. Nothing is written to GitHub while a card waits.
 
+## The retro
+
+With [`retro.enabled`](configuration.md#retro) on, a card in `Done` whose pull
+request is merged gets one more run, a retro. It looks back over the card's runs
+and opens a pull request on the `labContext` repository with what later runs
+should know. The card stays in `Done`.
+
+- It starts when no card is waiting for a slot, and one runs at a time. Expect it
+  minutes or hours after the merge, not at once. It takes a slot for up to 45
+  minutes, so a card that arrives meanwhile may wait.
+- When it ends, orthanc comments on the issue: a link to the pull request, or that
+  it found nothing to record, failed or timed out. It isn't retried. Its findings
+  are only in the pull request, because the issue may be public.
+- Read the pull request before you merge it: once merged, it is given to every
+  later run in the repository. Its description suggests any lines for the root
+  `AGENTS.md`, which a retro can't change, for you to add.
+- A card closed without a merged pull request gets no retro. Nor does one whose
+  runs' transcripts weren't saved, such as a card that finished before you turned
+  the value on.
+
 ## Your move wins
 
 If you drag a card out of an agent lane during a run, orthanc cancels the run
@@ -75,4 +95,5 @@ new or revised plan is posted.
 When a run hits the Claude usage limit, orthanc holds it and starts it again
 once the limit resets, or after `usageLimitBackoff` if Claude gave no time. A
 held run isn't a failure and doesn't use up the retry. Nothing launches while
-any run is held.
+any run is held. A retro at the limit is held without a comment, and then waits
+its turn behind the cards again.

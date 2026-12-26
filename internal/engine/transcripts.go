@@ -27,7 +27,9 @@ type saver struct {
 	store   Transcripts
 	log     *slog.Logger
 	project int
-	done    map[string]bool // runs saved earlier, or tried in this poll
+	done    map[string]bool     // runs saved earlier, or tried in this poll
+	listed  bool                // whether saved could be read
+	saved   []runner.Transcript // what the board had when the poll began
 }
 
 // newSaver starts a poll's saving, and deletes the transcripts whose card has
@@ -42,6 +44,7 @@ func (e *Engine) newSaver(ctx context.Context, b config.Board, board gh.Board) *
 		e.Log.ErrorContext(ctx, "list transcripts; none are cleaned up this poll", "err", err)
 		return s
 	}
+	s.listed, s.saved = true, saved
 	for _, t := range saved {
 		s.done[t.Run] = true
 	}

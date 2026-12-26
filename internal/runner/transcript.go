@@ -79,6 +79,8 @@ type Transcript struct {
 	// Lane and Branch are the run's, as Save recorded them.
 	Lane   lane.Lane
 	Branch string
+	// Started is when the run started; zero if it never did.
+	Started time.Time
 }
 
 // Path is where the transcript is in the pod of a run it was given to. There is
@@ -165,9 +167,10 @@ func (t *Transcripts) List(ctx context.Context, owner string, project int) ([]Tr
 		if err != nil {
 			continue // not one that Save wrote
 		}
+		started, _ := time.Parse(time.RFC3339, m.Annotations[annotationStarted]) // zero when it is missing
 		out = append(out, Transcript{
 			Name: m.Name, UID: m.UID, Repo: m.Labels[LabelOwner] + "/" + m.Labels[LabelRepo], Issue: issue, Run: m.Labels[LabelRun],
-			Lane: lane.Lane(m.Annotations[annotationLane]), Branch: m.Annotations[annotationBranch],
+			Lane: lane.Lane(m.Annotations[annotationLane]), Branch: m.Annotations[annotationBranch], Started: started,
 		})
 	}
 	return out, nil

@@ -142,16 +142,17 @@ func place(c gh.ReviewComment) string {
 }
 
 // prDiff returns the pull request's diff, cut to fit in room bytes. A cut diff
-// says so on its first line.
-func (e *Engine) prDiff(ctx context.Context, repo string, pr *gh.PR, base string, room int) (string, error) {
+// says so on its first line, followed by rest, which tells the agent how to get
+// the rest of it.
+func (e *Engine) prDiff(ctx context.Context, repo string, pr *gh.PR, rest string, room int) (string, error) {
 	limit := max(min(room, maxDiff), 0)
 	d, err := e.GitHub.PRDiff(ctx, repo, pr.Number, limit)
 	if err != nil {
 		return "", err
 	}
-	full := "For all of it, run: git diff origin/" + base + "...HEAD\n"
+	rest += "\n"
 	if d.TooLarge {
-		return fit("This diff is too large for GitHub to serve. "+full, limit), nil
+		return fit("This diff is too large for GitHub to serve. "+rest, limit), nil
 	}
 	// ConfigMap text must be valid UTF-8, and the replacement can be longer than
 	// what it replaces, so it comes before the cut.
@@ -159,7 +160,7 @@ func (e *Engine) prDiff(ctx context.Context, repo string, pr *gh.PR, base string
 	if !d.Cut && len(text) <= limit {
 		return text, nil
 	}
-	notice := "This diff was cut to fit. " + full
+	notice := "This diff was cut to fit. " + rest
 	text = fit(text, limit-len(notice))
 	return fit(notice, limit) + text[:strings.LastIndexByte(text, '\n')+1], nil
 }

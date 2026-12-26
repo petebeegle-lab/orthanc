@@ -229,3 +229,15 @@ func TestLabContext(t *testing.T) {
 		}
 	}
 }
+
+func TestTheRetroNeedsTheLabContext(t *testing.T) {
+	with := func(keys string) string { return strings.Replace(valid, `"pollInterval"`, keys+`, "pollInterval"`, 1) }
+	if _, err := config.Parse(strings.NewReader(with(`"retro": {"enabled": true}`))); err == nil || !strings.Contains(err.Error(), "retro.enabled needs labContext") {
+		t.Errorf("without labContext: err = %v", err)
+	}
+	for _, keys := range []string{`"retro": {"enabled": false}`, `"labContext": "petebeegle-lab/context", "retro": {"enabled": true}`} {
+		if _, err := config.Parse(strings.NewReader(with(keys))); err != nil {
+			t.Errorf("%s: %v", keys, err)
+		}
+	}
+}

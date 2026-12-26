@@ -73,6 +73,7 @@ type State struct {
 	Issue    int
 	Lane     lane.Lane
 	Branch   string
+	PushRepo string // the repository it pushes to, when that isn't Repo; else empty
 	Phase    Phase
 	Created  time.Time
 	Model    string            // the Claude model, from the Job's annotation
@@ -288,15 +289,16 @@ func (l *Launcher) readOutcome(ctx context.Context, job *batchv1.Job, st *State)
 func stateOf(job *batchv1.Job) State {
 	issue, _ := strconv.Atoi(job.Labels[LabelIssue])
 	st := State{
-		ID:      job.Labels[LabelRun],
-		Repo:    job.Labels[LabelOwner] + "/" + job.Labels[LabelRepo],
-		Issue:   issue,
-		Lane:    lane.Lane(job.Annotations[annotationLane]),
-		Branch:  job.Annotations[annotationBranch],
-		Model:   job.Annotations[annotationModel],
-		Effort:  job.Annotations[annotationEffort],
-		Phase:   Running,
-		Created: job.CreationTimestamp.Time,
+		ID:       job.Labels[LabelRun],
+		Repo:     job.Labels[LabelOwner] + "/" + job.Labels[LabelRepo],
+		Issue:    issue,
+		Lane:     lane.Lane(job.Annotations[annotationLane]),
+		Branch:   job.Annotations[annotationBranch],
+		PushRepo: job.Annotations[annotationPush],
+		Model:    job.Annotations[annotationModel],
+		Effort:   job.Annotations[annotationEffort],
+		Phase:    Running,
+		Created:  job.CreationTimestamp.Time,
 	}
 	if d := job.Spec.ActiveDeadlineSeconds; d != nil {
 		st.Deadline = time.Duration(*d) * time.Second

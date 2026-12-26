@@ -175,6 +175,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 				GitEmail:          bot.Email,
 			}},
 			Transcripts: transcripts,
+			RetroRepo:   cfg.LabContext,
 			Limit:       cfg.MaxConcurrentRuns,
 			Backoff:     cfg.UsageLimitBackoff,
 			Trust:       trust.New(cfg.Allowlist),
