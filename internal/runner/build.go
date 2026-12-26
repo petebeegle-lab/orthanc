@@ -56,9 +56,10 @@ type Options struct {
 	ClaudeTokenSecret string // Secret holding the Claude OAuth token
 	ClaudeTokenKey    string // its key; default "token"
 	Resources         corev1.ResourceRequirements
-	Deadline          time.Duration // default DefaultDeadline
-	GitName, GitEmail string        // the App's bot identity
-	RemoteBase        string        // default https://github.com
+	Affinity          *corev1.Affinity // which nodes the pod may use; nil leaves it to the scheduler
+	Deadline          time.Duration    // default DefaultDeadline
+	GitName, GitEmail string           // the App's bot identity
+	RemoteBase        string           // default https://github.com
 }
 
 // Run is one agent run on one issue.
@@ -258,6 +259,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 					RestartPolicy:                corev1.RestartPolicyNever,
 					AutomountServiceAccountToken: ptr(false),
 					EnableServiceLinks:           ptr(false),
+					Affinity:                     o.Affinity.DeepCopy(),
 					SecurityContext: &corev1.PodSecurityContext{
 						RunAsNonRoot:   ptr(true),
 						RunAsUser:      ptr(int64(1000)),

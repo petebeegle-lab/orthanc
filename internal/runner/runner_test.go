@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -170,6 +171,23 @@ func TestBuildFencesThePod(t *testing.T) {
 	}
 	if job.Spec.BackoffLimit == nil || *job.Spec.BackoffLimit != 0 {
 		t.Errorf("backoffLimit = %v, want 0: retries are the controller's decision", job.Spec.BackoffLimit)
+	}
+}
+
+func TestBuildPlacesThePodWithTheConfiguredAffinity(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	if a := job.Spec.Template.Spec.Affinity; a != nil {
+		t.Errorf("with none configured, affinity = %+v, want nil", a)
+	}
+	o := opts()
+	o.Affinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+			MatchExpressions: []corev1.NodeSelectorRequirement{{Key: "kubernetes.io/hostname", Operator: corev1.NodeSelectorOpNotIn, Values: []string{"slow"}}},
+		}}},
+	}}
+	job, _, _ = runner.Build(run(), o)
+	if got := job.Spec.Template.Spec.Affinity; !reflect.DeepEqual(got, o.Affinity) {
+		t.Errorf("affinity = %+v, want the configured %+v", got, o.Affinity)
 	}
 }
 

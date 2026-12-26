@@ -26,7 +26,8 @@
       "properties": {
         "image": { "$ref": "#/definitions/image" },
         "cpu": { "type": ["string", "number"] },
-        "memory": { "type": "string" }
+        "memory": { "type": "string" },
+        "affinity": { "type": "object" }
       }
     },
     "github": {

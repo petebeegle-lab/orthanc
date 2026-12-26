@@ -62,6 +62,39 @@ func TestAgentResourcesDefault(t *testing.T) {
 	}
 }
 
+func TestAgentAffinityIsRead(t *testing.T) {
+	in := strings.Replace(valid, `"cpu": "2",`, `"cpu": "2",
+    "affinity": {"nodeAffinity": {"requiredDuringSchedulingIgnoredDuringExecution": {"nodeSelectorTerms": [
+      {"matchExpressions": [{"key": "kubernetes.io/hostname", "operator": "NotIn", "values": ["slow"]}]}]}}},`, 1)
+	c, err := config.Parse(strings.NewReader(in))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	a := c.Agent.Affinity
+	if a == nil || a.NodeAffinity == nil || a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		t.Fatalf("Affinity = %+v, want the configured node affinity", a)
+	}
+	got := a.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms[0].MatchExpressions[0]
+	if got.Key != "kubernetes.io/hostname" || got.Operator != "NotIn" || len(got.Values) != 1 || got.Values[0] != "slow" {
+		t.Errorf("expression = %+v", got)
+	}
+}
+
+func TestAnEmptyAgentAffinityIsNone(t *testing.T) {
+	for name, in := range map[string]string{
+		"missing": valid,
+		"empty":   strings.Replace(valid, `"cpu": "2",`, `"cpu": "2", "affinity": {},`, 1),
+	} {
+		c, err := config.Parse(strings.NewReader(in))
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", name, err)
+		}
+		if c.Agent.Affinity != nil {
+			t.Errorf("%s: Affinity = %+v, want nil", name, c.Agent.Affinity)
+		}
+	}
+}
+
 func TestPollIntervalDefaultsTo45s(t *testing.T) {
 	c, err := config.Parse(strings.NewReader(strings.Replace(valid, `"pollInterval": "45s",`, "", 1)))
 	if err != nil {
@@ -90,6 +123,7 @@ func TestParseRejects(t *testing.T) {
 		"no agent image":     {`"image": "ghcr.io/petebeegle-lab/orthanc-agent:0.1.0"`, `"image": ""`, "agent.image"},
 		"no claude secret":   {`"claudeTokenSecret": "orthanc-claude-token"`, `"claudeTokenSecret": ""`, "agent.claudeTokenSecret"},
 		"bad cpu":            {`"cpu": "2"`, `"cpu": "lots"`, "agent.cpu"},
+		"misspelt affinity":  {`"cpu": "2"`, `"cpu": "2", "affinity": {"nodeAfinity": {}}`, "nodeAfinity"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

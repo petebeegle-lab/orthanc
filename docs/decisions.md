@@ -128,6 +128,11 @@ account.
   reached.
 - A run is capped at 45 minutes by default, set per lane, and never above 50:
   the cap sits under the one-hour life of an installation token.
+- Which nodes a run may use is the installer's choice, through `agent.affinity`,
+  which orthanc passes to the pod unchanged. The scheduler places a run by its
+  500m CPU request, not by its use or the node's speed. In December 2026 that
+  put run after run on a lab's slowest node, where a cold `go test ./...` took
+  11 minutes instead of under 2, and builds hit the 45-minute cap.
 
 **Why.** Each run gets a fresh workspace, and a crashed agent can't take the
 controller down. An agent misled by text in an issue can change only what

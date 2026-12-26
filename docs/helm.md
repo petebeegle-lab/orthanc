@@ -22,8 +22,27 @@ rejects values of the wrong type.
 | Value | Meaning |
 | --- | --- |
 | `image` | The controller image: `repository`, `tag`, `digest` and `pullPolicy`. The tag defaults to the chart's `appVersion`. A `digest` pins the image. |
-| `agent` | The agent image (`agent.image`, with the same `repository`, `tag` and `digest`), and the limits for the step that runs Claude: `agent.cpu` (default `2`) and `agent.memory` (default `4Gi`). |
+| `agent` | The agent image (`agent.image`, with the same `repository`, `tag` and `digest`), and the limits for the step that runs Claude: `agent.cpu` (default `2`) and `agent.memory` (default `4Gi`). `agent.affinity` chooses which nodes runs may use; see [Choosing nodes for runs](#choosing-nodes-for-runs). |
 | `claude` | `claude.tokenSecret` names the Secret (`name`, and the `key`) that holds the OAuth token from `claude setup-token`. The defaults are `orthanc-claude-token` and `token`. |
+
+## Choosing nodes for runs
+
+The scheduler places a run by the CPU it requests (500m), not by the CPU it uses
+or how fast the node is, so a small, slow node can look like the best fit. If
+your nodes differ in speed, use `agent.affinity` to keep runs off the slow ones:
+
+```yaml
+agent:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - {key: kubernetes.io/hostname, operator: NotIn, values: [slow-node]}
+```
+
+With a `required` rule, a run that no node can take waits, and that wait counts
+against its time limit. A `preferred` rule falls back to the other nodes.
 
 ## Behaviour
 
