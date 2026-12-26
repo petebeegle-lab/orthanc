@@ -1,7 +1,8 @@
 # The agent image: Claude Code, git, and the orthanc-agent steps (prepare,
-# setup, claude, finish). It also carries Go, golangci-lint and ko, because the
-# first repository orthanc works on is orthanc itself; per-repo images come with
-# .github/orthanc.yaml (#12).
+# setup, claude, finish). It also carries what orthanc's own `make check` needs,
+# because the first repository orthanc works on is orthanc itself: Go, gcc and
+# libc6-dev (for `go test -race`), golangci-lint and helm. ko and python3 come
+# along too. Other repositories can use their own image, built FROM this one.
 
 FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS tools
 # Only the pinned base and versions feed this stage, so source changes never
@@ -25,6 +26,25 @@ RUN set -eu; \
     sha256sum --check --ignore-missing checksums.txt; \
     tar -xzf "$name.tar.gz" -C /out ko
 
+FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS helm
+# Like tools, this stage has no source inputs. The checksums are pinned here, so
+# a version bump changes them too.
+ARG TARGETARCH
+ARG HELM_VERSION=v4.3.3
+ARG HELM_SHA256_amd64=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
+ARG HELM_SHA256_arm64=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) sum="$HELM_SHA256_amd64" ;; \
+      arm64) sum="$HELM_SHA256_arm64" ;; \
+      *) echo "no helm checksum is pinned for '$TARGETARCH'" >&2; exit 1 ;; \
+    esac; \
+    mkdir -p /out /tmp/helm; \
+    cd /tmp/helm; \
+    curl -fsSL --retry 3 -o helm.tar.gz "https://get.helm.sh/helm-${HELM_VERSION}-linux-${TARGETARCH}.tar.gz"; \
+    echo "$sum  helm.tar.gz" | sha256sum --check -; \
+    tar -xzf helm.tar.gz -C /out --strip-components=1 "linux-${TARGETARCH}/helm"
+
 FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -42,14 +62,15 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG CLAUDE_CODE_VERSION=2.1.353
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git jq make \
+ && apt-get install -y --no-install-recommends ca-certificates curl gcc git jq libc6-dev make python3 \
  && rm -rf /var/lib/apt/lists/* \
  && npm install --global "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
  && npm cache clean --force
 COPY --from=build /usr/local/go /usr/local/go
 COPY --from=tools /out/ /usr/local/bin/
-# Fails the build if either binary can't run here, and logs the versions.
-RUN golangci-lint version && ko version
+COPY --from=helm /out/ /usr/local/bin/
+# Fails the build if any of these can't run here, and logs the versions.
+RUN golangci-lint version && ko version && helm version
 COPY --from=build /out/ /usr/local/bin/
 COPY build/agent/setup.sh /usr/local/lib/orthanc/setup.sh
 ENV PATH=/usr/local/go/bin:$PATH \
