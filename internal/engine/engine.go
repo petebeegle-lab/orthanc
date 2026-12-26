@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -487,11 +488,14 @@ type planMarker struct {
 	Run string `json:"run"`
 }
 
+// planMarkerOpen is how the marker on a plan comment starts.
+const planMarkerOpen = "<!-- orthanc:plan "
+
 // planComment returns orthanc's current plan comment and its marker. The marker
 // is the comment's last: the plan above it can quote one.
 func (e *Engine) planComment(comments []gh.Comment) (gh.Comment, planMarker, bool) {
 	for _, c := range slices.Backward(comments) {
-		i := strings.LastIndex(c.Body, "<!-- orthanc:plan ")
+		i := strings.LastIndex(c.Body, planMarkerOpen)
 		if i < 0 || !e.isSelf(c.Author) {
 			continue
 		}
@@ -503,14 +507,21 @@ func (e *Engine) planComment(comments []gh.Comment) (gh.Comment, planMarker, boo
 	return gh.Comment{}, planMarker{}, false
 }
 
-// plan returns orthanc's current plan, without its comment's markers and footer.
+// plan returns orthanc's current plan, without what upsertPlan put around it.
+// The plan can hold any text, so each part is removed only from where orthanc
+// put it. Text that a person's edit makes doubtful is kept: an extra line does
+// a run no harm, and a missing one does.
 func (e *Engine) plan(comments []gh.Comment) (string, bool) {
 	c, _, ok := e.planComment(comments)
 	if !ok {
 		return "", false
 	}
-	body, _, _ := strings.Cut(marker.Strip(c.Body), planFooter)
+	i := strings.LastIndex(c.Body, planMarkerOpen)
+	_, below, _ := strings.Cut(c.Body[i:], "-->")
+	// GitHub's web editor can save a comment with CRLF line endings.
+	body := strings.ReplaceAll(c.Body[:i]+below, "\r\n", "\n")
 	body = strings.TrimSpace(body)
+	body = strings.TrimSpace(planFooterAtEnd.ReplaceAllLiteralString(body, ""))
 	body = strings.TrimPrefix(body, planHeader)
 	body = strings.TrimPrefix(body, legacyPlanHeader)
 	return strings.TrimSpace(body), true
@@ -572,8 +583,18 @@ const (
 	// on the agent's own. legacyPlanHeader is what older comments start with.
 	planHeader       = "**Plan** from the planning run:"
 	legacyPlanHeader = "## Plan"
-	planFooter       = "\n---\n"
+
+	// planFooter opens the footer below the plan. planFooterAtEnd reads it back
+	// from comments already posted, so if this wording or logsLink's changes, it
+	// must still match the old one.
+	planFooter = "\n---\nTo change it, comment"
 )
+
+// planFooterAtEnd matches the footer, with or without a logs link, where it
+// ends the text. A plan can hold a --- line or quote the footer; neither is
+// followed by the end of the comment.
+var planFooterAtEnd = regexp.MustCompile(regexp.QuoteMeta(planFooter) +
+	`[^\n]*(\n+(\[Logs\]\(\S*\)|Logs: Job [^\n]*))?$`)
 
 func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind PostKind) error {
 	repo, n := c.Issue.Repo, c.Issue.Number
@@ -640,8 +661,8 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 
 // failureReason says why run failed, for a comment. The reason can carry text
 // the agent wrote, so it cannot open an HTML comment: one there would be read
-// as orthanc's own marker. Escaping, unlike marker.Strip, leaves nothing that a
-// nested marker could reassemble into.
+// as orthanc's own marker. Escaping, unlike removing markers, leaves
+// nothing that a nested marker could reassemble into.
 func (e *Engine) failureReason(run *runner.State) string {
 	return escapeMarkers(e.rawFailureReason(run))
 }
@@ -717,7 +738,7 @@ func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body s
 }
 
 func (e *Engine) upsertPlan(ctx context.Context, repo string, n int, run *runner.State, plan string) error {
-	body := fmt.Sprintf("%s\n\n%s\n%sTo change it, comment and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n%s\n\n%s",
+	body := fmt.Sprintf("%s\n\n%s\n%s and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n%s\n\n%s",
 		planHeader, plan, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID}))
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {

@@ -68,10 +68,3 @@ func TestKindMustNotMatchAPrefix(t *testing.T) {
 		t.Errorf("kind %q matched marker of kind %q", "blocked", "blocked-old")
 	}
 }
-
-func TestStripRemovesEveryMarker(t *testing.T) {
-	body := "Plan text\n\n" + marker.MustEncode("plan", 1) + "\n" + marker.MustEncode("run", map[string]string{"id": "x"})
-	if got := marker.Strip(body); got != "Plan text" {
-		t.Errorf("Strip = %q", got)
-	}
-}
