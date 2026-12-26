@@ -33,6 +33,7 @@ rejects values of the wrong type.
 | `maxConcurrentRuns` | `2` | The most agent Jobs active at once, across every board. |
 | `usageLimitBackoff` | `30m` | How long a usage-limited run waits when Claude gave no reset time. |
 | `logsURL` | empty | A template for the logs link put in every comment and pull request body. See [Configuration](configuration.md). |
+| `labContext` | empty | The `owner/name` of the lab's shared context repository. Every run is given a read-only copy of its files. Empty turns this off. See [Configuration](configuration.md). |
 | `logLevel` | `info` | The controller's log level: `debug`, `info`, `warn` or `error`. |
 
 ## Deployment

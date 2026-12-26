@@ -260,7 +260,7 @@ copying or restating them.
   with conditional requests. Built-in defaults apply when the file or a prompt
   is missing.
 - A run's settings are fixed when it launches, and the commit they came from
-  is the Job's `orthanc.dev/config-sha` annotation. A repo prompt is appended
+  is the Job's `orthanc.dev/config-sha` annotation (and the lab context's, `orthanc.dev/context-sha`). A repo prompt is appended
   to the built-in one, never replacing it, so the result-file contract stays
   with orthanc.
 - `agentImage` replaces only the `setup` and `claude` containers. `prepare` and `finish`
@@ -274,6 +274,45 @@ copying or restating them.
 its own instructions in its own pull request.
 
 **Rules out.** Per-branch or per-PR config.
+
+## Runs get the lab's shared context
+
+- When the `labContext` value names a repository, the controller reads it at
+  launch, from its default branch, through the same installation client the
+  board uses, and gives the run a read-only copy: the root Markdown files at
+  `/context/lab/`, the target repo's own directory at `/context/lab/<repo>/`,
+  and `skills/` at `~/.claude/skills`. Everything else is left out: other
+  repos' directories, symlinks and submodules. With the value empty, the Job
+  is built as it was.
+- The files travel in the run's ConfigMap, under generated keys, and are
+  mounted only in the `claude` container. `lab/` is a subdirectory of the one
+  `/context` volume, and `skills/` is a second, read-only volume over the same
+  ConfigMap, with an `emptyDir` at `~/.claude` so Claude Code can still write
+  its own state there. `prepare` and `finish` get neither. No token goes into
+  the pod.
+- The tree is read once per commit, and the total is checked against a
+  256 KiB budget from the tree's sizes before any file is fetched. If the
+  repository can't be read or is over budget, launches in that repo wait, as
+  they do for an invalid repo config, and the next poll tries again. The error
+  is logged once. Logs never carry file contents.
+- The commit the files were read at is the Job's `orthanc.dev/context-sha`
+  annotation.
+- When `lab/AGENTS.md` exists, the built-in prompts tell the agent to read it
+  first, and to restate what it needs in plans, commits and pull requests
+  without quoting or linking to it.
+
+**Why.** The files come from the context repo's default branch for the same
+reason config does: a run can't rewrite its own instructions. They come
+through the ConfigMap because the agent holds no GitHub token and shouldn't
+start to. Only `claude` gets them because nothing else needs them, and
+`finish` holds the push token. The context repo is private and orthanc's
+repos may be public, so the prompts ask the agent to keep what it learns out
+of anything that lands in them. The budget keeps room under the ConfigMap's
+1 MiB limit for the issue and the diff, and a missing context fails loudly
+instead of starting a run without it unnoticed.
+
+**Rules out.** Fetching the context inside the pod, and reading it from an
+agent's branch.
 
 ## One repository per board, with values keyed by board
 

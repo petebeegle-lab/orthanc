@@ -21,6 +21,7 @@ hand. An unknown key is an error, so a misspelt key fails at start.
 | `boards` | none (required) | The boards to watch. See below. |
 | `agent` | none (required) | How agent Jobs run. See below. |
 | `logsURL` | empty | A template for the link to a run's logs in failure comments. See below. |
+| `labContext` | empty | A repository, as `owner/name`, whose files every run is given. Empty turns it off. See below. |
 
 ## `boards`
 
@@ -42,6 +43,26 @@ A list. Each entry is one Projects board.
 | `agent.claudeTokenKey` | `token` | The key in that Secret. |
 | `agent.cpu` | `2` | The CPU limit for the step that runs Claude. |
 | `agent.memory` | `4Gi` | The memory limit for that step. The memory request equals it. |
+
+## `labContext`
+
+The lab's shared context repository, such as `petebeegle-lab/context`. At launch
+orthanc reads its default branch through the App, so the App must be able to
+read it, and gives the run a read-only copy:
+
+- the Markdown files at the root go to `/context/lab/`;
+- the directory named after the target repo (the match ignores case) goes to
+  `/context/lab/<repo>/`;
+- `skills/` goes to `~/.claude/skills`, where Claude Code loads user skills.
+
+Other repositories' directories are left out. Only the `claude` step sees the
+files. They are at most 256 KiB in all; over that, or if the repository cannot
+be read, no run starts in that repository until it can, and the cards wait in
+their lane. The commit the files were read at is the Job's
+`orthanc.dev/context-sha` annotation. When `/context/lab/AGENTS.md` exists, the
+built-in planning and building prompts tell the agent to read it first, and to
+restate what it needs rather than quote it, since the context repository is
+private and the target repository may be public.
 
 ## `logsURL`
 

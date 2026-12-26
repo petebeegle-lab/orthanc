@@ -6,6 +6,7 @@
   "properties": {
     "image": { "$ref": "#/definitions/image" },
     "logsURL": { "type": "string" },
+    "labContext": { "type": "string", "pattern": "^([^/ ]+/[^/ ]+)?$" },
     "metrics": {
       "type": "object",
       "additionalProperties": false,
