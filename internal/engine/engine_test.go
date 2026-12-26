@@ -35,6 +35,13 @@ type fakeGitHub struct {
 	prs      map[string]*gh.PR // by head branch
 	created  []gh.NewPR
 	reads    int // calls to Comments
+
+	// What the open pull request holds; see prcontext_test.go.
+	reviews     []gh.Review
+	reviewsErr  error
+	inline      []gh.ReviewComment
+	diff        string
+	diffRefused bool
 }
 
 func newFakeGitHub() *fakeGitHub {

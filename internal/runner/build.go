@@ -83,8 +83,9 @@ type Run struct {
 	// ConfigSHA is the commit the repo's settings were read at, recorded on the
 	// Job.
 	ConfigSHA string
-	// Context holds extra files for /context, beside prompt.md: the issue,
-	// comments, plan, PR diff and review threads.
+	// Context holds extra files for /context, beside prompt.md: the issue
+	// with its comments and the plan, and for a Building run whose branch has an
+	// open pull request, that PR's discussion and diff.
 	Context map[string]string
 	// LabSHA is the commit of the lab context repo the Lab files were read at,
 	// recorded on the Job.

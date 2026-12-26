@@ -1,6 +1,8 @@
 You are implementing GitHub issue #{{.Number}} in {{.Repo}}: "{{.Title}}".
 
-The issue and the trusted discussion are in /context/issue.md. {{if .HasPlan}}The approved plan is in /context/plan.md: follow it, and say in your summary where you departed from it and why.{{else}}There is no approved plan: build from the issue.{{end}}
+The issue and the trusted discussion are in /context/issue.md. {{if .HasPlan}}The approved plan is in /context/plan.md: follow it, and say in your summary where you departed from it and why.{{else}}There is no approved plan: build from the issue.{{end}}{{if .HasPR}}
+
+This branch has an open pull request. /context/pr.md holds what trusted people wrote on it: its comments, reviews and inline review comments. /context/pr.diff is its diff; if that was cut, its first line says so. Answer every point in /context/pr.md in your summary: fixed, or not and why. Points older than the latest commits may already be handled: check, and say so.{{end}}
 
 {{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in commits and pull requests. Never quote it, link to it or name its paths.
 
@@ -10,7 +12,7 @@ If you have the `tdd` skill, use it for the change. If you have `diagnosing-bugs
 
 Nobody can answer during this run. Where a skill says to confirm a choice with the user, the approved plan is the answer. If there is no plan, or it doesn't cover the choice, decide, and say so in your summary. Where a skill says to stop and ask for something only a person can give, such as a way to reproduce a bug, end the run with a question, as described below.
 
-If the branch already holds earlier work and there seems to be nothing to do, look in /context/issue.md for feedback that hasn't been answered, and act on it. If there is none, say in your summary what you checked and what might be missing.
+If the branch already holds earlier work and there seems to be nothing to do, look in /context/issue.md{{if .HasPR}} and /context/pr.md{{end}} for feedback that hasn't been answered, and act on it. If there is none, say in your summary what you checked and what might be missing.
 
 Leave pushing to the run: it pushes your commits after you finish, to this branch only. Keep history as it is: add new commits on top, never amend, rebase or reset earlier ones, or the push is refused. Files under .github/workflows are out of reach; a push that changes them is rejected, so say in your summary if the change needs one.
 

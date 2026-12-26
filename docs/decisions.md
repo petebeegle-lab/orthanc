@@ -87,8 +87,9 @@ account.
   behind a default-deny egress policy. The policy allows only DNS, GitHub,
   `api.anthropic.com`, the Go module proxy and GHCR.
 - The Job's pod runs its steps in order, and only the last one holds a token:
-  1. Clone the repository and write the context: the issue, its comments, the
-     plan, the PR diff and the review threads.
+  1. Clone the repository and write the context: the issue, its comments and
+     the plan. A Building run whose branch has an open pull request also gets
+     that PR's discussion and diff.
   2. Set up. Run the image's setup script, which warms the repo's
      dependencies. It holds no token.
   3. Run Claude. The agent edits, commits, and writes a result file: a
@@ -242,10 +243,26 @@ needs only a different secret.
 ## Every run starts a fresh session
 
 - Feedback on a plan or PR starts a new Claude session. The context is rebuilt
-  from GitHub: the issue, the plan comment, the PR diff and the review threads.
+  from GitHub: the issue, its comments and the plan comment.
+- A Building run whose branch has an open pull request also gets
+  `/context/pr.md` and `/context/pr.diff`. The first holds the PR's comments,
+  reviews and inline review comments, resolved threads included. The PR's
+  description is left out, because orthanc wrote it.
+- Only allowlisted authors' text goes into the context, and orthanc's own
+  comments never do, even if the App is on the allowlist. The plan is the one
+  exception, and it has its own file.
+- The diff is at most 256 KiB, and less when the rest of the context leaves
+  less room under the 900 KiB limit for the whole. A cut diff says so on its
+  first line and gives the `git diff` command for all of it, which works in the
+  clone without a token. So does the file for a diff GitHub finds too large to
+  serve. Only the diff is ever cut: a discussion that is over the limit by
+  itself stops the launch with an error in the log.
+- If GitHub can't return the PR's discussion or diff, the run doesn't start,
+  and the next poll tries again.
 
 **Why.** It keeps GitHub as the only memory. Context stays bounded instead of
-growing with every round.
+growing with every round. A run that starts without the review finds nothing
+to do and blocks the card, so a missing review must not pass unnoticed.
 
 **Rules out.** `--resume` and storing transcripts on a volume.
 

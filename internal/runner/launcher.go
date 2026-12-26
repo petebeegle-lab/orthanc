@@ -22,8 +22,9 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 )
 
-// maxContext keeps the context ConfigMap under Kubernetes' 1 MiB object limit.
-const maxContext = 900 << 10
+// MaxContext is the most bytes a run's prompt and context files may hold. It
+// keeps their ConfigMap under Kubernetes' 1 MiB object limit.
+const MaxContext = 900 << 10
 
 // ErrNoRun means no Job exists for the run.
 var ErrNoRun = errors.New("no such run")
@@ -102,8 +103,8 @@ func (l *Launcher) Launch(ctx context.Context, r Run) (Run, error) {
 	for _, v := range cm.BinaryData {
 		size += len(v)
 	}
-	if size > maxContext {
-		return r, fmt.Errorf("the run's context is %d bytes, over the %d-byte limit; trim the diff or comments", size, maxContext)
+	if size > MaxContext {
+		return r, fmt.Errorf("the run's context is %d bytes, over the %d-byte limit; trim the comments on the issue or its pull request", size, MaxContext)
 	}
 
 	token, _, err := l.Tokens.RepoToken(ctx, r.Repo)
