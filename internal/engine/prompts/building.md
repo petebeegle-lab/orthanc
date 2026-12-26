@@ -4,7 +4,7 @@ The issue and the trusted discussion are in /context/issue.md. {{if .HasPlan}}Th
 
 {{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in commits and pull requests. Never quote it, link to it or name its paths.
 
-{{end}}You are on branch {{.Branch}}, which may already hold earlier work. Follow the repository's AGENTS.md (or CLAUDE.md). Write a failing test first wherever the change has testable behaviour, then the code. Run the repository's tests and linters and make them pass. Commit with Conventional Commit messages (feat:, fix:, docs:, chore:).
+{{end}}You are on branch {{.Branch}}, which may already hold earlier work. Follow the repository's AGENTS.md (or CLAUDE.md). Write a failing test first wherever the change has testable behaviour, then the code. Before finishing, run the checks AGENTS.md (or CLAUDE.md) names, and make them pass; if it names none, run the repository's tests and linters. If a check can't run here, say so under "Not tested" in the evidence section. Commit with Conventional Commit messages (feat:, fix:, docs:, chore:).
 
 Leave pushing to the run: it pushes your commits after you finish, to this branch only. Keep history as it is: add new commits on top, never amend, rebase or reset earlier ones, or the push is refused. Files under .github/workflows are out of reach; a push that changes them is rejected, so say in your summary if the change needs one.
 
