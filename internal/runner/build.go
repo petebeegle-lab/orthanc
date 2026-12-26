@@ -29,6 +29,11 @@ const DefaultDeadline = 45 * time.Minute
 // MaxDeadline caps any run below the one-hour life of its push token.
 const MaxDeadline = 50 * time.Minute
 
+// FinishMargin is how long before the Job's deadline the claude step stops
+// Claude, so that finish has time to push what is committed. A run with a very
+// short limit gives finish half of it instead.
+const FinishMargin = 3 * time.Minute
+
 // Labels on every object of a run.
 const (
 	LabelManagedBy   = "app.kubernetes.io/managed-by"
@@ -76,6 +81,9 @@ type Run struct {
 	// Deadline is the run's time limit; zero means the Options' deadline.
 	// Anything above MaxDeadline is clamped to it.
 	Deadline time.Duration
+	// Launched is when the run was launched; Launch sets it. The claude step's
+	// stop time counts from it, and without it Claude isn't stopped early.
+	Launched time.Time
 	Prompt   string
 	// ClaudeImage replaces Options.Image for the setup and claude steps only;
 	// empty means no replacement. prepare and finish always use Options.Image, so a repo's
@@ -218,6 +226,12 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		// Only the API is on the egress allowlist: no telemetry or error reports.
 		corev1.EnvVar{Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"},
 		claudeToken)
+	if !r.Launched.IsZero() {
+		// A time, not a duration: the steps before claude, and the wait for a
+		// node, use up the Job's deadline too.
+		stop := r.Launched.Add(deadline - min(FinishMargin, deadline/2))
+		claudeEnv = append(claudeEnv, corev1.EnvVar{Name: agentrun.EnvStopAt, Value: stop.UTC().Format(time.RFC3339)})
+	}
 	claudeMounts := []corev1.VolumeMount{workspace,
 		{Name: volContext, MountPath: agentrun.ContextDir, ReadOnly: true},
 		{Name: volHome, MountPath: "/home/agent"}}

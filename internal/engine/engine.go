@@ -516,12 +516,12 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			smaller = "comment with what to leave out and drag it to **Planning** for a smaller plan. To run it again as it is, drag it back to **Building**."
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"The %s run timed out after %s. It isn't retried, because another run would get the same time limit.\n\nThe card is probably too big for one run. Split it into smaller cards, or %s\n\n%s",
-			strings.ToLower(string(run.Lane)), e.timeLimit(run), smaller, e.logsLink(run)))
+			"The %s run timed out after %s. It isn't retried, because another run would get the same time limit.%s\n\nThe card is probably too big for one run. Split it into smaller cards, or %s\n\n%s",
+			strings.ToLower(string(run.Lane)), e.timeLimit(run), prefixed("\n\n", savedWork(c, run)), smaller, e.logsLink(run)))
 	case PostLate:
 		what := body
 		if what == "" {
-			what = "It failed: " + e.failureReason(run)
+			what = "It failed: " + e.failureReason(run) + prefixed(" ", savedWork(c, run))
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
@@ -541,7 +541,44 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 // as orthanc's own marker. Escaping, unlike marker.Strip, leaves nothing that a
 // nested marker could reassemble into.
 func (e *Engine) failureReason(run *runner.State) string {
-	return strings.ReplaceAll(e.rawFailureReason(run), "<!--", "&lt;!--")
+	return escapeMarkers(e.rawFailureReason(run))
+}
+
+func escapeMarkers(s string) string { return strings.ReplaceAll(s, "<!--", "&lt;!--") }
+
+// savedWork says, for a comment, what became of a timed-out Building run's
+// work. It is empty for any other run: Planning never pushes. Like
+// failureReason, it can carry text the agent wrote, so that is escaped.
+func savedWork(c gh.Card, run *runner.State) string {
+	if !run.TimedOut || run.Lane != lane.Building {
+		return ""
+	}
+	o := run.Outcome
+	if o == nil {
+		return "It never reported back, so any commits it made may not have been pushed."
+	}
+	var said string
+	switch {
+	case o.Error != "":
+		said = "Its commits were not pushed: " + strings.TrimSuffix(escapeMarkers(o.Error), ".") + "."
+	case o.Pushed:
+		branch := branchOf(c, run)
+		said = fmt.Sprintf("The branch [`%s`](https://github.com/%s/tree/%s) holds its unfinished work.", branch, c.Issue.Repo, branch)
+	default:
+		said = "It committed nothing new, so nothing was pushed."
+	}
+	if o.Uncommitted {
+		said += " Uncommitted changes were dropped."
+	}
+	return said
+}
+
+// prefixed is s after prefix, or "" when s is empty.
+func prefixed(prefix, s string) string {
+	if s == "" {
+		return ""
+	}
+	return prefix + s
 }
 
 func (e *Engine) rawFailureReason(run *runner.State) string {

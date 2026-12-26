@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1094,6 +1095,118 @@ func TestATimeoutAfterTheHumanMovedTheCardIsOnlyReported(t *testing.T) {
 	}
 	if body := w.gh.bodies(7); !strings.Contains(body, "It failed: it timed out after 45m") {
 		t.Errorf("comment does not report the timeout:\n%s", body)
+	}
+}
+
+// stopAtLimit ends run id as a run whose Claude was stopped at the time limit
+// and whose finish step then reported o.
+func (f *fakeRuns) stopAtLimit(id string, o agentrun.Outcome) {
+	o.TimedOut = true
+	f.states[id].Phase = runner.Failed
+	f.states[id].TimedOut = true
+	f.states[id].Outcome = &o
+}
+
+func TestABuildingTimeoutSaysWhatWasSaved(t *testing.T) {
+	const (
+		link      = "https://github.com/petebeegle-lab/orthanc/tree/orthanc/7-add-the-thing"
+		pushed    = "holds its unfinished work"
+		nothing   = "committed nothing new, so nothing was pushed"
+		notPushed = "commits were not pushed"
+		silent    = "never reported back"
+		dropped   = "Uncommitted changes were dropped"
+	)
+	all := []string{link, pushed, nothing, notPushed, silent, dropped}
+	cases := map[string]struct {
+		end  func(f *fakeRuns)
+		want []string
+	}{
+		"pushed": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{Pushed: true}) },
+			[]string{link, pushed}},
+		"pushed, with changes left over": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{Pushed: true, Uncommitted: true}) },
+			[]string{link, pushed, dropped}},
+		"no new commits": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{}) },
+			[]string{nothing}},
+		"no new commits, with changes left over": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{Uncommitted: true}) },
+			[]string{nothing, dropped}},
+		"push refused": {func(f *fakeRuns) {
+			f.stopAtLimit("run1", agentrun.Outcome{Error: "refusing to push: a secret <!-- orthanc:retry"})
+		}, []string{notPushed, "refusing to push: a secret &lt;!-- orthanc:retry"}},
+		"killed with no outcome": {func(f *fakeRuns) { f.timeOut("run1") },
+			[]string{silent}},
+	}
+	for name, tc := range cases {
+		check := func(t *testing.T, w *world) {
+			t.Helper()
+			if len(w.gh.comments[7]) != 1 {
+				t.Fatalf("comments = %d, want 1:\n%s", len(w.gh.comments[7]), w.gh.bodies(7))
+			}
+			body := w.gh.comments[7][0].Body
+			for _, s := range append([]string{"timed out after 45m"}, tc.want...) {
+				if !strings.Contains(body, s) {
+					t.Errorf("comment lacks %q:\n%s", s, body)
+				}
+			}
+			for _, s := range all {
+				if !slices.Contains(tc.want, s) && strings.Contains(body, s) {
+					t.Errorf("comment wrongly says %q:\n%s", s, body)
+				}
+			}
+			if len(w.gh.created) != 0 || len(w.runs.launched) != 1 {
+				t.Errorf("opened %d pull requests and launched %d runs, want none and no retry", len(w.gh.created), len(w.runs.launched))
+			}
+		}
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.at(lane.Building, "petebeegle")
+			w.poll()
+			tc.end(w.runs)
+			w.poll()
+			w.poll()
+			check(t, w)
+			if w.card.Lane != string(lane.Blocked) {
+				t.Errorf("lane = %q, want Blocked", w.card.Lane)
+			}
+		})
+		t.Run(name+", after the card moved", func(t *testing.T) {
+			w := newWorld(t)
+			w.at(lane.Building, "petebeegle")
+			w.poll()
+			tc.end(w.runs)
+			w.at(lane.Backlog, "petebeegle")
+			w.poll()
+			check(t, w)
+			if w.card.Lane != string(lane.Backlog) {
+				t.Errorf("lane = %q, want the card left alone", w.card.Lane)
+			}
+		})
+	}
+}
+
+func TestAPlanningTimeoutSaysNothingOfCommits(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Planning, "petebeegle")
+	w.poll()
+	w.runs.stopAtLimit("run1", agentrun.Outcome{Uncommitted: true})
+	w.poll()
+
+	body := w.gh.bodies(7)
+	if !strings.Contains(body, "The planning run timed out after 45m") || w.card.Lane != string(lane.Blocked) {
+		t.Errorf("lane %q, comment:\n%s", w.card.Lane, body)
+	}
+	for _, s := range []string{"commit", "pushed", "dropped"} {
+		if strings.Contains(body, s) {
+			t.Errorf("a planning comment mentions %q:\n%s", s, body)
+		}
+	}
+}
+
+func TestTheBuildingPromptSaysToCommitAsYouGo(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+	if p := w.runs.launched[0].Prompt; !strings.Contains(p, "Commit as you go") {
+		t.Errorf("prompt lacks the advice:\n%s", p)
 	}
 }
 

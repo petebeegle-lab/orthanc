@@ -130,6 +130,19 @@ account.
   reached.
 - A run is capped at 45 minutes by default, set per lane, and never above 50:
   the cap sits under the one-hour life of an installation token.
+- The time limit is the Job's deadline, and it covers every step. Claude is
+  stopped 3 minutes before it (`FinishMargin`), so that the push step always has
+  time to push what is committed. Under a 6-minute limit, the push step gets
+  half. The controller passes the claude step a clock time, counted from the
+  launch, and not a duration, because scheduling, image pulls, cloning and setup
+  use up the same deadline.
+- At that time the claude step sends Claude SIGTERM, kills it 10 seconds later
+  if it is still running, records the timeout and exits 0, so that the push step
+  runs. The push step then ignores any result file and pushes the commits under
+  the same checks as ever. Changes that aren't committed are dropped.
+- The claude step looks for those changes with `git status`. The push step must
+  not: `git status` runs commands named in the clone's git config, which the
+  agent can write.
 - Which nodes a run may use is the installer's choice, through `agent.affinity`,
   which orthanc passes to the pod unchanged. The scheduler places a run by its
   500m CPU request, not by its use or the node's speed. In December 2026 that
@@ -204,9 +217,15 @@ comment on each waiting card, which would add GitHub writes on every poll.
 - A run that times out moves its card straight to **Blocked**, whether or not an
   earlier failure was retried. The comment gives the time limit and suggests
   splitting the card. It carries no `retry` marker.
-- A run timed out when its Job failed with the reason `DeadlineExceeded`. That
-  is read from the Job's condition, never searched for in the failure text,
-  which the agent can write.
+- A run timed out when its outcome says `timedOut`, because Claude was stopped
+  ahead of the deadline, or when its Job failed with the reason
+  `DeadlineExceeded`, because another step hung or a repo's own image has an
+  older claude step that doesn't stop early. Both are read from their own
+  field, never searched for in the failure text, which the agent can write.
+- A Building run that times out leaves its commits on the card's branch, but
+  opens no pull request. The comment says whether the branch holds unfinished
+  work, with a link, or why it doesn't, and whether uncommitted changes were
+  dropped.
 - A run that fails after the card has moved is reported as a comment and
   isn't retried, since the human's move wins.
 - Timeouts are set per lane. The default is 45 minutes and the cap is 50,
@@ -217,11 +236,12 @@ absorbs those without a human. A second failure in a row is more likely to
 need a person, and retrying again would burn subscription quota on a run that
 keeps failing. Keeping the count in a comment keeps GitHub the only state.
 
-A timeout isn't transient. The retry gets the same time limit and knows nothing
-of the first run, so it usually repeats the work and times out too. The fix is
-a smaller card, and choosing how to split it needs a person. The cost is that a
-run that was only unlucky, on a slow node for example, waits for someone to
-drag it back.
+A timeout isn't transient. The retry gets the same time limit. A Building retry
+would start from the pushed commits, but without knowing why the first run ran
+out of time, and a Planning retry would start from nothing, so either is likely
+to time out too. The fix is a smaller card, and choosing how to split it needs a
+person. The cost is that a run that was only unlucky, on a slow node for
+example, waits for someone to drag it back.
 
 **Rules out.** Unlimited retries, retrying questions, empty builds and
 timeouts, and a retry counter held in the controller's memory.

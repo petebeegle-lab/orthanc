@@ -24,7 +24,7 @@ Unknown fields are errors, so a typo is caught rather than ignored.
 |---|---|---|
 | `lanes.planning`, `lanes.building` | Settings for that agent lane. Other lane names are errors: lanes belong to the board, not the repo. | none |
 | `model` | Passed to `claude --model`. An alias (`opus`, `sonnet`) or a full model ID. Letters, digits and `. _ [ ] -` only, starting with a letter or digit. A typo is not caught here; the run fails. | Both lanes: `claude-opus-5-6`, at medium effort. |
-| `timeout` | The run's time limit, a Go duration such as `30m`. Must be positive. Values above 50 minutes are clamped to 50 minutes, below the one-hour life of the push token. | 45 minutes |
+| `timeout` | The run's time limit, a Go duration such as `30m`. Must be positive. Values above 50 minutes are clamped to 50 minutes, below the one-hour life of the push token. Claude is stopped 3 minutes before the limit, or halfway through a limit under 6 minutes, so that its commits can still be pushed. | 45 minutes |
 | `prompt` | A file in the repo, relative to its root, with no `..`. At most 256 KiB, as is `orthanc.yaml` itself. | none |
 | `agentImage` | An image for the `setup` and `claude` steps, pinned by digest (`name@sha256:<64 hex digits>`). It must be built `FROM` orthanc's agent image; orthanc can't check that. That base has Go, `gcc` and `libc6-dev`, Node and npm, `python3`, `git`, `make`, `curl`, `jq`, `helm`, `golangci-lint` and `ko`. | orthanc's agent image |
 
