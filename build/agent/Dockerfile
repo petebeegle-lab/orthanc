@@ -27,10 +27,6 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 
 FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 ARG CLAUDE_CODE_VERSION=2.1.353
-# mattpocock/skills, pinned: the skills enter the agent's context, so a bump is a
-# reviewed change. Raise both together: the checksum is of the codeload tarball.
-ARG POCOCK_SKILLS_REF=688f28b1fffc493a91d0d92f4a41ec1a8a853194
-ARG POCOCK_SKILLS_SHA256=2b40de07b0385c6eca079239d360d7787b3f6fb47a0e4cdfc53631b2065dbc4a
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl git jq make \
  && rm -rf /var/lib/apt/lists/* \
@@ -40,9 +36,7 @@ COPY --from=build /usr/local/go /usr/local/go
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=build /out/ /usr/local/bin/
 COPY build/agent/setup.sh /usr/local/lib/orthanc/setup.sh
-ENV POCOCK_SKILLS_REF=${POCOCK_SKILLS_REF} \
-    POCOCK_SKILLS_SHA256=${POCOCK_SKILLS_SHA256} \
-    PATH=/usr/local/go/bin:$PATH \
+ENV PATH=/usr/local/go/bin:$PATH \
     DISABLE_AUTOUPDATER=1
 LABEL org.opencontainers.image.source=https://github.com/petebeegle-lab/orthanc
 # uid 1000 is the image's "node" user; the Job runs as it.

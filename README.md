@@ -43,7 +43,5 @@ is not.
 
 Each run's Job runs `setup` between cloning and Claude. It runs
 `/usr/local/lib/orthanc/setup.sh` from the agent image with no tokens: it
-installs [mattpocock/skills](https://github.com/mattpocock/skills) (pinned in
-`build/agent/Dockerfile`) as Claude Code user skills and runs `go mod download`
-when the repo has a `go.mod`. A repo's own image built `FROM orthanc-agent`
-overrides the script by replacing that file.
+runs `go mod download` when the repo has a `go.mod`. A repo's own image built
+`FROM orthanc-agent` overrides the script by replacing that file.

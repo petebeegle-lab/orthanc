@@ -83,8 +83,8 @@ account.
 - The Job's pod runs its steps in order, and only the last one holds a token:
   1. Clone the repository and write the context: the issue, its comments, the
      plan, the PR diff and the review threads.
-  2. Set up. Run the image's setup script, which installs the shared skills
-     into Claude's home and warms the repo's dependencies. It holds no token.
+  2. Set up. Run the image's setup script, which warms the repo's
+     dependencies. It holds no token.
   3. Run Claude. The agent edits, commits, and writes a result file: a
      summary, a plan or a question. It never holds a GitHub token.
   4. Push. This container alone gets an installation token for that one
@@ -376,26 +376,22 @@ anything.
 
 **Rules out.** Persisting metrics, and a metrics library for two metric types.
 
-## A setup step installs shared skills and dependencies
+## A setup step downloads dependencies
 
 - Between clone and Claude, a `setup` step runs
   `/usr/local/lib/orthanc/setup.sh`. It is baked into the agent image, holds
   no token, and shares Claude's `/home/agent`, so what it installs is there
   when Claude starts. A repo's own image built `FROM` the agent image can
   replace or extend the script.
-- The default script downloads `mattpocock/skills` at a pinned commit from
-  `codeload.github.com`, checks its sha256, and installs the stable skills
-  (not `in-progress`) as Claude Code user skills. If the repo has a `go.mod`,
-  it runs `go mod download`. The commit and checksum are build args in
-  `build/agent/Dockerfile`.
-- The download happens on every run. A failure fails the step and the run, and
-  the existing retry rule applies.
+- The default script runs `go mod download` if the repo has a `go.mod`.
+- It runs on every run. A failure fails the step and the run, and the
+  existing retry rule applies.
 
-**Why.** Every run gets the skills and a warm module cache without each repo
-vendoring them. The skills enter the agent's context as instructions, so the
-version is fixed: an unpinned fetch would let anyone who can change that
-repository steer every run. A bump is a reviewed change.
+**Why.** Every run gets a warm module cache without each repo doing it.
+Shared skills do not come from this step: they come from the context repo
+(#59), so there is one source for them.
 
-**Rules out.** Unpinned runtime fetches of instructions, and reading the
-script from the clone: that holds the agent's branch, and config comes from
-the default branch. A per-repo script comes with `.github/orthanc.yaml` (#12).
+**Rules out.** Downloading skills or other instructions at runtime in this
+step, and reading the script from the clone: that holds the agent's branch,
+and config comes from the default branch. A per-repo script comes with
+`.github/orthanc.yaml` (#12).

@@ -152,8 +152,8 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	}
 
 	prepare := step("prepare", common, small, workspace, token)
-	// setup holds no token: it fetches shared skills and dependencies into the
-	// home that claude then uses.
+	// setup holds no token: it downloads dependencies into the home that
+	// claude then uses.
 	setup := step("setup", append(append([]corev1.EnvVar{}, common...), corev1.EnvVar{Name: "HOME", Value: "/home/agent"}),
 		o.Resources, workspace, corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
 	claudeEnv := append(append([]corev1.EnvVar{}, common...),
