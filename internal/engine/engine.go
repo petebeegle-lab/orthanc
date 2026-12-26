@@ -225,6 +225,15 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 			}
 			in.Retried = retried
 		}
+		// A build that pushed nothing may still have a PR from an earlier run.
+		if run != nil && !in.Closed && run.Done() && in.Lane == run.Lane && !held && builtNothing(run) {
+			pr, err := e.GitHub.FindPR(ctx, c.Issue.Repo, branchOf(c, run))
+			if err != nil {
+				e.Log.ErrorContext(ctx, "find the PR; will retry next poll", "issue", c.Issue.Number, "err", err)
+				continue
+			}
+			in.OpenPR = pr != nil && pr.State == "open"
+		}
 		actions := Decide(in)
 		if len(actions) == 0 {
 			continue
@@ -520,18 +529,31 @@ func (e *Engine) upsertPlan(ctx context.Context, repo string, n int, run *runner
 	return err
 }
 
+// branchOf is the branch run worked on.
+func branchOf(c gh.Card, run *runner.State) string {
+	if run.Branch != "" {
+		return run.Branch
+	}
+	return BranchName(c.Issue.Number, c.Issue.Title)
+}
+
 func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summary string) error {
 	repo := c.Issue.Repo
-	branch := run.Branch
-	if branch == "" {
-		branch = BranchName(c.Issue.Number, c.Issue.Title)
-	}
+	branch := branchOf(c, run)
 	pr, err := e.GitHub.FindPR(ctx, repo, branch)
 	if err != nil {
 		return err
 	}
 	if pr != nil && pr.State == "open" {
-		return e.postOnce(ctx, repo, pr.Number, run.ID, "Pushed new commits:\n\n"+summary+"\n\n"+e.logsLink(run))
+		lead := "Pushed new commits:"
+		if !run.Outcome.Pushed {
+			lead = "The building run made no new commits, so this pull request is unchanged. It said:"
+		}
+		return e.postOnce(ctx, repo, pr.Number, run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
+	}
+	if !run.Outcome.Pushed {
+		// It was open when the lane was decided. The next poll decides again.
+		return fmt.Errorf("the pull request for %s is no longer open", branch)
 	}
 	base, err := e.GitHub.DefaultBranch(ctx, repo)
 	if err != nil {

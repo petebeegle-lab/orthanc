@@ -156,6 +156,10 @@ comment on each waiting card, which would add GitHub writes on every poll.
   committed nothing, is a result, not a failure, and is never retried. Nor is
   a run held for the usage limit: it waits and relaunches without using up
   the retry.
+- A build that committed nothing goes to **Blocked** with its summary, unless
+  the issue's branch already has an open pull request. Then the summary goes on
+  that pull request and the card returns to **PR Review**: the work is there to
+  review, and Blocked would hide it.
 - The first failure in a lane is retried at once: orthanc comments the reason
   and a link to the logs, deletes the failed Job, and launches a new run in
   the same lane on the same branch. The second failure posts the error and the

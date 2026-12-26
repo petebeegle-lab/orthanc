@@ -54,6 +54,9 @@ type Input struct {
 	// Retried is true when orthanc already retried this lane since the card's
 	// last move, so a failure now is the second.
 	Retried bool
+	// OpenPR is true when the issue's branch already has an open pull request.
+	// It is looked up only for a build that pushed nothing.
+	OpenPR bool
 }
 
 // ActionKind is one step the engine takes.
@@ -76,8 +79,8 @@ type PostKind int
 const (
 	PostPlan      PostKind = iota // create or update the plan comment
 	PostQuestion                  // the agent's question
-	PostPR                        // open the PR, or comment the summary on it
-	PostNoChanges                 // a build that committed nothing
+	PostPR                        // open the PR, or comment the summary on the open one
+	PostNoChanges                 // a build that committed nothing, with no open PR
 	PostFailure                   // why the run failed
 	PostLate                      // a result that arrived after the human moved the card
 	PostCancelled                 // a run stopped because the card moved
@@ -158,7 +161,7 @@ func Decide(in Input) []Action {
 			// Delete before launching, so a lane never has two Jobs.
 			return []Action{{Kind: Post, Post: PostRetry}, {Kind: DeleteRun}, {Kind: Launch, Lane: r.Lane}}
 		}
-		post, to := resultOf(r)
+		post, to := resultOf(r, in.OpenPR)
 		return []Action{{Kind: Post, Post: post}, {Kind: Move, Lane: to}, {Kind: DeleteRun}}
 	}
 
@@ -178,8 +181,14 @@ func isFailure(r *runner.State) bool {
 	return r.Phase == runner.Failed || o == nil || o.Result == nil || o.Error != ""
 }
 
+// builtNothing reports whether a Building run finished with a summary but
+// pushed no commits.
+func builtNothing(r *runner.State) bool {
+	return r.Lane == lane.Building && !isFailure(r) && r.Outcome.Result.Kind != agentrun.Question && !r.Outcome.Pushed
+}
+
 // resultOf maps a finished run to what to post and where the card goes.
-func resultOf(r *runner.State) (PostKind, lane.Lane) {
+func resultOf(r *runner.State, openPR bool) (PostKind, lane.Lane) {
 	o := r.Outcome
 	if isFailure(r) {
 		return PostFailure, lane.Blocked
@@ -190,7 +199,7 @@ func resultOf(r *runner.State) (PostKind, lane.Lane) {
 	if r.Lane == lane.Planning {
 		return PostPlan, lane.PlanReview
 	}
-	if o.Pushed {
+	if o.Pushed || openPR {
 		return PostPR, lane.PRReview
 	}
 	return PostNoChanges, lane.Blocked

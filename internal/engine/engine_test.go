@@ -348,6 +348,38 @@ func TestARebuildCommentsOnTheOpenPR(t *testing.T) {
 	}
 }
 
+func TestARebuildWithNothingToAddReturnsToPRReview(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		lane  lane.Lane
+		on    int // where the comment goes
+		want  string
+	}{
+		{"open", lane.PRReview, 41, "made no new commits"},
+		{"closed", lane.Blocked, 7, "without committing anything"},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			w := newWorld(t)
+			w.gh.prs["orthanc/7-add-the-thing"] = &gh.PR{Number: 41, State: tc.state}
+			w.at(lane.Building, "petebeegle")
+			w.poll()
+			w.runs.finish("run1", outcome(agentrun.Summary, "Already done.", false))
+			w.poll()
+
+			if len(w.gh.created) != 0 {
+				t.Error("opened a PR for a build that pushed nothing")
+			}
+			cs := w.gh.comments[tc.on]
+			if len(cs) != 1 || !strings.Contains(cs[0].Body, tc.want) || !strings.Contains(cs[0].Body, "Already done.") || strings.Contains(cs[0].Body, "Pushed new commits") {
+				t.Errorf("comments on #%d = %+v", tc.on, cs)
+			}
+			if w.card.Lane != string(tc.lane) {
+				t.Errorf("lane = %q, want %q", w.card.Lane, tc.lane)
+			}
+		})
+	}
+}
+
 func TestAFailedMoveIsRetriedWithoutPostingTwice(t *testing.T) {
 	w := newWorld(t)
 	w.at(lane.Building, "petebeegle")
