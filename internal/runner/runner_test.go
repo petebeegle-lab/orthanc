@@ -640,6 +640,90 @@ func TestBuildDeadlineComesFromTheRunAndIsCapped(t *testing.T) {
 	}
 }
 
+func stopAt(t *testing.T, job *batchv1.Job) time.Time {
+	t.Helper()
+	for _, e := range container(t, job, "claude").Env {
+		if e.Name == "ORTHANC_STOP_AT" {
+			at, err := time.Parse(time.RFC3339, e.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return at
+		}
+	}
+	t.Fatal("claude has no ORTHANC_STOP_AT")
+	return time.Time{}
+}
+
+func TestBuildStopsClaudeBeforeTheDeadlineSoFinishCanPush(t *testing.T) {
+	launched := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct{ deadline, want time.Duration }{
+		"the default":   {0, 42 * time.Minute},
+		"the cap":       {50 * time.Minute, 47 * time.Minute},
+		"above the cap": {2 * time.Hour, 47 * time.Minute},
+		"six minutes":   {6 * time.Minute, 3 * time.Minute},
+		"a short limit": {4 * time.Minute, 2 * time.Minute},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := run()
+			r.Deadline, r.Launched = tc.deadline, launched
+			job, _, _ := runner.Build(r, opts())
+			if got := stopAt(t, job).Sub(launched); got != tc.want {
+				t.Errorf("claude stops after %v, want %v", got, tc.want)
+			}
+			for _, name := range []string{"prepare", "setup", "finish"} {
+				if envNames(container(t, job, name))["ORTHANC_STOP_AT"] {
+					t.Errorf("%s gets the stop time", name)
+				}
+			}
+		})
+	}
+}
+
+func TestLaunchCountsTheStopTimeFromNow(t *testing.T) {
+	l, kube, _ := newLauncher(t)
+	before := time.Now()
+	r, err := l.Launch(context.Background(), run())
+	if err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	job, err := kube.BatchV1().Jobs("orthanc").Get(context.Background(), runner.JobName(r.Issue, r.ID), metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The variable holds whole seconds, rounded down.
+	at := stopAt(t, job)
+	if at.Before(before.Add(42*time.Minute-time.Second)) || at.After(after.Add(42*time.Minute)) {
+		t.Errorf("claude stops at %v, want 42 minutes after the launch at %v", at, before)
+	}
+}
+
+func TestGetReadsATimedOutOutcomeAsATimeout(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cond    batchv1.JobConditionType
+		outcome agentrun.Outcome
+	}{
+		"pushed":       {batchv1.JobComplete, agentrun.Outcome{TimedOut: true, Pushed: true}},
+		"push refused": {batchv1.JobFailed, agentrun.Outcome{TimedOut: true, Error: "refusing to push"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, kube, _ := newLauncher(t)
+			r, _ := l.Launch(context.Background(), run())
+			setJobCondition(t, kube, tc.cond, "")
+			l.Logs = fakeLogs{text: map[string]string{runner.JobName(r.Issue, r.ID) + "-xyz/finish": tc.outcome.Line() + "\n"}}
+
+			st, err := l.Get(context.Background(), r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !st.TimedOut || st.Phase != runner.Failed || st.Outcome == nil || st.Outcome.Pushed != tc.outcome.Pushed {
+				t.Errorf("state = %+v, want a failed, timed-out run with its outcome", st)
+			}
+		})
+	}
+}
+
 func TestJobNameIsExported(t *testing.T) {
 	if got := runner.JobName(9, "abcd1234"); got != "orthanc-9-abcd1234" {
 		t.Errorf("JobName = %q", got)

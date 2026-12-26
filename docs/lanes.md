@@ -16,7 +16,7 @@ order.
 | `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
 | `Building` | an agent | An agent builds the change, and orthanc opens a pull request. |
 | `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's comments, reviews, inline comments and diff. |
-| `Blocked` | you | A run failed twice, asked a question, or built nothing. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
+| `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
 | `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
 
 Only `Planning` and `Building` are agent lanes. A run starts when a card
@@ -52,6 +52,12 @@ limit. orthanc moves the card to `Blocked` and says so in a comment. The card is
 probably too big for one run, so split it into smaller cards. Or comment with
 what to leave out and drag it to `Planning` for a smaller plan. To run it again
 as it is, drag it back into the lane it timed out in.
+
+Claude is stopped a few minutes before the time limit, so that a `Building` run
+can still push what it committed to the card's branch. No pull request is
+opened. The comment links to the branch if it holds unfinished work, and says so
+if nothing was pushed. Changes the agent hadn't committed are dropped. If you
+drag the card back to `Building`, the new run starts from the pushed commits.
 
 A question from the agent, or a build that committed nothing, is a result and
 not a failure. It moves the card to `Blocked` without a retry.

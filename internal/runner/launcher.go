@@ -96,6 +96,8 @@ func (l *Launcher) Launch(ctx context.Context, r Run) (Run, error) {
 	if r.ID == "" {
 		r.ID = newID()
 	}
+	// Taken before the Job exists, so Claude stops slightly early, never late.
+	r.Launched = time.Now()
 	job, secret, cm := Build(r, l.Opts)
 	size := 0
 	for _, v := range cm.Data {
@@ -276,6 +278,10 @@ func (l *Launcher) readOutcome(ctx context.Context, job *batchv1.Job, st *State)
 	if o.Error != "" {
 		st.Phase = Failed
 		st.Reason = joinReason(st.Reason, o.Error)
+	}
+	if o.TimedOut {
+		// Claude was stopped at its time limit. The Job itself completed.
+		st.Phase, st.TimedOut = Failed, true
 	}
 }
 
