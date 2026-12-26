@@ -362,6 +362,49 @@ func TestThePlanningPromptAsksForPlannedEvidence(t *testing.T) {
 	}
 }
 
+func TestThePlanningPromptPointsAtTheSkills(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Ready, "petebeegle")
+	w.poll()
+
+	prompt := w.runs.launched[0].Prompt
+	// The run has no lab context, so the skills must read as optional.
+	for _, want := range []string{"If you have", "`codebase-design`", "`tdd`", "where to test", "Approving the plan approves it"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("planning prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestTheBuildingPromptSaysWhatStandsInForTheUser(t *testing.T) {
+	for _, withPlan := range []bool{false, true} {
+		t.Run(fmt.Sprintf("plan=%t", withPlan), func(t *testing.T) {
+			w := newWorld(t)
+			w.at(lane.Building, "petebeegle")
+			if withPlan {
+				plan := "**Plan** from the planning run:\n\nDo it.\n\n" + marker.MustEncode("plan", map[string]string{"run": "old"})
+				w.gh.commentAt(7, self, plan, time.Now().Add(time.Minute))
+			}
+			w.poll()
+
+			r := w.runs.launched[0]
+			if _, ok := r.Context["plan.md"]; ok != withPlan {
+				t.Fatalf("run has a plan = %t, want %t", ok, withPlan)
+			}
+			// The run has no lab context, so the skills must read as optional.
+			for _, want := range []string{
+				"If you have", "`tdd`", "`diagnosing-bugs`",
+				"the approved plan is the answer", "decide, and say so",
+				"end the run with a question", "feedback that hasn't been answered",
+			} {
+				if !strings.Contains(r.Prompt, want) {
+					t.Errorf("building prompt lacks %q:\n%s", want, r.Prompt)
+				}
+			}
+		})
+	}
+}
+
 func TestARebuildCommentsOnTheOpenPR(t *testing.T) {
 	w := newWorld(t)
 	w.gh.prs["orthanc/7-add-the-thing"] = &gh.PR{Number: 41, State: "open"}

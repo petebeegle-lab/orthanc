@@ -6,6 +6,12 @@ The issue and the trusted discussion are in /context/issue.md. {{if .HasPlan}}Th
 
 {{end}}You are on branch {{.Branch}}, which may already hold earlier work. Follow the repository's AGENTS.md (or CLAUDE.md). Write a failing test first wherever the change has testable behaviour, then the code. Before finishing, run the checks AGENTS.md (or CLAUDE.md) names, and make them pass; if it names none, run the repository's tests and linters. If a check can't run here, say so under "Not tested" in the evidence section. Commit with Conventional Commit messages (feat:, fix:, docs:, chore:).
 
+If you have the `tdd` skill, use it for the change. If you have `diagnosing-bugs`, use it when something is broken: the issue reports a bug, or a test fails and you can't see why.
+
+Nobody can answer during this run. Where a skill says to confirm a choice with the user, the approved plan is the answer. If there is no plan, or it doesn't cover the choice, decide, and say so in your summary. Where a skill says to stop and ask for something only a person can give, such as a way to reproduce a bug, end the run with a question, as described below.
+
+If the branch already holds earlier work and there seems to be nothing to do, look in /context/issue.md for feedback that hasn't been answered, and act on it. If there is none, say in your summary what you checked and what might be missing.
+
 Leave pushing to the run: it pushes your commits after you finish, to this branch only. Keep history as it is: add new commits on top, never amend, rebase or reset earlier ones, or the push is refused. Files under .github/workflows are out of reach; a push that changes them is rejected, so say in your summary if the change needs one.
 
 When you are done, write {{.ResultFile}} as JSON: {"kind": "summary", "body": "<what changed, anything left, and then the ## Test evidence section>"}. It becomes the pull request's description.

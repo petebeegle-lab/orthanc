@@ -64,6 +64,9 @@ built-in planning and building prompts tell the agent to read it first, and to
 restate what it needs rather than quote it, since the context repository is
 private and the target repository may be public.
 
+The built-in prompts say when to use three skills by name, `tdd`,
+`codebase-design` and `diagnosing-bugs`, and work without them.
+
 ## `logsURL`
 
 An optional link template for failure comments. It must start with `http://` or
