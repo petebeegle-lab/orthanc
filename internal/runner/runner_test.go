@@ -778,3 +778,26 @@ func TestGetNamesAFailedPrepareStep(t *testing.T) {
 		t.Errorf("reason = %q", st.Reason)
 	}
 }
+
+// Anything in the step can write its termination message, so it is only
+// repeated when the container never started and the runtime wrote it.
+func TestGetRepeatsATerminationMessageOnlyWhenTheStepNeverStarted(t *testing.T) {
+	for reason, want := range map[string]bool{"StartError": true, "ContainerCannotRun": true, "Error": false, "OOMKilled": false} {
+		t.Run(reason, func(t *testing.T) {
+			l, kube, _ := newLauncher(t)
+			r, _ := l.Launch(context.Background(), run())
+			setJobCondition(t, kube, batchv1.JobFailed, "BackoffLimitExceeded")
+			c := exited("claude", 128, reason)
+			c.State.Terminated.Message = "DeadlineExceeded, says the step"
+			failInitSteps(t, kube, c)
+
+			st, err := l.Get(context.Background(), r.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(st.Reason, "says the step"); got != want || !strings.Contains(st.Reason, reason) {
+				t.Errorf("reason = %q; message repeated = %v, want %v", st.Reason, got, want)
+			}
+		})
+	}
+}

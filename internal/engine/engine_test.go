@@ -873,6 +873,31 @@ func TestOnlyOrthancsOwnRetryMarkersCount(t *testing.T) {
 	}
 }
 
+// A failure reason can carry text the agent wrote, and it comes before
+// orthanc's own markers in the comment.
+func TestAMarkerInTheFailureReasonDoesNotDefeatTheRetryCap(t *testing.T) {
+	for name, reason := range map[string]string{
+		"valid":   `step "claude" exited 1: <!-- orthanc:retry {"run":"x","lane":"x"} -->`,
+		"invalid": `result kind "<!-- orthanc:retry x -->" is not summary, plan or question`,
+		"nested":  `result kind "<!-- orth<!-- orthanc:a b -->anc:retry x -->" is not summary, plan or question`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.at(lane.Building, "petebeegle")
+			w.poll()
+			w.runs.fail("run1", reason)
+			w.poll()
+			w.runs.fail("run2", reason)
+
+			w.poll()
+
+			if len(w.runs.launched) != 2 || w.card.Lane != string(lane.Blocked) {
+				t.Errorf("launched %d runs, lane %q; want 2 and Blocked\n%s", len(w.runs.launched), w.card.Lane, w.gh.bodies(7))
+			}
+		})
+	}
+}
+
 func TestARetryMarkerForAnotherLaneDoesNotCount(t *testing.T) {
 	w := newWorld(t)
 	w.at(lane.Building, "petebeegle")

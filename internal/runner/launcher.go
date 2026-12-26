@@ -247,7 +247,9 @@ func (l *Launcher) readOutcome(ctx context.Context, job *batchv1.Job, st *State)
 			if t.Reason != "" {
 				msg += " (" + t.Reason + ")"
 			}
-			if t.Message != "" {
+			// Anything in the step can write the message, unless it never started
+			// and the message is the runtime's own.
+			if t.Message != "" && (t.Reason == "StartError" || t.Reason == "ContainerCannotRun") {
 				msg += ": " + t.Message
 			}
 			st.Reason = joinReason(st.Reason, msg)

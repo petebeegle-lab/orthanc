@@ -158,9 +158,14 @@ comment on each waiting card, which would add GitHub writes on every poll.
   committed nothing, is a result, not a failure, and is never retried. Nor is
   a run held for the usage limit: it waits and relaunches without using up
   the retry.
-- When `prepare` or `claude` fails, the failure reason names that step and its
-  exit code, read from the pod's init container statuses. `finish` never ran,
-  so its logs are not read.
+- When `prepare`, `setup` or `claude` fails, the failure reason names that step
+  and its exit code, read from the pod's init container statuses. `finish`
+  never ran, so its logs are not read. The container's termination message is
+  added only when the step could not start, since the agent can write it
+  otherwise.
+- A failure reason can carry text the agent wrote, so `<!--` is escaped in it.
+  Otherwise the agent could place a marker ahead of orthanc's own and get
+  retried forever.
 - A build that committed nothing goes to **Blocked** with its summary, unless
   the issue's branch already has an open pull request. Then the summary goes on
   that pull request and the card returns to **PR Review**: the work is there to
