@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,12 +16,31 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/config"
 )
 
+// requireHelm fails the test when helm is missing. A skip would let `go test`
+// report ok with the chart untested.
+func requireHelm(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("helm"); err != nil {
+		t.Fatal("helm is not installed; the chart tests need it (make check)")
+	}
+}
+
+// TestTheChartTestsFailWithoutHelm runs a chart test again in a process whose
+// PATH has no helm.
+func TestTheChartTestsFailWithoutHelm(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestTheChartRendersAConfigTheControllerAccepts$", "-test.v")
+	cmd.Env = append(os.Environ(), "PATH="+t.TempDir())
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || !strings.Contains(string(out), "helm is not installed") {
+		t.Errorf("without helm the chart test must fail and name helm: err = %v\n%s", err, out)
+	}
+}
+
 // TestTheChartRendersAConfigTheControllerAccepts renders the Helm chart and
 // parses its config.json, so the chart and the controller can't drift apart.
 func TestTheChartRendersAConfigTheControllerAccepts(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm is not installed")
-	}
+	requireHelm(t)
 	cmd := exec.Command("helm", "template", "orthanc", "../../charts/orthanc",
 		"--namespace", "orthanc", "--values", "../../charts/orthanc/ci/test-values.yaml",
 		"--show-only", "templates/configmap.yaml")
@@ -49,9 +69,7 @@ func TestTheChartRendersAConfigTheControllerAccepts(t *testing.T) {
 // development: the controller runs as a non-root user, so the App key file
 // must be group-readable and owned through fsGroup.
 func TestTheChartMountsTheAppKeyReadableByTheController(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm is not installed")
-	}
+	requireHelm(t)
 	out, err := exec.Command("helm", "template", "orthanc", "../../charts/orthanc",
 		"--namespace", "orthanc", "--values", "../../charts/orthanc/ci/test-values.yaml",
 		"--show-only", "templates/deployment.yaml").Output()
@@ -93,9 +111,7 @@ func TestTheChartMountsTheAppKeyReadableByTheController(t *testing.T) {
 // TestTheChartRendersTheRunLimits checks the defaults and an override reach
 // the controller's config.
 func TestTheChartRendersTheRunLimits(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm is not installed")
-	}
+	requireHelm(t)
 	render := func(extra ...string) (config.Config, error) {
 		args := append([]string{"template", "orthanc", "../../charts/orthanc", "--namespace", "orthanc",
 			"--values", "../../charts/orthanc/ci/test-values.yaml", "--show-only", "templates/configmap.yaml"}, extra...)
@@ -128,9 +144,7 @@ func TestTheChartRendersTheRunLimits(t *testing.T) {
 // template is stored already URL-encoded, so Helm must not re-escape its '%'
 // or '{'.
 func TestTheChartPassesLogsURLThroughUnchanged(t *testing.T) {
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm is not installed")
-	}
+	requireHelm(t)
 	const tmpl = "https://grafana.example.com/explore?schemaVersion=1&panes=%7B%22expr%22:%22%7Bnamespace=%5C%22orthanc%5C%22,%20pod=~%5C%22{job}-.*%5C%22%7D%22,%22from%22:%22{from}%22,%22to%22:%22{to}%22%7D"
 	vals := filepath.Join(t.TempDir(), "values.yaml")
 	if err := os.WriteFile(vals, []byte("logsURL: '"+tmpl+"'\n"), 0o600); err != nil {
@@ -160,9 +174,7 @@ func TestTheChartPassesLogsURLThroughUnchanged(t *testing.T) {
 // render returns helm's output for one template of the chart.
 func render(t *testing.T, tmpl string, extra ...string) (string, error) {
 	t.Helper()
-	if _, err := exec.LookPath("helm"); err != nil {
-		t.Skip("helm is not installed")
-	}
+	requireHelm(t)
 	args := append([]string{"template", "orthanc", "../../charts/orthanc", "--namespace", "orthanc",
 		"--values", "../../charts/orthanc/ci/test-values.yaml", "--show-only", tmpl}, extra...)
 	var stderr bytes.Buffer

@@ -33,8 +33,15 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 ## Working on orthanc
 
 - One change, one branch, one pull request. `main` changes only by merge.
-- `make help` lists the commands. CI's `check` job, a required check on
-  `main`, runs `make test`, golangci-lint and `make image`.
+- `make help` lists the commands. Run `make check` before finishing: it runs
+  the tests, the chart checks, golangci-lint and the docs build. It needs a C
+  compiler (for `go test -race`) and `helm`; the chart tests fail without
+  `helm`. When the npm registry can't be reached it skips the docs build and
+  says so.
+- CI's `check` job, a required check on `main`, runs the same checks, then
+  builds both images (`make image` and `make agent-image`), which `make check`
+  leaves out. If you change `build/agent/`, a person with Docker runs
+  `make agent-image-check`.
 - Test first. Write a test that fails, then the code that makes it pass.
   Behaviour that can be tested lands with its test.
 - Commit messages and PR titles use Conventional Commits (`feat:`, `fix:`,
