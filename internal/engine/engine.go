@@ -29,8 +29,14 @@ import (
 // DefaultModels are the Claude models for the agent lanes (docs/decisions.md,
 // "Claude Code headless, on a subscription token").
 var DefaultModels = map[lane.Lane]string{
-	lane.Planning: "claude-opus-5-5",
-	lane.Building: "claude-sonnet-5-5",
+	lane.Planning: "claude-opus-5-6",
+	lane.Building: "claude-opus-5-6",
+}
+
+// DefaultEfforts are the Claude Code effort levels for the agent lanes.
+var DefaultEfforts = map[lane.Lane]string{
+	lane.Planning: "medium",
+	lane.Building: "medium",
 }
 
 //go:embed prompts/*.md
@@ -85,6 +91,7 @@ type Engine struct {
 	Self    string // the App's bot login
 	Log     *slog.Logger
 	Models  map[lane.Lane]string // defaults to DefaultModels
+	Efforts map[lane.Lane]string // defaults to DefaultEfforts
 	Limit   int                  // most runs at once; 0 means DefaultLimit
 	Backoff time.Duration        // how long a usage-limited run waits when Claude gave no reset time; 0 means DefaultBackoff
 	Now     func() time.Time     // defaults to time.Now
@@ -331,6 +338,10 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if models == nil {
 		models = DefaultModels
 	}
+	efforts := e.Efforts
+	if efforts == nil {
+		efforts = DefaultEfforts
+	}
 	cfg := configOf(ctx, repo)
 	if text := cfg.Prompts[l]; text != "" {
 		trimmed := strings.TrimRight(prompt.String(), "\n")
@@ -338,7 +349,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		prompt.WriteString(trimmed + "\n\n## Repository instructions\n\n" + text)
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
-		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]),
+		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: efforts[l],
 		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		Base: base, Branch: branch, Push: l == lane.Building,

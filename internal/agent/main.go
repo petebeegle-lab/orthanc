@@ -34,7 +34,7 @@ func Main(ctx context.Context, args []string, getenv func(string) string, stdout
 	case "prepare":
 		err = Prepare(ctx, cfg, stderr)
 	case "claude":
-		err = RunClaude(ctx, cfg, agentrun.PromptFile, getenv(agentrun.EnvModel), stdout, stderr)
+		err = RunClaude(ctx, cfg, agentrun.PromptFile, getenv(agentrun.EnvModel), getenv(agentrun.EnvEffort), stdout, stderr)
 	case "finish":
 		err = Finish(ctx, cfg, stdout)
 	}

@@ -75,6 +75,7 @@ type State struct {
 	Phase    Phase
 	Created  time.Time
 	Model    string            // the Claude model, from the Job's annotation
+	Effort   string            // the Claude effort level, from the Job's annotation
 	Started  time.Time         // when the Job started; zero if it never did
 	Finished time.Time         // when it completed or failed; zero while it runs
 	Outcome  *agentrun.Outcome // set once the run has finished, if it printed one
@@ -266,6 +267,7 @@ func stateOf(job *batchv1.Job) State {
 		Lane:    lane.Lane(job.Annotations[annotationLane]),
 		Branch:  job.Annotations[annotationBranch],
 		Model:   job.Annotations[annotationModel],
+		Effort:  job.Annotations[annotationEffort],
 		Phase:   Running,
 		Created: job.CreationTimestamp.Time,
 	}

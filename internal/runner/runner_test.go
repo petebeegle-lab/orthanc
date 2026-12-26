@@ -39,7 +39,7 @@ func opts() runner.Options {
 
 func run() runner.Run {
 	return runner.Run{
-		ID: "abc123", Repo: "petebeegle-lab/orthanc", Issue: 7, Lane: lane.Building, Model: "claude-sonnet-5-5",
+		ID: "abc123", Repo: "petebeegle-lab/orthanc", Issue: 7, Lane: lane.Building, Model: "claude-sonnet-5-5", Effort: "medium",
 		Base: "main", Branch: "orthanc/7-add-thing", Push: true,
 		Prompt: "Build issue #7.", Context: map[string]string{"issue.md": "# Add thing"},
 	}
@@ -211,6 +211,16 @@ func TestBuildPassesTheRunSettings(t *testing.T) {
 	}
 	if claudeEnv[agentrun.EnvModel] != "claude-sonnet-5-5" {
 		t.Errorf("model = %q", claudeEnv[agentrun.EnvModel])
+	}
+	if claudeEnv[agentrun.EnvEffort] != "medium" {
+		t.Errorf("effort = %q", claudeEnv[agentrun.EnvEffort])
+	}
+	for _, name := range []string{"prepare", "finish"} {
+		for _, e := range container(t, job, name).Env {
+			if e.Name == agentrun.EnvEffort {
+				t.Errorf("%s has %s", name, e.Name)
+			}
+		}
 	}
 	if cm.Data["prompt.md"] != "Build issue #7." || cm.Data["issue.md"] != "# Add thing" {
 		t.Errorf("context = %v", cm.Data)
@@ -573,6 +583,13 @@ func TestJobNameIsExported(t *testing.T) {
 	}
 }
 
+func TestBuildAnnotatesTheEffort(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	if got := job.Annotations["orthanc.dev/effort"]; got != "medium" {
+		t.Errorf("effort annotation = %q", got)
+	}
+}
+
 func TestBuildAnnotatesTheModel(t *testing.T) {
 	job, _, _ := runner.Build(run(), opts())
 	if got := job.Annotations["orthanc.dev/model"]; got != "claude-sonnet-5-5" {
@@ -609,7 +626,7 @@ func TestStateReadsModelStartAndFinishTimes(t *testing.T) {
 				t.Fatalf("All = %+v, %v", all, err)
 			}
 			st := all[0]
-			if st.ID != r.ID || st.Model != "claude-sonnet-5-5" || !st.Started.Equal(started) || !st.Finished.Equal(tc.want) {
+			if st.ID != r.ID || st.Model != "claude-sonnet-5-5" || st.Effort != "medium" || !st.Started.Equal(started) || !st.Finished.Equal(tc.want) {
 				t.Errorf("state = %+v, want started %v finished %v", st, started, tc.want)
 			}
 		})

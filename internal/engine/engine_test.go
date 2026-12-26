@@ -201,7 +201,7 @@ func TestReadyToPlanReview(t *testing.T) {
 		t.Fatalf("launched %d runs", len(w.runs.launched))
 	}
 	r := w.runs.launched[0]
-	if r.Lane != lane.Planning || r.Push || r.Model != "claude-opus-5-5" || r.Base != "main" || r.Branch != "orthanc/7-add-the-thing" {
+	if r.Lane != lane.Planning || r.Push || r.Model != "claude-opus-5-6" || r.Effort != "medium" || r.Base != "main" || r.Branch != "orthanc/7-add-the-thing" {
 		t.Errorf("planning run = %+v", r)
 	}
 	issue := r.Context["issue.md"]
@@ -309,7 +309,7 @@ func TestBuildingOpensThePR(t *testing.T) {
 
 	w.poll()
 	r := w.runs.launched[0]
-	if r.Lane != lane.Building || !r.Push || r.Model != "claude-sonnet-5-5" {
+	if r.Lane != lane.Building || !r.Push || r.Model != "claude-opus-5-6" || r.Effort != "medium" {
 		t.Fatalf("building run = %+v", r)
 	}
 	if _, ok := r.Context["plan.md"]; ok {
@@ -959,5 +959,16 @@ func TestBlockedParksACard(t *testing.T) {
 	w.poll()
 	if strings.Join(w.gh.moves, ",") != "Planning" || len(w.runs.launched) != 1 {
 		t.Errorf("after dragging to Ready: moves %v, launched %d", w.gh.moves, len(w.runs.launched))
+	}
+}
+
+func TestEffortsOverrideTheDefault(t *testing.T) {
+	w := newWorld(t)
+	w.eng.Efforts = map[lane.Lane]string{lane.Building: "high"}
+	w.at(lane.Building, "petebeegle")
+
+	w.poll()
+	if got := w.runs.launched[0].Effort; got != "high" {
+		t.Errorf("effort = %q, want high", got)
 	}
 }

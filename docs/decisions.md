@@ -193,10 +193,11 @@ retry counter held in the controller's memory.
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
   deletes the Job and launches again, through the queue. If the card moved
   meanwhile, it just deletes the Job.
-- Default models: Opus for Planning, Sonnet for Building. The repo's
-  `.github/orthanc.yaml`
-  overrides them, per lane. orthanc reads no labels, so the order is the repo
-  file, then these defaults.
+- Default model: Opus 5.6 at medium effort, for both lanes. The repo's
+  `.github/orthanc.yaml` overrides the model, per lane. Effort is passed as
+  `claude --effort` and has no repo setting yet. One model keeps the lanes
+  alike; medium effort bounds the cost of the subscription. orthanc reads no
+  labels, so the order is the repo file, then these defaults.
 
 **Why.** Claude Code already honours each repo's `AGENTS.md`, skills and MCP
 configuration. A subscription is a flat cost. An interface for other agents

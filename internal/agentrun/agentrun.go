@@ -38,6 +38,7 @@ const (
 	EnvGitName     = "ORTHANC_GIT_NAME"  // commit author name
 	EnvGitEmail    = "ORTHANC_GIT_EMAIL" // commit author email
 	EnvModel       = "ORTHANC_MODEL"     // the Claude model
+	EnvEffort      = "ORTHANC_EFFORT"    // the Claude effort level
 	EnvClaudeToken = "CLAUDE_CODE_OAUTH_TOKEN"
 )
 
