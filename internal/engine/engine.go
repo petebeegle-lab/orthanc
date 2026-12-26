@@ -342,6 +342,7 @@ type promptData struct {
 	Repo, Title, Branch, ResultFile string
 	Number                          int
 	HasPlan, HasLab, HasPR          bool
+	HasQuestion                     bool
 	RepoName                        string
 }
 
@@ -359,6 +360,10 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if plan, ok := e.plan(comments); ok {
 		files["plan.md"] = plan
 	}
+	question, hasQuestion := e.question(comments, l)
+	if hasQuestion {
+		files["question.md"] = question
+	}
 	branch := BranchName(n, c.Issue.Title)
 	var pr *gh.PR
 	if l == lane.Building {
@@ -373,7 +378,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
-	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil}
+	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion}
 	labLoaded := labOf(ctx, repo).loaded
 	var lab []runner.LabFile
 	for _, f := range labLoaded.Files {
@@ -426,7 +431,8 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
-// the allowlist, and orthanc's own comments, are left out.
+// the allowlist, and orthanc's own comments, are left out: its plan and its
+// last question have files of their own.
 func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (#%d)\n\n", is.Title, is.Number)
@@ -453,20 +459,78 @@ type planMarker struct {
 	Run string `json:"run"`
 }
 
-// plan returns orthanc's current plan comment, without its markers and footer.
+// planComment returns orthanc's current plan comment and its marker. The marker
+// is the comment's last: the plan above it can quote one.
+func (e *Engine) planComment(comments []gh.Comment) (gh.Comment, planMarker, bool) {
+	for _, c := range slices.Backward(comments) {
+		i := strings.LastIndex(c.Body, "<!-- orthanc:plan ")
+		if i < 0 || !e.isSelf(c.Author) {
+			continue
+		}
+		var m planMarker
+		if ok, _ := marker.Decode(c.Body[i:], "plan", &m); ok {
+			return c, m, true
+		}
+	}
+	return gh.Comment{}, planMarker{}, false
+}
+
+// plan returns orthanc's current plan, without its comment's markers and footer.
 func (e *Engine) plan(comments []gh.Comment) (string, bool) {
-	for i := len(comments) - 1; i >= 0; i-- {
-		c := comments[i]
+	c, _, ok := e.planComment(comments)
+	if !ok {
+		return "", false
+	}
+	body, _, _ := strings.Cut(marker.Strip(c.Body), planFooter)
+	body = strings.TrimSpace(body)
+	body = strings.TrimPrefix(body, planHeader)
+	body = strings.TrimPrefix(body, legacyPlanHeader)
+	return strings.TrimSpace(body), true
+}
+
+// questionMarker opens a question in orthanc's comment: the lane that asked,
+// and the run whose plan was current then, if there was a plan. A plan is
+// edited in place, so comment times can't tell whether it is newer than the
+// question. A question-end marker closes the question.
+type questionMarker struct {
+	Lane lane.Lane `json:"lane"`
+	Plan string    `json:"plan,omitempty"`
+}
+
+// markQuestion wraps the agent's question in its markers. The text is escaped,
+// so it can't hold a marker of its own.
+func (e *Engine) markQuestion(ctx context.Context, repo string, n int, l lane.Lane, text string) (string, error) {
+	comments, err := e.GitHub.Comments(ctx, repo, n)
+	if err != nil {
+		return "", err
+	}
+	_, plan, _ := e.planComment(comments)
+	return marker.MustEncode("question", questionMarker{Lane: l, Plan: plan.Run}) +
+		"\n\n" + escapeMarkers(text) + "\n\n" + marker.MustEncode("question-end", struct{}{}), nil
+}
+
+// question renders the question orthanc last posted for a run in l, with the
+// time it was asked. There is none once a newer plan has replaced the one that
+// was current then.
+func (e *Engine) question(comments []gh.Comment, l lane.Lane) (string, bool) {
+	for _, c := range slices.Backward(comments) {
 		if !e.isSelf(c.Author) {
 			continue
 		}
-		if ok, _ := marker.Decode(c.Body, "plan", new(planMarker)); ok {
-			body, _, _ := strings.Cut(marker.Strip(c.Body), planFooter)
-			body = strings.TrimSpace(body)
-			body = strings.TrimPrefix(body, planHeader)
-			body = strings.TrimPrefix(body, legacyPlanHeader)
-			return strings.TrimSpace(body), true
+		var m questionMarker
+		if ok, _ := marker.Decode(c.Body, "question", &m); !ok || m.Lane != l {
+			continue
 		}
+		if _, plan, _ := e.planComment(comments); m.Plan != plan.Run {
+			return "", false
+		}
+		_, text, _ := strings.Cut(c.Body, "<!-- orthanc:question ")
+		_, text, _ = strings.Cut(text, "-->")
+		text, _, ok := strings.Cut(text, "<!-- orthanc:question-end ")
+		if !ok {
+			return "", false // someone edited the comment
+		}
+		return fmt.Sprintf("Asked by an earlier %s run at %s:\n\n%s\n", l, c.CreatedAt.UTC().Format(time.RFC3339), strings.TrimSpace(text)), true
 	}
 	return "", false
 }
@@ -495,12 +559,16 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostQuestion:
+		body, err := e.markQuestion(ctx, repo, n, run.Lane, body)
+		if err != nil {
+			return err
+		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"**The %s run has a question** and stopped until it's answered:\n\n%s\n\nAnswer in a comment, then drag the card back to **%s**.\n\n%s",
 			strings.ToLower(string(run.Lane)), body, run.Lane, e.logsLink(run)))
 	case PostNoChanges:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
-			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", body, e.logsLink(run)))
+			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", escapeMarkers(body), e.logsLink(run)))
 	case PostRetry:
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\nRetrying once. %s",
@@ -519,9 +587,15 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			"The %s run timed out after %s. It isn't retried, because another run would get the same time limit.%s\n\nThe card is probably too big for one run. Split it into smaller cards, or %s\n\n%s",
 			strings.ToLower(string(run.Lane)), e.timeLimit(run), prefixed("\n\n", savedWork(c, run)), smaller, e.logsLink(run)))
 	case PostLate:
-		what := body
-		if what == "" {
+		what := escapeMarkers(body)
+		switch {
+		case what == "":
 			what = "It failed: " + e.failureReason(run) + prefixed(" ", savedWork(c, run))
+		case run.Outcome.Result.Kind == agentrun.Question:
+			var err error
+			if what, err = e.markQuestion(ctx, repo, n, run.Lane, body); err != nil {
+				return err
+			}
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
@@ -621,11 +695,8 @@ func (e *Engine) upsertPlan(ctx context.Context, repo string, n int, run *runner
 	if err != nil {
 		return err
 	}
-	for i := len(comments) - 1; i >= 0; i-- {
-		c := comments[i]
-		if ok, _ := marker.Decode(c.Body, "plan", new(planMarker)); ok && e.isSelf(c.Author) {
-			return e.GitHub.UpdateComment(ctx, repo, c.ID, body)
-		}
+	if c, _, ok := e.planComment(comments); ok {
+		return e.GitHub.UpdateComment(ctx, repo, c.ID, body)
 	}
 	_, err = e.GitHub.CreateComment(ctx, repo, n, body)
 	return err
