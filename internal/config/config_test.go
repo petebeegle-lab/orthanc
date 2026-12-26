@@ -178,3 +178,20 @@ func TestLogsURLRejects(t *testing.T) {
 		})
 	}
 }
+
+func TestLabContext(t *testing.T) {
+	with := func(v string) string {
+		return strings.Replace(valid, `"pollInterval"`, `"labContext": "`+v+`", "pollInterval"`, 1)
+	}
+	if c, err := config.Parse(strings.NewReader(valid)); err != nil || c.LabContext != "" {
+		t.Errorf("default: %q, %v", c.LabContext, err)
+	}
+	if c, err := config.Parse(strings.NewReader(with("petebeegle-lab/context"))); err != nil || c.LabContext != "petebeegle-lab/context" {
+		t.Errorf("set: %q, %v", c.LabContext, err)
+	}
+	for _, bad := range []string{"context", "a/b/c", "/b", "a/", "a b/c"} {
+		if _, err := config.Parse(strings.NewReader(with(bad))); err == nil || !strings.Contains(err.Error(), "labContext") {
+			t.Errorf("%q: err = %v", bad, err)
+		}
+	}
+}

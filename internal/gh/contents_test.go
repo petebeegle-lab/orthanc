@@ -122,3 +122,42 @@ func TestFileAtDirectory(t *testing.T) {
 		t.Errorf("err = %v, want ErrNotFile", err)
 	}
 }
+
+func TestTree(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/repos/o/r/git/trees/abc" || r.URL.Query().Get("recursive") != "1" {
+			t.Errorf("request %s", r.URL.String())
+		}
+		_, _ = w.Write([]byte(`{"truncated":false,"tree":[
+			{"path":"AGENTS.md","mode":"100644","type":"blob","size":12},
+			{"path":"skills","mode":"040000","type":"tree"},
+			{"path":"skills/a/run.sh","mode":"100755","type":"blob","size":3}]}`))
+	}))
+	defer srv.Close()
+	c := gh.NewClient(srv.Client(), srv.URL)
+
+	got, err := c.Tree(context.Background(), "o/r", "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0] != (gh.TreeEntry{Path: "AGENTS.md", Mode: "100644", Type: "blob", Size: 12}) || got[2].Mode != "100755" {
+		t.Errorf("entries = %+v", got)
+	}
+}
+
+func TestTreeErrors(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{
+		"truncated": func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"truncated":true,"tree":[]}`)) },
+		"status": func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, `{"message":"nope"}`, http.StatusForbidden)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(h)
+			defer srv.Close()
+			if _, err := gh.NewClient(srv.Client(), srv.URL).Tree(context.Background(), "o/r", "abc"); err == nil {
+				t.Error("want an error")
+			}
+		})
+	}
+}

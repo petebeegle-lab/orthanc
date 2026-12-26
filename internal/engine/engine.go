@@ -19,6 +19,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/config"
 	"github.com/petebeegle-lab/orthanc/internal/controller"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
+	"github.com/petebeegle-lab/orthanc/internal/labcontext"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
 	"github.com/petebeegle-lab/orthanc/internal/repoconfig"
@@ -78,6 +79,11 @@ type Metrics interface {
 	RepoConfigValid(repo string, valid bool)
 }
 
+// LabContexts reads the lab's context repo for the repo a run is in.
+type LabContexts interface {
+	Load(ctx context.Context, repo string) (labcontext.Loaded, error)
+}
+
 // RepoConfigs reads a repo's settings from the default branch.
 type RepoConfigs interface {
 	Load(ctx context.Context, repo string) (repoconfig.Loaded, error)
@@ -107,6 +113,9 @@ type Engine struct {
 	// Repos supplies each repo's .github/orthanc.yaml; nil means every repo
 	// runs on the built-in defaults.
 	Repos RepoConfigs
+	// Lab supplies the lab's shared context for each run; nil means runs get
+	// none and the Job is as it was without it.
+	Lab LabContexts
 
 	logMu  sync.Mutex
 	logged map[string]string // what was last logged per repo and kind, by config SHA
@@ -172,6 +181,7 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 		return
 	}
 	ctx = context.WithValue(ctx, cfgKey{}, e.loadConfigs(ctx, views))
+	ctx = context.WithValue(ctx, labKey{}, e.loadLabs(ctx, views))
 	now := e.now()
 	latest := map[string]runner.State{}
 	active := 0
@@ -253,9 +263,10 @@ func (e *Engine) Observe(ctx context.Context, _ config.Board, board gh.Board, vi
 	})
 	limit := e.limit()
 	for i, q := range queue {
+		blocked := e.configBlocks(ctx, q.card.Issue.Repo)
 		switch {
-		case e.configBlocks(ctx, q.card.Issue.Repo) != "":
-			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", e.configBlocks(ctx, q.card.Issue.Repo))
+		case blocked != "":
+			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", blocked)
 		case holdUntil.After(now):
 			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", "usage limit hold", "until", holdUntil.Format(time.RFC3339))
 		case active >= limit:
@@ -319,7 +330,8 @@ func (e *Engine) move(ctx context.Context, board gh.Board, c gh.Card, to lane.La
 type promptData struct {
 	Repo, Title, Branch, ResultFile string
 	Number                          int
-	HasPlan                         bool
+	HasPlan, HasLab                 bool
+	RepoName                        string
 }
 
 func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l lane.Lane) error {
@@ -339,7 +351,15 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	branch := BranchName(n, c.Issue.Title)
 	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
-	data := promptData{Repo: repo, Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan}
+	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan}
+	labLoaded := labOf(ctx, repo).loaded
+	var lab []runner.LabFile
+	for _, f := range labLoaded.Files {
+		lab = append(lab, runner.LabFile{Path: f.Path, Data: f.Data, Exec: f.Exec, Skill: f.Skill})
+		if f.Path == "lab/AGENTS.md" {
+			data.HasLab = true
+		}
+	}
 	if err := prompts.ExecuteTemplate(&prompt, strings.ToLower(string(l))+".md", data); err != nil {
 		return err
 	}
@@ -361,6 +381,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: efforts[l],
 		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
+		LabSHA: labLoaded.SHA, Lab: lab,
 		Base: base, Branch: branch, Push: l == lane.Building,
 		Prompt: prompt.String(), Context: files,
 	})
@@ -754,16 +775,63 @@ func configOf(ctx context.Context, repo string) repoconfig.Loaded {
 
 // configBlocks says why no run may start in repo, or "" when one may.
 func (e *Engine) configBlocks(ctx context.Context, repo string) string {
-	if e.Repos == nil {
-		return ""
+	if e.Repos != nil {
+		m, _ := ctx.Value(cfgKey{}).(map[string]cfgState)
+		st := m[strings.ToLower(repo)]
+		switch {
+		case !st.known:
+			return "repo config unavailable"
+		case st.loaded.Err != nil:
+			return "invalid repo config"
+		}
 	}
-	m, _ := ctx.Value(cfgKey{}).(map[string]cfgState)
-	st := m[strings.ToLower(repo)]
-	switch {
-	case !st.known:
-		return "repo config unavailable"
-	case st.loaded.Err != nil:
-		return "invalid repo config"
+	if e.Lab != nil {
+		if ls := labOf(ctx, repo); ls.err != nil {
+			return "lab context unavailable"
+		}
 	}
 	return ""
+}
+
+type labKey struct{}
+
+// labState is what one poll learned of the lab context for a repo.
+type labState struct {
+	loaded labcontext.Loaded
+	err    error
+}
+
+// loadLabs reads the lab context once per poll for each repo on the board, so
+// every launch shares one commit's files. A failure holds back launches in the
+// repo (see configBlocks). It is logged once per error: the log carries the
+// repo, commit and counts, never a file's content.
+func (e *Engine) loadLabs(ctx context.Context, views []controller.View) map[string]labState {
+	out := map[string]labState{}
+	if e.Lab == nil {
+		return out
+	}
+	for _, v := range views {
+		repo := v.Card.Issue.Repo
+		k := strings.ToLower(repo)
+		if _, ok := out[k]; ok {
+			continue
+		}
+		l, err := e.Lab.Load(ctx, repo)
+		out[k] = labState{loaded: l, err: err}
+		if err != nil && e.firstTime(k, "lab", err.Error()) {
+			e.Log.ErrorContext(ctx, "read the lab context; no new runs start in this repo until it can be read", "repo", repo, "err", err)
+		}
+	}
+	return out
+}
+
+func labOf(ctx context.Context, repo string) labState {
+	m, _ := ctx.Value(labKey{}).(map[string]labState)
+	return m[strings.ToLower(repo)]
+}
+
+// repoName is the name part of owner/name.
+func repoName(repo string) string {
+	_, name, _ := strings.Cut(repo, "/")
+	return name
 }

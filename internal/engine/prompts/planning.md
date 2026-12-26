@@ -2,7 +2,9 @@ You are planning GitHub issue #{{.Number}} in {{.Repo}}: "{{.Title}}".
 
 The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan, and comments after it in issue.md are the human's feedback on it: revise the plan to answer them.
 
-Read the repository's AGENTS.md (or CLAUDE.md) and the code the issue touches before you plan. Change no files: this run's commits are discarded.
+{{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in plans, commits and pull requests. Never quote it, link to it or name its paths.
+
+{{end}}Read the repository's AGENTS.md (or CLAUDE.md) and the code the issue touches before you plan. Change no files: this run's commits are discarded.
 
 Write a plan a reviewer can approve in a few minutes:
 

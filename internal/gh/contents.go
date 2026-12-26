@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -85,6 +86,41 @@ func (c *Client) FileAt(ctx context.Context, repo, ref, path string) (data []byt
 		return nil, false, fmt.Errorf("GET %s: %w", u, ErrNotFile)
 	}
 	return body, true, nil
+}
+
+// TreeEntry is one path in a repo's tree at a commit.
+type TreeEntry struct {
+	Path string `json:"path"`
+	Mode string `json:"mode"` // 100644 file, 100755 executable, 120000 symlink, 160000 submodule, 040000 tree
+	Type string `json:"type"` // blob, tree or commit
+	Size int64  `json:"size"` // bytes, for blobs
+}
+
+// maxTree bounds the listing; GitHub truncates a recursive tree well before it.
+const maxTree = 8 << 20
+
+// Tree lists every path in repo at the commit sha. A tree GitHub had to
+// truncate is an error: the listing would be silently incomplete.
+func (c *Client) Tree(ctx context.Context, repo, sha string) ([]TreeEntry, error) {
+	u := c.baseURL + "/repos/" + repo + "/git/trees/" + url.PathEscape(sha) + "?recursive=1"
+	status, _, body, err := c.get(ctx, u, http.Header{"Accept": {"application/vnd.github+json"}}, maxTree)
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status > 299 {
+		return nil, &HTTPError{Method: "GET", URL: u, Status: status, Message: snippet(body)}
+	}
+	var t struct {
+		Truncated bool        `json:"truncated"`
+		Tree      []TreeEntry `json:"tree"`
+	}
+	if err := json.Unmarshal(body, &t); err != nil {
+		return nil, fmt.Errorf("GET %s: %w", u, err)
+	}
+	if t.Truncated {
+		return nil, fmt.Errorf("GET %s: the tree is too large and GitHub truncated it", u)
+	}
+	return t.Tree, nil
 }
 
 // get sends one GET with the given headers and reads at most limit bytes of

@@ -99,6 +99,9 @@ func (l *Launcher) Launch(ctx context.Context, r Run) (Run, error) {
 	for _, v := range cm.Data {
 		size += len(v)
 	}
+	for _, v := range cm.BinaryData {
+		size += len(v)
+	}
 	if size > maxContext {
 		return r, fmt.Errorf("the run's context is %d bytes, over the %d-byte limit; trim the diff or comments", size, maxContext)
 	}

@@ -7,9 +7,12 @@ package runner
 import (
 	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -40,6 +43,7 @@ const (
 	annotationModel  = "orthanc.dev/model"
 	annotationEffort = "orthanc.dev/effort"
 	annotationConfig = "orthanc.dev/config-sha"
+	annotationLabSHA = "orthanc.dev/context-sha"
 	// AnnotationRetryAt is set on a finished Job whose run hit the Claude usage
 	// limit: an RFC 3339 time before which nothing launches.
 	AnnotationRetryAt = "orthanc.dev/retry-at"
@@ -82,12 +86,32 @@ type Run struct {
 	// Context holds extra files for /context, beside prompt.md: the issue,
 	// comments, plan, PR diff and review threads.
 	Context map[string]string
+	// LabSHA is the commit of the lab context repo the Lab files were read at,
+	// recorded on the Job.
+	LabSHA string
+	// Lab holds the lab's shared files, read-only, for the claude step only.
+	Lab []LabFile
 }
+
+// LabFile is one file of the lab's shared context. A Path under "lab/" goes
+// to /context/lab; one under "skills/" (Skill set) goes to the agent's
+// ~/.claude/skills, without the prefix.
+type LabFile struct {
+	Path  string
+	Data  []byte
+	Exec  bool
+	Skill bool
+}
+
+// claudeDir is Claude Code's config directory in the agent's home.
+const claudeDir = "/home/agent/.claude"
 
 const (
 	volWorkspace = "workspace"
 	volContext   = "context"
 	volToken     = "push-token"
+	volSkills    = "skills"
+	volClaude    = "claude-config"
 	volHome      = "home"
 	tokenKey     = "token"
 )
@@ -127,6 +151,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		if r.ConfigSHA != "" {
 			ann[annotationConfig] = r.ConfigSHA
 		}
+		if r.LabSHA != "" {
+			ann[annotationLabSHA] = r.LabSHA
+		}
 		return metav1.ObjectMeta{Name: n, Namespace: o.Namespace, Labels: labels, Annotations: ann}
 	}
 
@@ -136,6 +163,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		cm.Data[k] = v
 	}
 	cm.Data["prompt.md"] = r.Prompt
+	ctxItems, skillItems := addLab(cm, r.Lab)
 
 	common := []corev1.EnvVar{
 		{Name: agentrun.EnvRemote, Value: fmt.Sprintf("%s/%s.git", strings.TrimRight(o.RemoteBase, "/"), r.Repo)},
@@ -172,8 +200,14 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	// setup downloads dependencies into the home that claude then uses. It runs
 	// in claude's image, so a repo's image can bring its own setup script, and
 	// like claude it never holds the push token.
+	setupMounts := []corev1.VolumeMount{workspace, {Name: volHome, MountPath: "/home/agent"}}
+	if len(skillItems) > 0 {
+		// claude mounts its own volume over ~/.claude, so setup needs it too, or
+		// what a setup script writes there would be hidden from claude.
+		setupMounts = append(setupMounts, corev1.VolumeMount{Name: volClaude, MountPath: claudeDir})
+	}
 	setup := step("setup", claudeImage, append(append([]corev1.EnvVar{}, common...), corev1.EnvVar{Name: "HOME", Value: "/home/agent"}),
-		o.Resources, workspace, corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
+		o.Resources, setupMounts...)
 	claudeEnv := append(append([]corev1.EnvVar{}, common...),
 		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
 		corev1.EnvVar{Name: agentrun.EnvEffort, Value: r.Effort},
@@ -182,16 +216,30 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		// Only the API is on the egress allowlist: no telemetry or error reports.
 		corev1.EnvVar{Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"},
 		claudeToken)
-	claude := step("claude", claudeImage, claudeEnv, o.Resources, workspace,
-		corev1.VolumeMount{Name: volContext, MountPath: agentrun.ContextDir, ReadOnly: true},
-		corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
+	claudeMounts := []corev1.VolumeMount{workspace,
+		{Name: volContext, MountPath: agentrun.ContextDir, ReadOnly: true},
+		{Name: volHome, MountPath: "/home/agent"}}
+	if len(skillItems) > 0 {
+		// ~/.claude stays writable for Claude Code; only skills/ is read-only.
+		// Parents are mounted before their children.
+		claudeMounts = append(claudeMounts,
+			corev1.VolumeMount{Name: volClaude, MountPath: claudeDir},
+			corev1.VolumeMount{Name: volSkills, MountPath: claudeDir + "/skills", ReadOnly: true})
+	}
+	claude := step("claude", claudeImage, claudeEnv, o.Resources, claudeMounts...)
 	finish := step("finish", o.Image, append(append([]corev1.EnvVar{}, common...), claudeToken), small, workspace, token)
 
 	volumes := []corev1.Volume{
 		{Name: volWorkspace, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
 		{Name: volHome, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-		{Name: volContext, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cm.Name}}}},
+		{Name: volContext, VolumeSource: corev1.VolumeSource{ConfigMap: contextSource(cm.Name, ctxItems)}},
 		{Name: volToken, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secret.Name, DefaultMode: ptr(int32(0o440))}}},
+	}
+	if len(skillItems) > 0 {
+		volumes = append(volumes,
+			corev1.Volume{Name: volSkills, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
+				LocalObjectReference: corev1.LocalObjectReference{Name: cm.Name}, DefaultMode: ptr(int32(0o444)), Items: skillItems}}},
+			corev1.Volume{Name: volClaude, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	}
 	for _, s := range []string{"prepare", "setup", "claude", "finish"} {
 		volumes = append(volumes, corev1.Volume{Name: "tmp-" + s, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
@@ -240,3 +288,52 @@ func JobName(issue int, id string) string { return fmt.Sprintf("orthanc-%d-%s", 
 func laneLabel(l lane.Lane) string { return strings.ReplaceAll(strings.ToLower(string(l)), " ", "-") }
 
 func ptr[T any](v T) *T { return &v }
+
+// addLab stores the lab files in cm under generated keys, since ConfigMap keys
+// cannot hold a "/", and returns the volume items that place them: one set for
+// /context (prompt.md, the other context files and lab/...) and one for the
+// skills directory. With no lab files both are nil and the context volume is
+// the plain ConfigMap it always was. Files that are not UTF-8 go in BinaryData.
+func addLab(cm *corev1.ConfigMap, files []LabFile) (ctxItems, skillItems []corev1.KeyToPath) {
+	if len(files) == 0 {
+		return nil, nil
+	}
+	files = slices.SortedFunc(slices.Values(files), func(a, b LabFile) int { return cmp.Compare(a.Path, b.Path) })
+	for _, k := range slices.Sorted(maps.Keys(cm.Data)) {
+		ctxItems = append(ctxItems, corev1.KeyToPath{Key: k, Path: k})
+	}
+	for i, f := range files {
+		key := fmt.Sprintf("lab-%03d", i)
+		if utf8.Valid(f.Data) {
+			cm.Data[key] = string(f.Data)
+		} else {
+			if cm.BinaryData == nil {
+				cm.BinaryData = map[string][]byte{}
+			}
+			cm.BinaryData[key] = f.Data
+		}
+		item := corev1.KeyToPath{Key: key, Path: f.Path, Mode: ptr(int32(0o444))}
+		if f.Exec {
+			item.Mode = ptr(int32(0o555))
+		}
+		if f.Skill {
+			item.Path = strings.TrimPrefix(f.Path, "skills/")
+			skillItems = append(skillItems, item)
+		} else {
+			ctxItems = append(ctxItems, item)
+		}
+	}
+	return ctxItems, skillItems
+}
+
+// contextSource is the /context volume. Its items, when there are any, name
+// every file, so lab/ is a subdirectory of the one volume and not a mount
+// inside a read-only mount. The files are not the agent's to change.
+func contextSource(name string, items []corev1.KeyToPath) *corev1.ConfigMapVolumeSource {
+	src := &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: name}}
+	if len(items) > 0 {
+		src.Items = items
+		src.DefaultMode = ptr(int32(0o444))
+	}
+	return src
+}

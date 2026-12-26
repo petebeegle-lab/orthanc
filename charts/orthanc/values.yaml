@@ -60,6 +60,12 @@ boards: []
 #     "range":{"from":"{from}","to":"{to}"}}}
 logsURL: ""
 
+# The repository (owner/name) whose files every run is given, read-only, from its
+# default branch: the root Markdown files and the run's repo directory under
+# /context/lab, and skills/ as Claude Code user skills. The App must be able to
+# read it. Empty turns this off.
+labContext: ""
+
 pollInterval: 45s
 
 # The most agent Jobs running at once, across every board. Cards past the limit
