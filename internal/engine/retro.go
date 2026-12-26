@@ -1,0 +1,422 @@
+package engine
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/config"
+	"github.com/petebeegle-lab/orthanc/internal/controller"
+	"github.com/petebeegle-lab/orthanc/internal/gh"
+	"github.com/petebeegle-lab/orthanc/internal/labcontext"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/marker"
+	"github.com/petebeegle-lab/orthanc/internal/runner"
+)
+
+// A retro looks back over a finished card's runs and opens a pull request on
+// the lab's context repository. See docs/decisions.md, "A retro writes to the
+// lab's context repository". Nothing here moves a card. Saved transcripts show
+// that a retro is owed, its Job that one is under way, and a marker on the issue
+// that it is done.
+
+// retroSkills are the lab's skills a retro can't run without. Its prompt loads
+// the first, which calls the second.
+var retroSkills = []string{"skills/retro/SKILL.md", "skills/writing-for-agents/SKILL.md"}
+
+// maxPRBody is the longest pull request description GitHub takes. GitHub counts
+// characters, so counting bytes stays under it.
+const maxPRBody = 65536
+
+// retroMarker records on the issue that its card had its retro, and which run.
+type retroMarker struct {
+	Run string `json:"run"`
+}
+
+// splitRetros parts the retros from the cards' own runs.
+func splitRetros(runs []runner.State) (cards, retros []runner.State) {
+	for _, st := range runs {
+		if st.Lane == lane.Retro {
+			retros = append(retros, st)
+		} else {
+			cards = append(cards, st)
+		}
+	}
+	return cards, retros
+}
+
+// tendRetros clears a half-launched retro and ends or holds a finished one of
+// this board. It returns the retros that still have a Job. It works from the
+// Jobs alone, so it does the same with the retro turned off, and when the card
+// has left the board.
+func (e *Engine) tendRetros(ctx context.Context, b config.Board, retros []runner.State) []runner.State {
+	var left []runner.State
+	for _, st := range retros {
+		gone := false
+		var err error
+		switch {
+		case st.Phase == runner.Pending:
+			// Polls run one at a time, so no launch can be going on now: a crash
+			// left this Job suspended.
+			if gone, err = e.dropRetro(ctx, st); gone {
+				e.Log.InfoContext(ctx, "cleared a retro whose launch was cut off", "issue", st.Issue, "run", st.ID)
+			}
+		case st.Done() && holds(b, st.Repo):
+			gone, err = e.endRetro(ctx, &st)
+		}
+		if err != nil {
+			e.Log.ErrorContext(ctx, "handle the retro; will retry next poll", "issue", st.Issue, "run", st.ID, "err", err)
+		}
+		if !gone {
+			left = append(left, st)
+		}
+	}
+	return left
+}
+
+// holds reports whether b is the board for repo's issues.
+func holds(b config.Board, repo string) bool {
+	return slices.ContainsFunc(b.Repos, func(name string) bool { return strings.EqualFold(b.Owner+"/"+name, repo) })
+}
+
+// dropRetro deletes a retro's Job, and reports whether it is gone.
+func (e *Engine) dropRetro(ctx context.Context, st runner.State) (bool, error) {
+	if err := e.Runs.Cancel(ctx, st.ID); err != nil && !errors.Is(err, runner.ErrNoRun) {
+		return false, err
+	}
+	return true, nil
+}
+
+// endRetro handles a finished retro, and reports whether its Job is gone. The
+// pull request comes first, then the comment with the marker, and the delete
+// last, so a crash repeats steps that are safe to repeat. A hold is set on st.
+func (e *Engine) endRetro(ctx context.Context, st *runner.State) (bool, error) {
+	if st.RetryAt != nil && e.now().Before(*st.RetryAt) {
+		return false, nil
+	}
+	run, err := e.Runs.Get(ctx, st.ID)
+	if errors.Is(err, runner.ErrNoRun) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	limited := run.Outcome != nil && run.Outcome.UsageLimit
+	switch {
+	case st.RetryAt != nil:
+		// The hold is over. The card's transcripts are still there, so it queues
+		// for its retro again, behind any waiting card. This is decided by the
+		// annotation, because the outcome goes when the pod does.
+	case limited:
+		until := e.retryAt(run.Outcome)
+		if err := e.Runs.Hold(ctx, run.ID, until); err != nil {
+			return false, err
+		}
+		st.RetryAt = &until
+		e.Log.InfoContext(ctx, "the retro hit the usage limit", "issue", run.Issue, "run", run.ID, "until", until.Format(time.RFC3339))
+		return false, nil
+	default:
+		said, err := e.reportRetro(ctx, &run)
+		if err != nil {
+			return false, err
+		}
+		if err := e.postOnce(ctx, run.Repo, run.Issue, run.ID, said+"\n\n"+e.logsLink(&run),
+			marker.MustEncode("retro", retroMarker{Run: run.ID})); err != nil {
+			return false, fmt.Errorf("comment on the issue: %w", err)
+		}
+	}
+	gone, err := e.dropRetro(ctx, run)
+	if gone {
+		e.recordFinished(&run, false)
+	}
+	return gone, err
+}
+
+// reportRetro opens the pull request of a retro that has findings, and returns
+// what to say on the issue. That is fixed text: the issue can be public, and
+// what the agent wrote, or an error that quotes it, is about a private
+// repository. For the same reason neither goes in the log.
+func (e *Engine) reportRetro(ctx context.Context, run *runner.State) (string, error) {
+	failed := func(what, said string) (string, error) {
+		e.Log.WarnContext(ctx, what+"; any commits it pushed are on its branch", "issue", run.Issue, "run", run.ID,
+			"repo", run.PushRepo, "branch", run.Branch, "pushed", run.Outcome != nil && run.Outcome.Pushed)
+		return said + " It isn't retried.", nil
+	}
+	switch {
+	case run.TimedOut:
+		return failed("the retro timed out", "The retro timed out after "+e.timeLimit(run)+".")
+	case isFailure(run) || run.Outcome.Result.Kind == agentrun.Question:
+		return failed("the retro failed", "The retro failed.")
+	case !run.Outcome.Pushed:
+		return "The retro found nothing to record.", nil
+	}
+	pr, err := e.retroPR(ctx, run)
+	if err != nil {
+		return "", fmt.Errorf("open the retro's pull request on %s: %w", run.PushRepo, statusOnly(err))
+	}
+	return "Retro: " + pr.URL, nil
+}
+
+// retroPR returns the pull request from the retro's branch, opening it if there
+// is none. One that is closed or merged already is not replaced.
+func (e *Engine) retroPR(ctx context.Context, run *runner.State) (gh.PR, error) {
+	pr, err := e.GitHub.FindPR(ctx, run.PushRepo, run.Branch)
+	if err != nil {
+		return gh.PR{}, err
+	}
+	if pr != nil {
+		return *pr, nil
+	}
+	base, err := e.GitHub.DefaultBranch(ctx, run.PushRepo)
+	if err != nil {
+		return gh.PR{}, err
+	}
+	const cutNote = "\n\n(The rest was cut to fit.)"
+	end := fmt.Sprintf("\n\nA retro on the runs of %s#%d.\n\n%s\n\n%s", run.Repo, run.Issue, e.logsLink(run), marker.MustEncode("run", runMarker{ID: run.ID}))
+	findings := escapeMarkers(strings.TrimSpace(run.Outcome.Result.Body))
+	if room := maxPRBody - len(end); len(findings) > room {
+		findings = strings.ToValidUTF8(fit(findings, room-len(cutNote)), "") + cutNote
+	}
+	return e.GitHub.CreatePR(ctx, run.PushRepo, gh.NewPR{
+		Title: fmt.Sprintf("docs: retro on %s#%d", repoName(run.Repo), run.Issue),
+		Head:  run.Branch, Base: base, Body: findings + end,
+	})
+}
+
+// statusOnly reduces an error from GitHub to its status code. GitHub's message
+// can repeat what it was sent, which here is the findings.
+func statusOnly(err error) error {
+	var he *gh.HTTPError
+	if errors.As(err, &he) {
+		return fmt.Errorf("HTTP %d", he.Status)
+	}
+	return errors.New("no usable answer from GitHub")
+}
+
+// startRetro starts the retro of the card that has been in Done longest, of
+// those that are owed one. The caller has checked that a slot is free. busy
+// holds the issues that have a run of their own.
+func (e *Engine) startRetro(ctx context.Context, views []controller.View, saver *saver, busy map[string]runner.State) {
+	if saver == nil || !saver.listed || e.RetroRepo == "" {
+		return
+	}
+	saved := map[string][]runner.Transcript{}
+	for _, t := range saver.saved {
+		k := key(t.Repo, t.Issue)
+		saved[k] = append(saved[k], t)
+	}
+	var cards []gh.Card
+	for _, v := range views {
+		k := key(v.Card.Issue.Repo, v.Card.Issue.Number)
+		if _, running := busy[k]; !running && v.Card.Lane == string(lane.Done) && len(saved[k]) > 0 {
+			cards = append(cards, v.Card)
+		}
+	}
+	slices.SortStableFunc(cards, func(a, b gh.Card) int {
+		return cmp.Or(movedAt(a).Compare(movedAt(b)), cmp.Compare(a.Issue.Number, b.Issue.Number))
+	})
+	for _, c := range cards {
+		if !e.retroReady(ctx, c.Issue.Repo) {
+			continue
+		}
+		trs := saved[key(c.Issue.Repo, c.Issue.Number)]
+		r, err := e.prepareRetro(ctx, c, trs)
+		if err != nil {
+			// One bad card must not keep the others from their retros.
+			e.Log.ErrorContext(ctx, "prepare the retro; will retry next poll", "issue", c.Issue.Number, "err", err)
+			continue
+		}
+		if r == nil {
+			continue
+		}
+		started, err := e.Runs.Launch(ctx, *r)
+		if err != nil {
+			// Stop here: there may be a Job, which the next poll clears.
+			e.Log.ErrorContext(ctx, "launch the retro; will retry next poll", "issue", c.Issue.Number, "err", err)
+			return
+		}
+		e.Log.InfoContext(ctx, "launched", "issue", c.Issue.Number, "lane", lane.Retro, "run", started.ID, "repo", r.PushRepo, "branch", r.Branch)
+		return
+	}
+}
+
+func movedAt(c gh.Card) time.Time {
+	if c.LastMove == nil {
+		return time.Time{}
+	}
+	return c.LastMove.At
+}
+
+// retroReady reports whether the lab files for repo were read and hold the
+// skills a retro needs. A missing one is logged once per commit.
+func (e *Engine) retroReady(ctx context.Context, repo string) bool {
+	ls := labOf(ctx, repo)
+	if ls.err != nil {
+		return false // logged when it was read
+	}
+	var missing []string
+	for _, path := range retroSkills {
+		if !slices.ContainsFunc(ls.loaded.Files, func(f labcontext.File) bool { return f.Skill && f.Path == path }) {
+			missing = append(missing, path)
+		}
+	}
+	if len(missing) > 0 && e.firstTime(strings.ToLower(repo), "retro-skills", cmp.Or(ls.loaded.SHA, "none")) {
+		e.Log.ErrorContext(ctx, "no retro starts: the lab context has no such skill", "repo", repo, "sha", ls.loaded.SHA, "files", missing)
+	}
+	return len(missing) == 0
+}
+
+// prepareRetro returns the retro run a Done card is owed, or nil when it is owed
+// none now. The transcripts of a card that never will be are deleted.
+func (e *Engine) prepareRetro(ctx context.Context, c gh.Card, trs []runner.Transcript) (*runner.Run, error) {
+	merged, open, err := e.cardPRs(ctx, c, trs)
+	switch {
+	case err != nil:
+		return nil, err
+	case len(merged) == 0 && open:
+		return nil, nil // it can still merge, however long that takes
+	case len(merged) == 0:
+		return nil, e.deleteTranscripts(ctx, c, trs, "no pull request was merged")
+	}
+	comments, err := e.GitHub.Comments(ctx, c.Issue.Repo, c.Issue.Number)
+	if err != nil {
+		return nil, err
+	}
+	if e.hadRetro(comments) {
+		return nil, e.deleteTranscripts(ctx, c, trs, "it had its retro")
+	}
+	return e.retroRun(ctx, c, trs, merged, comments)
+}
+
+// cardPRs returns the card's merged pull requests, newest first, and whether one
+// is open. The branch name comes from the issue's title, so a renamed issue has
+// several: the transcripts say which its runs used.
+func (e *Engine) cardPRs(ctx context.Context, c gh.Card, trs []runner.Transcript) (merged []gh.PR, open bool, err error) {
+	branches := []string{BranchName(c.Issue.Number, c.Issue.Title)}
+	for _, t := range trs {
+		if t.Branch != "" && !slices.Contains(branches, t.Branch) {
+			branches = append(branches, t.Branch)
+		}
+	}
+	for _, branch := range branches {
+		prs, err := e.GitHub.FindPRs(ctx, c.Issue.Repo, branch)
+		if err != nil {
+			return nil, false, err
+		}
+		for _, pr := range prs {
+			if pr.Merged {
+				merged = append(merged, pr)
+			}
+			open = open || pr.State == "open"
+		}
+	}
+	slices.SortFunc(merged, func(a, b gh.PR) int { return cmp.Compare(b.Number, a.Number) })
+	return merged, open, nil
+}
+
+// hadRetro reports whether orthanc ended a retro on the issue. Its marker is the
+// comment's last: a plan can quote one.
+func (e *Engine) hadRetro(comments []gh.Comment) bool {
+	return slices.ContainsFunc(comments, func(c gh.Comment) bool {
+		i := strings.LastIndex(c.Body, "<!-- orthanc:")
+		if i < 0 || !e.isSelf(c.Author) {
+			return false
+		}
+		ok, _ := marker.Decode(c.Body[i:], "retro", new(retroMarker))
+		return ok
+	})
+}
+
+func (e *Engine) deleteTranscripts(ctx context.Context, c gh.Card, trs []runner.Transcript, why string) error {
+	for _, t := range trs {
+		if err := e.Transcripts.Delete(ctx, t); err != nil {
+			return fmt.Errorf("delete the transcript %s: %w", t.Name, err)
+		}
+	}
+	e.Log.InfoContext(ctx, "deleted a card's transcripts", "issue", c.Issue.Number, "count", len(trs), "reason", why)
+	return nil
+}
+
+type retroPrompt struct {
+	Repo, RepoName, Page, ResultFile string
+	Number                           int
+	HasPlan                          bool
+	Transcripts                      []retroTranscript
+}
+
+type retroTranscript struct{ Path, Lane, Started string }
+
+// retroRun builds the retro's run. It uses none of the card repo's settings: it
+// works in another repository, so they aren't about it.
+func (e *Engine) retroRun(ctx context.Context, c gh.Card, trs []runner.Transcript, merged []gh.PR, comments []gh.Comment) (*runner.Run, error) {
+	repo, n := c.Issue.Repo, c.Issue.Number
+	base, err := e.GitHub.DefaultBranch(ctx, e.RetroRepo)
+	if err != nil {
+		return nil, err
+	}
+	files := map[string]string{"issue.md": e.issueContext(c.Issue, comments)}
+	plan, hasPlan := e.plan(comments)
+	if hasPlan {
+		files["plan.md"] = plan
+	}
+	pr := merged[0]
+	text, err := e.prContext(ctx, repo, &pr)
+	if err != nil {
+		return nil, err
+	}
+	for i, other := range merged[1:] {
+		if i == 0 {
+			text += "\n## The card's other merged pull requests\n\n"
+		}
+		text += fmt.Sprintf("- #%d: %s\n", other.Number, other.URL)
+	}
+	files["pr.md"] = text
+
+	trs = slices.Clone(trs)
+	slices.SortStableFunc(trs, func(a, b runner.Transcript) int { return a.Started.Compare(b.Started) })
+	data := retroPrompt{
+		Repo: repo, RepoName: repoName(repo), Number: n, ResultFile: agentrun.ResultFile, HasPlan: hasPlan,
+		Page: fmt.Sprintf("%s/retros/%s-%d.md", repoName(repo), e.now().UTC().Format(time.DateOnly), n),
+	}
+	for _, t := range trs {
+		started := "at an unknown time"
+		if !t.Started.IsZero() {
+			started = t.Started.UTC().Format(time.RFC3339)
+		}
+		data.Transcripts = append(data.Transcripts, retroTranscript{Path: t.Path(), Lane: string(t.Lane), Started: started})
+	}
+	var prompt bytes.Buffer
+	if err := prompts.ExecuteTemplate(&prompt, "retro.md", data); err != nil {
+		return nil, err
+	}
+	// The clone is the context repo, so only the skills are given as files.
+	loaded := labOf(ctx, repo).loaded
+	var lab []runner.LabFile
+	for _, f := range loaded.Files {
+		if f.Skill {
+			lab = append(lab, runner.LabFile{Path: f.Path, Data: f.Data, Exec: f.Exec, Skill: true})
+		}
+	}
+	// Checked here and not left to Launch, whose failure stops every retro.
+	room := contextRoom(prompt.String(), files, lab)
+	if room < 0 {
+		return nil, fmt.Errorf("its context is %d bytes over the %d-byte limit", -room, runner.MaxContext)
+	}
+	if files["pr.diff"], err = e.prDiff(ctx, repo, &pr, "The rest is not available to this run.", room); err != nil {
+		return nil, err
+	}
+	return &runner.Run{
+		Repo: repo, Issue: n, Lane: lane.Retro, Model: DefaultModels[lane.Retro], Effort: DefaultEfforts[lane.Retro],
+		Deadline: e.deadline(lane.Retro), NoExpiry: true,
+		PushRepo: e.RetroRepo, WriteDir: repoName(repo),
+		Base: base, Branch: fmt.Sprintf("orthanc/retro-%s-%d", repoName(repo), n), Push: true,
+		LabSHA: loaded.SHA, Lab: lab,
+		Prompt: prompt.String(), Context: files, Transcripts: trs,
+	}, nil
+}

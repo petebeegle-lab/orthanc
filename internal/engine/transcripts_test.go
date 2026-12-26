@@ -55,8 +55,9 @@ func (f *fakeTranscripts) Delete(_ context.Context, tr runner.Transcript) error 
 	if f.delErr != nil {
 		return f.delErr
 	}
-	f.kept = slices.DeleteFunc(f.kept, func(k runner.Transcript) bool { return k == tr })
-	return nil
+	return f.runs.faults.do(func() {
+		f.kept = slices.DeleteFunc(f.kept, func(k runner.Transcript) bool { return k == tr })
+	})
 }
 
 func (f *fakeTranscripts) names() string {

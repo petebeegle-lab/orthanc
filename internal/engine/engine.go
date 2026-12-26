@@ -27,17 +27,19 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/trust"
 )
 
-// DefaultModels are the Claude models for the agent lanes (docs/decisions.md,
+// DefaultModels are the Claude models for the agent lanes and the retro (docs/decisions.md,
 // "Claude Code headless, on a subscription token").
 var DefaultModels = map[lane.Lane]string{
 	lane.Planning: "claude-opus-5-6",
 	lane.Building: "claude-opus-5-6",
+	lane.Retro:    "claude-opus-5-6",
 }
 
-// DefaultEfforts are the Claude Code effort levels for the agent lanes.
+// DefaultEfforts are the Claude Code effort levels for the agent lanes and the retro.
 var DefaultEfforts = map[lane.Lane]string{
 	lane.Planning: "medium",
 	lane.Building: "medium",
+	lane.Retro:    "medium",
 }
 
 //go:embed prompts/*.md
@@ -53,6 +55,7 @@ type GitHub interface {
 	UpdateComment(ctx context.Context, repo string, id int64, body string) error
 	DefaultBranch(ctx context.Context, repo string) (string, error)
 	FindPR(ctx context.Context, repo, head string) (*gh.PR, error)
+	FindPRs(ctx context.Context, repo, head string) ([]gh.PR, error)
 	Reviews(ctx context.Context, repo string, number int) ([]gh.Review, error)
 	ReviewComments(ctx context.Context, repo string, number int) ([]gh.ReviewComment, error)
 	PRDiff(ctx context.Context, repo string, number, limit int) (gh.Diff, error)
@@ -122,6 +125,10 @@ type Engine struct {
 	// Transcripts keeps each run's transcript for its card's retro; nil means
 	// none are kept.
 	Transcripts Transcripts
+	// RetroRepo is the repository (owner/name) retros write to, the one Lab
+	// reads. No retro starts while it or Transcripts is unset, but one that has a
+	// Job is still handled.
+	RetroRepo string
 
 	logMu  sync.Mutex
 	logged map[string]string // what was last logged per repo and kind, by config SHA
@@ -179,7 +186,7 @@ type candidate struct {
 // Launch happens at once. Launches are queued: they start in the order the
 // cards entered their lanes, while fewer than the limit of runs are active.
 // The count comes from the Jobs and the queue from the board, so nothing is
-// kept between polls.
+// kept between polls. A retro starts last, if a slot is left.
 func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, views []controller.View) {
 	runs, err := e.Runs.All(ctx)
 	if err != nil {
@@ -190,14 +197,20 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 	ctx = context.WithValue(ctx, labKey{}, e.loadLabs(ctx, views))
 	saver := e.newSaver(ctx, b, board)
 	now := e.now()
+	// Retros are taken out before runs are matched to cards: a retro's card is in
+	// Done and closed, which would cancel it.
+	runs, retros := splitRetros(runs)
+	retros = e.tendRetros(ctx, b, retros)
 	latest := map[string]runner.State{}
-	active := 0
-	var holdUntil time.Time
 	for _, st := range runs {
 		k := key(st.Repo, st.Issue)
 		if cur, ok := latest[k]; !ok || st.Created.After(cur.Created) {
 			latest[k] = st
 		}
+	}
+	active := 0
+	var holdUntil time.Time
+	for _, st := range slices.Concat(runs, retros) {
 		// A Job that has not finished holds a slot, a suspended one included.
 		if !st.Done() {
 			active++
@@ -207,6 +220,9 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 		}
 	}
 	var queue []candidate
+	// cardOwed is set when a card may still need a run that this poll couldn't
+	// start, or a run has just hit the usage limit. No retro goes ahead of it.
+	cardOwed := false
 	for _, v := range views {
 		c := v.Card
 		var run *runner.State
@@ -214,6 +230,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 			if st.Done() {
 				if st, err = e.Runs.Get(ctx, st.ID); err != nil {
 					e.Log.ErrorContext(ctx, "read run", "issue", c.Issue.Number, "run", st.ID, "err", err)
+					cardOwed = true
 					continue
 				}
 				// Not left until the delete: a run can wait to be relaunched for
@@ -241,6 +258,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 			retried, err := e.retried(ctx, c, run)
 			if err != nil {
 				e.Log.ErrorContext(ctx, "read comments; will retry next poll", "issue", c.Issue.Number, "err", err)
+				cardOwed = true
 				continue
 			}
 			in.Retried = retried
@@ -250,6 +268,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 			pr, err := e.GitHub.FindPR(ctx, c.Issue.Repo, branchOf(c, run))
 			if err != nil {
 				e.Log.ErrorContext(ctx, "find the PR; will retry next poll", "issue", c.Issue.Number, "err", err)
+				cardOwed = true
 				continue
 			}
 			in.OpenPR = pr != nil && pr.State == "open"
@@ -261,6 +280,9 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 		if slices.ContainsFunc(actions, func(a Action) bool { return a.Kind == Launch }) {
 			queue = append(queue, candidate{card: c, run: run, in: in, actions: actions, since: since})
 			continue
+		}
+		if slices.ContainsFunc(actions, func(a Action) bool { return a.Kind == Hold }) {
+			cardOwed = true
 		}
 		e.act(ctx, board, saver, c, run, in, actions)
 	}
@@ -284,8 +306,14 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 		default:
 			if e.act(ctx, board, saver, q.card, q.run, q.in, q.actions) {
 				active++
+			} else {
+				cardOwed = true
 			}
 		}
+	}
+	// One retro at a time, counting one that is held or not yet handled.
+	if len(retros) == 0 && !cardOwed && !holdUntil.After(now) && active < limit {
+		e.startRetro(ctx, views, saver, latest)
 	}
 }
 
@@ -406,7 +434,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	// The diff comes last: it is the one file that can be cut to fit.
 	if pr != nil {
-		if files["pr.diff"], err = e.prDiff(ctx, repo, pr, base, contextRoom(prompt.String(), files, lab)); err != nil {
+		if files["pr.diff"], err = e.prDiff(ctx, repo, pr, "For all of it, run: git diff origin/"+base+"...HEAD", contextRoom(prompt.String(), files, lab)); err != nil {
 			return err
 		}
 	}

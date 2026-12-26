@@ -27,15 +27,47 @@ const (
 	self = "orthanc-petebeegle-labs[bot]"
 )
 
+// faults makes one write fail, before or after it took effect. The second is
+// what a crash or a lost answer looks like. A nil faults fails nothing.
+type faults struct {
+	writes int // made so far
+	at     int // the write that fails, from 1; 0 for none
+	after  bool
+}
+
+var errFault = errors.New("injected failure")
+
+func (f *faults) do(write func()) error {
+	if f == nil {
+		write()
+		return nil
+	}
+	f.writes++
+	if f.writes != f.at {
+		write()
+		return nil
+	}
+	if f.after {
+		write()
+	}
+	return errFault
+}
+
 // fakeGitHub is an in-memory GitHub for one repository.
 type fakeGitHub struct {
+	faults   *faults
 	moves    []string // lane names, in order
 	moveErr  error
 	comments map[int][]gh.Comment // by issue or PR number
 	nextID   int64
 	prs      map[string]*gh.PR // by head branch
 	created  []gh.NewPR
-	reads    int // calls to Comments
+	// lists is every pull request by head branch, newest first, for FindPRs.
+	lists     map[string][]gh.PR
+	listErr   map[string]error // by head branch
+	createdIn []string         // the repository of each created pull request
+	prErr     error            // returned by CreatePR
+	reads     int              // calls to Comments
 
 	// What the open pull request holds; see prcontext_test.go.
 	reviews     []gh.Review
@@ -63,9 +95,15 @@ func (f *fakeGitHub) Comments(_ context.Context, _ string, n int) ([]gh.Comment,
 }
 
 func (f *fakeGitHub) CreateComment(_ context.Context, _ string, n int, body string) (int64, error) {
-	f.nextID++
-	f.comments[n] = append(f.comments[n], gh.Comment{ID: f.nextID, Author: self, Body: body, CreatedAt: time.Now()})
-	return f.nextID, nil
+	err := f.faults.do(func() {
+		f.nextID++
+		f.comments[n] = append(f.comments[n], gh.Comment{ID: f.nextID, Author: self, Body: body, CreatedAt: time.Now()})
+	})
+	return f.nextID, err
+}
+
+func (f *fakeGitHub) FindPRs(_ context.Context, _, head string) ([]gh.PR, error) {
+	return f.lists[head], f.listErr[head]
 }
 
 func (f *fakeGitHub) UpdateComment(_ context.Context, _ string, id int64, body string) error {
@@ -86,11 +124,18 @@ func (f *fakeGitHub) FindPR(_ context.Context, _, head string) (*gh.PR, error) {
 	return f.prs[head], nil
 }
 
-func (f *fakeGitHub) CreatePR(_ context.Context, _ string, p gh.NewPR) (gh.PR, error) {
-	f.created = append(f.created, p)
-	pr := gh.PR{Number: 40 + len(f.created), State: "open", URL: "https://example/pull"}
-	f.prs[p.Head] = &pr
-	return pr, nil
+func (f *fakeGitHub) CreatePR(_ context.Context, repo string, p gh.NewPR) (gh.PR, error) {
+	if f.prErr != nil {
+		return gh.PR{}, f.prErr
+	}
+	var pr gh.PR
+	err := f.faults.do(func() {
+		f.created = append(f.created, p)
+		f.createdIn = append(f.createdIn, repo)
+		pr = gh.PR{Number: 40 + len(f.created), State: "open", URL: "https://example/pull"}
+		f.prs[p.Head] = &pr
+	})
+	return pr, err
 }
 
 func (f *fakeGitHub) human(n int, author, body string) {
@@ -100,6 +145,8 @@ func (f *fakeGitHub) human(n int, author, body string) {
 
 // fakeRuns is an in-memory runner.
 type fakeRuns struct {
+	faults    *faults
+	launchErr error // returned by Launch, without a Job
 	launched  []runner.Run
 	states    map[string]*runner.State
 	deleted   []string
@@ -110,9 +157,17 @@ type fakeRuns struct {
 func newFakeRuns() *fakeRuns { return &fakeRuns{states: map[string]*runner.State{}} }
 
 func (f *fakeRuns) Launch(_ context.Context, r runner.Run) (runner.Run, error) {
+	if f.launchErr != nil {
+		return r, f.launchErr
+	}
 	r.ID = fmt.Sprintf("run%d", len(f.launched)+1)
+	st := &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Branch: r.Branch, PushRepo: r.PushRepo, Phase: runner.Pending, Created: time.Now(), Deadline: r.Deadline}
+	// A crash part way through leaves the Job suspended.
+	if err := f.faults.do(func() { f.states[r.ID] = st }); err != nil {
+		return r, err
+	}
+	st.Phase = runner.Running
 	f.launched = append(f.launched, r)
-	f.states[r.ID] = &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Branch: r.Branch, Phase: runner.Running, Created: time.Now(), Deadline: r.Deadline}
 	return r, nil
 }
 
@@ -128,9 +183,10 @@ func (f *fakeRuns) Cancel(_ context.Context, id string) error {
 	if f.cancelErr != nil {
 		return f.cancelErr
 	}
-	delete(f.states, id)
-	f.deleted = append(f.deleted, id)
-	return nil
+	return f.faults.do(func() {
+		delete(f.states, id)
+		f.deleted = append(f.deleted, id)
+	})
 }
 
 func (f *fakeRuns) All(context.Context) ([]runner.State, error) {
