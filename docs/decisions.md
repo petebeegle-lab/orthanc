@@ -351,6 +351,11 @@ needs only a different secret.
   last question are the exceptions, and each has its own file. Both are found by
   the marker on a comment orthanc wrote; a copy in anyone else's comment is
   ignored.
+- The plan comes back whole, whatever it contains. orthanc removes only its own
+  header, its own marker (the comment's last plan marker) and its footer, and
+  the footer only where it ends the comment. A `---` line or a quoted footer
+  inside the plan stays. A footer that orthanc doesn't recognise, or one with a
+  note added below it, stays too, and so does the note.
 - `/context/question.md` holds the question orthanc last posted for the lane,
   and when. The comments after it in `issue.md` are the answer. The question's
   marker records the lane and which run's plan was current, and the question is
@@ -371,7 +376,9 @@ needs only a different secret.
 **Why.** It keeps GitHub as the only memory. Context stays bounded instead of
 growing with every round. A run that starts without the review finds nothing
 to do and blocks the card, so a missing review must not pass unnoticed. An
-answer such as "the second one" means nothing without its question.
+answer such as "the second one" means nothing without its question. A person
+approves the plan they see in the comment, so the run must build from all of
+it: an extra footer does no harm, and a missing half does.
 
 **Rules out.** `--resume` and storing transcripts on a volume.
 
