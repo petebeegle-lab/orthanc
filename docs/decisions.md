@@ -97,8 +97,12 @@ account.
 - Push trusts nothing in the workspace. It creates a fresh bare repository,
   fetches the remote's current tip and the agent's HEAD into it, and pushes
   from there. The agent's git config, hooks and URL rewrites never run. It
-  refuses a push that rewrites the branch's history, or whose commits contain
-  one of the run's credentials, as written or base64-encoded.
+  refuses a push that rewrites the history of a branch that already exists,
+  or whose commits contain one of the run's credentials, as written or
+  base64-encoded. On a first build there is no branch and so no history to
+  rewrite: the agent's commits may sit on an older `main`, because `main` can
+  move while the run goes. The secret scan covers every commit not already on
+  the base branch's current tip.
 - The push Secret and the context ConfigMap are owned by the Job, so deleting
   the Job deletes them. The Job is created suspended and released only once
   both exist.

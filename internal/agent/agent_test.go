@@ -99,6 +99,17 @@ func remoteHas(t *testing.T, w *world, ref string) (string, bool) {
 	return strings.TrimSpace(string(out)), err == nil
 }
 
+// mainMoves plays a merge to main while the run is going.
+func mainMoves(t *testing.T, w *world) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "other")
+	git(t, filepath.Dir(dir), "clone", w.remote, dir)
+	writeFile(t, filepath.Join(dir, "merged.txt"), "merged\n")
+	git(t, dir, "add", ".")
+	git(t, dir, "commit", "-m", "feat: merged elsewhere")
+	git(t, dir, "push", "origin", "HEAD:main")
+}
+
 func finish(t *testing.T, w *world) agentrun.Outcome {
 	t.Helper()
 	var logs bytes.Buffer
@@ -193,6 +204,69 @@ func TestFinishWithNoCommitsPushesNothing(t *testing.T) {
 	}
 }
 
+func TestFinishPushesAFirstBuildAfterMainMoved(t *testing.T) {
+	w := newWorld(t)
+	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	agentCommits(t, w, "a.txt", "a\n", "feat: a")
+	head := git(t, w.cfg.RepoDir, "rev-parse", "HEAD")
+	writeResult(t, w, agentrun.Summary, "added a")
+	mainMoves(t, w)
+
+	out := finish(t, w)
+
+	if out.Error != "" || !out.Pushed || out.Head != head {
+		t.Fatalf("outcome = %+v, want pushed %s", out, head)
+	}
+	if got, ok := remoteHas(t, w, "refs/heads/"+w.cfg.Branch); !ok || got != head {
+		t.Errorf("remote branch = %q (exists %v), want %s", got, ok, head)
+	}
+}
+
+func TestFinishWithNoCommitsAfterMainMovedPushesNothing(t *testing.T) {
+	w := newWorld(t)
+	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	writeResult(t, w, agentrun.Question, "which way?")
+	mainMoves(t, w)
+
+	out := finish(t, w)
+
+	if out.Error != "" || out.Pushed {
+		t.Errorf("outcome = %+v, want no push and no error", out)
+	}
+	if _, ok := remoteHas(t, w, "refs/heads/"+w.cfg.Branch); ok {
+		t.Error("an empty branch was pushed")
+	}
+}
+
+func TestFinishRefusesRewrittenHistoryAfterMainMoved(t *testing.T) {
+	w := newWorld(t)
+	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	agentCommits(t, w, "a.txt", "a\n", "feat: a")
+	writeResult(t, w, agentrun.Summary, "a")
+	if first := finish(t, w); !first.Pushed {
+		t.Fatalf("setup push failed: %+v", first)
+	}
+	tip, _ := remoteHas(t, w, "refs/heads/"+w.cfg.Branch)
+	mainMoves(t, w)
+	git(t, w.cfg.RepoDir, "reset", "--hard", "HEAD~1")
+	agentCommits(t, w, "b.txt", "b\n", "feat: b instead")
+
+	out := finish(t, w)
+
+	if out.Pushed || !strings.Contains(out.Error, "rewrite") {
+		t.Errorf("outcome = %+v, want a refused history rewrite", out)
+	}
+	if got, _ := remoteHas(t, w, "refs/heads/"+w.cfg.Branch); got != tip {
+		t.Error("the branch was overwritten")
+	}
+}
+
 func TestFinishDoesNotPushWhenTheLaneDoesNotPush(t *testing.T) {
 	w := newWorld(t)
 	w.cfg.Push = false
@@ -274,19 +348,22 @@ func TestFinishRefusesRewrittenHistory(t *testing.T) {
 }
 
 func TestFinishRefusesToPushASecret(t *testing.T) {
-	for name, place := range map[string]string{"in a file": "file", "in a commit message": "message"} {
+	for name, place := range map[string]string{"in a file": "file", "in a commit message": "message", "after main moved": "moved"} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			w.cfg.Secrets = []string{"sk-ant-oat01-SECRETVALUE"}
 			if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
 			}
-			if place == "file" {
+			if place == "file" || place == "moved" {
 				agentCommits(t, w, "leak.txt", "token=sk-ant-oat01-SECRETVALUE\n", "feat: harmless")
 			} else {
 				agentCommits(t, w, "a.txt", "a\n", "feat: sk-ant-oat01-SECRETVALUE")
 			}
 			writeResult(t, w, agentrun.Summary, "done")
+			if place == "moved" {
+				mainMoves(t, w)
+			}
 
 			out := finish(t, w)
 

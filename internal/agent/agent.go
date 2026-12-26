@@ -284,11 +284,18 @@ func finishRun(ctx context.Context, cfg Config, st agentrun.ClaudeStatus) (agent
 	if err != nil {
 		return o, err
 	}
-	if oldSHA == newSHA {
-		return o, nil // no commits
-	}
-	if _, err := g.run(ctx, repo, "merge-base", "--is-ancestor", oldSHA, newSHA); err != nil {
-		return o, fmt.Errorf("refusing to rewrite history: %s is not built on %s's tip", short(newSHA), from)
+	if exists {
+		if oldSHA == newSHA {
+			return o, nil // no commits
+		}
+		// Only history already on the remote branch needs protecting.
+		if _, err := g.run(ctx, repo, "merge-base", "--is-ancestor", oldSHA, newSHA); err != nil {
+			return o, fmt.Errorf("refusing to rewrite history: %s is not built on %s's tip", short(newSHA), cfg.Branch)
+		}
+	} else if _, err := g.run(ctx, repo, "merge-base", "--is-ancestor", newSHA, oldSHA); err == nil {
+		// First build: there is no remote history to rewrite, and main may have
+		// moved since the clone. HEAD already on main's tip means no commits.
+		return o, nil
 	}
 	if err := scanForSecrets(ctx, g, repo, oldSHA, newSHA, append(cfg.Secrets, token)); err != nil {
 		return o, err
