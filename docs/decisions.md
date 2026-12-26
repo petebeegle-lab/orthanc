@@ -106,8 +106,21 @@ account.
   or whose commits contain one of the run's credentials, as written or
   base64-encoded. On a first build there is no branch and so no history to
   rewrite: the agent's commits may sit on an older `main`, because `main` can
-  move while the run goes. The secret scan covers every commit not already on
-  the base branch's current tip.
+  move while the run goes.
+- The credential scan of the commits covers everything the push would publish:
+  every commit, tree and file content the remote branch doesn't have yet, or the
+  base branch on a first build. It also reads the full path of every changed
+  file, because a tree object holds only one segment of a path.
+  - It reads git objects, not patches. A patch leaves out binary files, and one
+    NUL byte makes a file binary. It also leaves out what a merge commit
+    changes. Asking git for both (`--text -m`) prints a binary file in full at
+    every change and a merge once for each parent, which can be more than the
+    push step's memory holds. The objects scan reads each new object once, and
+    streams it.
+  - So a credential in a commit's author name, or in a file that a later commit
+    deletes, is refused as well. A commit that only removes a credential the
+    remote already has is pushed, because refusing it would block the clean-up.
+    A commit that edits a file and leaves such a credential in it is refused.
 - In every lane, the push step scans the result for the same credentials in the
   same forms before anything else uses it: the file as written, then the kind
   and body it decodes to, because JSON can write any character as an escape. On
@@ -135,7 +148,9 @@ account.
 - Both credential scans catch accidents, not an agent set on leaking. A
   credential that is split up or encoded another way gets past them. So can
   ordinary shell output: `echo "$TOKEN" | base64` encodes the newline too, which
-  can change the last characters, and `base64` wraps long lines.
+  can change the last characters, and `base64` wraps long lines. Nothing is
+  unpacked or converted, so a credential in a zip, a gzip, a compressed PDF or
+  UTF-16 text gets past them too.
 - A run may name a push repository other than its card's. It then clones and
   pushes to that one, and its token covers that one instead of the card's, never
   both. The Job's labels and name keep the card's repository and issue, because
