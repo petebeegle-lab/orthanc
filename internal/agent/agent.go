@@ -138,16 +138,25 @@ type gitRunner struct {
 
 // run executes git in dir with hooks disabled and returns trimmed stdout.
 func (g gitRunner) run(ctx context.Context, dir string, args ...string) (string, error) {
-	args = append([]string{"-c", "core.hooksPath=/dev/null"}, args...)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Dir = dir
-	cmd.Env = g.env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", args[2], err, strings.TrimSpace(stderr.String()))
+	var stdout bytes.Buffer
+	if err := g.stream(ctx, dir, nil, &stdout, args...); err != nil {
+		return "", err
 	}
 	return strings.TrimSpace(stdout.String()), nil
+}
+
+// stream executes git in dir with hooks disabled, reading stdin and writing its
+// output to stdout as it comes. Use it when the output may not fit in memory.
+func (g gitRunner) stream(ctx context.Context, dir string, stdin io.Reader, stdout io.Writer, args ...string) error {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
+	cmd.Dir = dir
+	cmd.Env = g.env
+	var stderr bytes.Buffer
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return nil
 }
 
 // remoteHas reports whether the remote has branch.
@@ -448,35 +457,6 @@ func readResult(path string, secrets []string) (agentrun.Result, error) {
 		return agentrun.Result{}, fmt.Errorf("the agent's result is unusable: %w", err)
 	}
 	return r, nil
-}
-
-// scanForSecrets refuses commits whose patches or messages contain any of the
-// run's credentials, as written or base64-encoded. It never repeats the value.
-func scanForSecrets(ctx context.Context, g gitRunner, repo, oldSHA, newSHA string, secrets []string) error {
-	history, err := g.run(ctx, repo, "log", "--patch", "--format=%B", oldSHA+".."+newSHA)
-	if err != nil {
-		return err
-	}
-	if containsSecret(history, secrets) {
-		return errors.New("refusing to push: the commits contain a secret (one of this run's credentials)")
-	}
-	return nil
-}
-
-// containsSecret reports whether text holds any of secrets, as written or
-// base64-encoded. Values too short to be a credential are skipped.
-func containsSecret(text string, secrets []string) bool {
-	for _, s := range secrets {
-		if len(s) < 8 {
-			continue
-		}
-		for _, form := range []string{s, base64.StdEncoding.EncodeToString([]byte(s)), base64.RawStdEncoding.EncodeToString([]byte(s))} {
-			if strings.Contains(text, form) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func mkdirAll(dir string) string {
