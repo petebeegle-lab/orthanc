@@ -2,10 +2,12 @@ package repoconfig
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 )
 
@@ -75,6 +77,10 @@ func (l *Loader) Load(ctx context.Context, repo string) (Loaded, error) {
 func (l *Loader) read(ctx context.Context, repo, sha string) (Loaded, error) {
 	out := Loaded{SHA: sha}
 	data, found, err := l.src.FileAt(ctx, repo, sha, Path)
+	if unusable(err) {
+		out.Err = fmt.Errorf("%s: %w", Path, err)
+		return out, nil
+	}
 	if err != nil {
 		return Loaded{}, fmt.Errorf("read %s at %s: %w", Path, sha, err)
 	}
@@ -93,6 +99,10 @@ func (l *Loader) read(ctx context.Context, repo, sha string) (Loaded, error) {
 			continue
 		}
 		text, found, err := l.src.FileAt(ctx, repo, sha, p)
+		if unusable(err) {
+			out.Err = fmt.Errorf("prompt %s: %w", p, err)
+			return out, nil
+		}
 		if err != nil {
 			return Loaded{}, fmt.Errorf("read %s at %s: %w", p, sha, err)
 		}
@@ -106,4 +116,10 @@ func (l *Loader) read(ctx context.Context, repo, sha string) (Loaded, error) {
 		out.Prompts[ln] = strings.TrimSpace(string(text))
 	}
 	return out, nil
+}
+
+// unusable reports whether err is the repo's own mistake, which only a new
+// commit can fix, rather than a failure to reach GitHub.
+func unusable(err error) bool {
+	return errors.Is(err, gh.ErrTooLarge) || errors.Is(err, gh.ErrNotFile)
 }

@@ -2,6 +2,7 @@ package gh_test
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,7 +89,36 @@ func TestFileAtTooLarge(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := gh.NewClient(srv.Client(), srv.URL)
-	if _, _, err := c.FileAt(context.Background(), "o/r", "abc", "big.md"); err == nil {
-		t.Error("a file over the size limit was accepted")
+	if _, _, err := c.FileAt(context.Background(), "o/r", "abc", "big.md"); !errors.Is(err, gh.ErrTooLarge) {
+		t.Errorf("err = %v, want ErrTooLarge", err)
+	}
+}
+
+// An outage with a long error page must stay an outage: it says nothing about
+// the file.
+func TestFileAtLongErrorPageIsNotTooLarge(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(strings.Repeat("x", 300<<10)))
+	}))
+	defer srv.Close()
+	c := gh.NewClient(srv.Client(), srv.URL)
+	_, _, err := c.FileAt(context.Background(), "o/r", "abc", "a.md")
+	var he *gh.HTTPError
+	if !errors.As(err, &he) || he.Status != http.StatusBadGateway || errors.Is(err, gh.ErrTooLarge) {
+		t.Errorf("err = %v, want the 502", err)
+	}
+}
+
+func TestFileAtDirectory(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// GitHub ignores the raw media type for a directory and lists it.
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write([]byte(`[{"name":"a.md"}]`))
+	}))
+	defer srv.Close()
+	c := gh.NewClient(srv.Client(), srv.URL)
+	if _, _, err := c.FileAt(context.Background(), "o/r", "abc", "docs"); !errors.Is(err, gh.ErrNotFile) {
+		t.Errorf("err = %v, want ErrNotFile", err)
 	}
 }

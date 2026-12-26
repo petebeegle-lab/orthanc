@@ -2,9 +2,12 @@ package repoconfig_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/repoconfig"
 )
@@ -14,6 +17,7 @@ type fakeSource struct {
 	sha    string
 	files  map[string]string // by path, at any sha
 	reads  []string          // FileAt calls, as sha:path
+	errs   map[string]error  // FileAt errors, by path
 	heads  int
 }
 
@@ -24,6 +28,9 @@ func (f *fakeSource) HeadSHA(context.Context, string, string) (string, error) {
 }
 func (f *fakeSource) FileAt(_ context.Context, _, sha, path string) ([]byte, bool, error) {
 	f.reads = append(f.reads, sha+":"+path)
+	if err := f.errs[path]; err != nil {
+		return nil, false, err
+	}
 	s, ok := f.files[path]
 	return []byte(s), ok, nil
 }
@@ -92,5 +99,48 @@ func TestLoaderInvalidFile(t *testing.T) {
 	_, _ = l.Load(context.Background(), "o/r")
 	if len(src.reads) != 1 {
 		t.Errorf("an invalid file was read again at the same SHA: %v", src.reads)
+	}
+}
+
+// A file that can never be read at this commit is the repo owner's to fix, so
+// it is invalid settings, cached like any other, and not a GitHub outage.
+func TestLoaderUnusableFilesAreInvalid(t *testing.T) {
+	const prompt = ".github/orthanc/building.md"
+	for _, tc := range []struct {
+		name, path string
+		err        error
+		reads      int
+	}{
+		{"settings too large", repoconfig.Path, gh.ErrTooLarge, 1},
+		{"prompt too large", prompt, gh.ErrTooLarge, 2},
+		{"prompt is a directory", prompt, gh.ErrNotFile, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := &fakeSource{branch: "main", sha: "s1",
+				files: map[string]string{repoconfig.Path: cfgYAML},
+				errs:  map[string]error{tc.path: fmt.Errorf("GET x: %w", tc.err)}}
+			l := repoconfig.NewLoader(src)
+			for range 2 {
+				got, err := l.Load(context.Background(), "o/r")
+				if err != nil || got.SHA != "s1" || !errors.Is(got.Err, tc.err) || !strings.Contains(got.Err.Error(), tc.path) {
+					t.Fatalf("Load = %+v, %v; want invalid settings naming %s", got, err, tc.path)
+				}
+			}
+			if len(src.reads) != tc.reads {
+				t.Errorf("reads = %v, want each file read once per SHA", src.reads)
+			}
+		})
+	}
+}
+
+func TestLoaderOutageIsNotCached(t *testing.T) {
+	src := &fakeSource{branch: "main", sha: "s1", errs: map[string]error{repoconfig.Path: errors.New("502")}}
+	l := repoconfig.NewLoader(src)
+	if _, err := l.Load(context.Background(), "o/r"); err == nil {
+		t.Fatal("an unreachable GitHub was reported as settings")
+	}
+	src.errs = nil
+	if got, err := l.Load(context.Background(), "o/r"); err != nil || got.Err != nil {
+		t.Errorf("after recovery: %+v, %v", got, err)
 	}
 }

@@ -25,7 +25,7 @@ Unknown fields are errors, so a typo is caught rather than ignored.
 | `lanes.planning`, `lanes.building` | Settings for that agent lane. Other lane names are errors: lanes belong to the board, not the repo. | none |
 | `model` | Passed to `claude --model`. An alias (`opus`, `sonnet`) or a full model ID. Letters, digits and `. _ [ ] -` only, starting with a letter or digit. A typo is not caught here; the run fails. | Planning: `claude-opus-5-5`. Building: `claude-sonnet-5-5`. |
 | `timeout` | The run's time limit, a Go duration such as `30m`. Must be positive. Values above 50 minutes are clamped to 50 minutes, below the one-hour life of the push token. | 45 minutes |
-| `prompt` | A file in the repo, relative to its root, with no `..`. | none |
+| `prompt` | A file in the repo, relative to its root, with no `..`. At most 256 KiB, as is `orthanc.yaml` itself. | none |
 | `agentImage` | An image for the `claude` step, pinned by digest (`name@sha256:<64 hex digits>`). It must be built `FROM` orthanc's agent image; orthanc can't check that. | orthanc's agent image |
 
 ## How the settings are used
@@ -53,7 +53,8 @@ Unknown fields are errors, so a typo is caught rather than ignored.
 
 - A missing file, or a prompt file that doesn't exist, means the built-in
   defaults apply. A missing prompt is logged as a warning once per commit.
-- An **invalid** file means orthanc launches no new runs for that repo. That
+- An **invalid** file means orthanc launches no new runs for that repo. A
+  `prompt` that names a directory, or any file over 256 KiB, is invalid too. That
   covers first launches, retries and relaunches after a usage-limit hold. Cards
   wait in their lane, and the log says `queued ... reason="invalid repo config"`.
   The error is logged once per config commit. Runs already going are

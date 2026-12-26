@@ -2,6 +2,7 @@ package gh
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,13 @@ import (
 // maxFile is the most FileAt reads: settings and prompts are small, and the
 // text goes into a ConfigMap.
 const maxFile = 256 << 10
+
+// Why FileAt can never return a path's contents at a commit, however often it
+// is asked. Any other error may pass.
+var (
+	ErrTooLarge = errors.New("larger than orthanc reads")
+	ErrNotFile  = errors.New("not a file")
+)
 
 type etagged struct{ etag, sha string }
 
@@ -38,7 +46,7 @@ func (c *Client) HeadSHA(ctx context.Context, repo, branch string) (string, erro
 	case status == http.StatusNotModified && prev.sha != "":
 		return prev.sha, nil
 	case status < 200 || status > 299:
-		return "", &HTTPError{Method: "GET", URL: u, Status: status, Message: errMessage(body)}
+		return "", &HTTPError{Method: "GET", URL: u, Status: status, Message: snippet(body)}
 	}
 	sha := strings.TrimSpace(string(body))
 	if sha == "" {
@@ -54,14 +62,15 @@ func (c *Client) HeadSHA(ctx context.Context, repo, branch string) (string, erro
 }
 
 // FileAt returns the raw contents of path in repo at the commit ref. found is
-// false when the file does not exist there.
+// false when the file does not exist there. An error wrapping ErrTooLarge or
+// ErrNotFile is about the path itself, so asking again at ref won't help.
 func (c *Client) FileAt(ctx context.Context, repo, ref, path string) (data []byte, found bool, err error) {
 	segs := strings.Split(path, "/")
 	for i, s := range segs {
 		segs[i] = url.PathEscape(s)
 	}
 	u := c.baseURL + "/repos/" + repo + "/contents/" + strings.Join(segs, "/") + "?" + url.Values{"ref": {ref}}.Encode()
-	status, _, body, err := c.get(ctx, u, http.Header{"Accept": {"application/vnd.github.raw"}}, maxFile)
+	status, h, body, err := c.get(ctx, u, http.Header{"Accept": {"application/vnd.github.raw"}}, maxFile)
 	if err != nil {
 		return nil, false, err
 	}
@@ -69,7 +78,11 @@ func (c *Client) FileAt(ctx context.Context, repo, ref, path string) (data []byt
 	case status == http.StatusNotFound:
 		return nil, false, nil
 	case status < 200 || status > 299:
-		return nil, false, &HTTPError{Method: "GET", URL: u, Status: status, Message: errMessage(body)}
+		return nil, false, &HTTPError{Method: "GET", URL: u, Status: status, Message: snippet(body)}
+	case strings.HasPrefix(h.Get("Content-Type"), "application/json"):
+		// A file comes back as the raw type, even a .json one. A directory
+		// ignores the Accept header and is listed as JSON.
+		return nil, false, fmt.Errorf("GET %s: %w", u, ErrNotFile)
 	}
 	return body, true, nil
 }
@@ -95,11 +108,11 @@ func (c *Client) get(ctx context.Context, u string, hdr http.Header, limit int64
 		return 0, nil, nil, fmt.Errorf("GET %s: read response: %w", u, err)
 	}
 	if int64(len(body)) > limit {
-		return 0, nil, nil, fmt.Errorf("GET %s: response over %d bytes", u, limit)
+		if resp.StatusCode > 299 {
+			// A long error page says nothing about the file: keep the status.
+			return resp.StatusCode, resp.Header, body[:limit], nil
+		}
+		return 0, nil, nil, fmt.Errorf("GET %s: %w: over %d bytes", u, ErrTooLarge, limit)
 	}
 	return resp.StatusCode, resp.Header, body, nil
-}
-
-func errMessage(body []byte) string {
-	return snippet(body)
 }
