@@ -513,7 +513,9 @@ them.
   cache key of its own.
 - Both jobs reset Go's `trim.txt` after the cache is restored. Go deletes
   entries unused for 5 days, checking at most once a day, so it would empty an
-  older cache partway through the job.
+  older cache partway through the job (#66). A test in `internal/docscheck`
+  fails unless the step straight after each setup-go resets it, and runs that
+  step against an old cache and a cold one.
 
 **Why.** The steps don't depend on each other, but one job ran them in turn:
 315s in a typical run on 2026-12-26, of which the controller image took 108s.

@@ -1,13 +1,17 @@
 package docscheck_test
 
 import (
+	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 )
@@ -26,12 +30,15 @@ type ciJob struct {
 	If              string   `json:"if"`
 	Needs           []string `json:"needs"`
 	ContinueOnError any      `json:"continue-on-error"`
-	Steps           []struct {
-		Run             string            `json:"run"`
-		Uses            string            `json:"uses"`
-		Env             map[string]string `json:"env"`
-		ContinueOnError any               `json:"continue-on-error"`
-	} `json:"steps"`
+	Steps           []ciStep `json:"steps"`
+}
+
+// ciStep is what these tests read of a workflow step.
+type ciStep struct {
+	Run             string            `json:"run"`
+	Uses            string            `json:"uses"`
+	Env             map[string]string `json:"env"`
+	ContinueOnError any               `json:"continue-on-error"`
 }
 
 // ciJobs returns the workflow's jobs by name.
@@ -193,5 +200,71 @@ func TestCheckPassesOnlyIfEveryJobSucceeded(t *testing.T) {
 				t.Errorf("passed = %v, want %v (%v)\n%s", passed, tc.pass, err, out)
 			}
 		})
+	}
+}
+
+// Go trims its build cache unless trim.txt holds a Unix time less than a day
+// old, and a restored cache keeps its old timestamps. So every job that sets
+// up Go must reset trim.txt straight after, before anything builds. See "CI
+// runs parallel jobs behind `check`" in docs/decisions.md.
+func TestCIStopsGoTrimmingTheRestoredCache(t *testing.T) {
+	jobs := ciJobs(t, readFile(t, "../../.github/workflows/ci.yml"))
+	found := false
+	for _, name := range slices.Sorted(maps.Keys(jobs)) {
+		steps := jobs[name].Steps
+		setup := slices.IndexFunc(steps, func(s ciStep) bool {
+			return strings.HasPrefix(s.Uses, "actions/setup-go@")
+		})
+		if setup < 0 {
+			continue
+		}
+		found = true
+		t.Run(name, func(t *testing.T) {
+			// Check what the step is before running it: any other step could
+			// be `make test`, which would run this test again.
+			if setup+1 == len(steps) || !strings.Contains(steps[setup+1].Run, "trim.txt") {
+				t.Fatalf("the step after actions/setup-go in job %s must reset trim.txt in the Go build cache, or Go trims the restored cache mid-job", name)
+			}
+			step := steps[setup+1].Run
+
+			// A cache older than 5 days: trim.txt holds an old time.
+			cache := t.TempDir()
+			trim := filepath.Join(cache, "trim.txt")
+			old := strconv.FormatInt(time.Now().Add(-7*24*time.Hour).Unix(), 10)
+			if err := os.WriteFile(trim, []byte(old), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runTrimStep(t, step, cache)
+			assertFreshTrim(t, trim)
+
+			// A cold cache: the directory doesn't exist yet.
+			cold := filepath.Join(t.TempDir(), "go-build")
+			runTrimStep(t, step, cold)
+			assertFreshTrim(t, filepath.Join(cold, "trim.txt"))
+		})
+	}
+	if !found {
+		t.Fatal("found no actions/setup-go step in ci.yml")
+	}
+}
+
+func runTrimStep(t *testing.T, step, cache string) {
+	t.Helper()
+	cmd := exec.Command("bash", "-e", "-c", step)
+	cmd.Env = append(os.Environ(), "GOCACHE="+cache)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the step failed: %v\n%s", err, out)
+	}
+}
+
+func assertFreshTrim(t *testing.T, trim string) {
+	t.Helper()
+	got := strings.TrimSpace(readFile(t, trim))
+	secs, err := strconv.ParseInt(got, 10, 64)
+	if err != nil {
+		t.Fatalf("trim.txt holds %q, want a Unix time in seconds", got)
+	}
+	if age := time.Since(time.Unix(secs, 0)); age.Abs() > time.Minute {
+		t.Errorf("trim.txt holds a time %v from now, want the current time", age)
 	}
 }
