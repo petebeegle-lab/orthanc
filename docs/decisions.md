@@ -471,6 +471,24 @@ happens.
 **Rules out.** Docs kept in a separate repository or folder, and a hand-kept
 list of documented names.
 
+## npm advisories don't fail `check`
+
+- `check` builds the documentation site but doesn't run `npm audit`. Advisories
+  belong in a scheduled job, apart from pull requests.
+- `overrides` in `website/package.json` pins fixed versions of indirect
+  packages where the ranges of Docusaurus or its dependencies exclude them.
+  Delete an override once those ranges allow a fixed version.
+- `parse5` 8 is ESM only and `cheerio` loads it with `require()`, so
+  `engines.node` is `>=22.12`, where Node 22 allows that without a flag.
+
+**Why.** An advisory is published on its own schedule, not by a change here.
+In a required check, a new one would block unrelated pull requests, orthanc's
+own included. The built site is static files, so the exposure is CI and a
+developer's machine, not a running service.
+
+**Rules out.** `npm audit` in `check`, and `npm audit fix --force`, which
+downgrades Docusaurus.
+
 ## Metrics are in-memory counters, recorded when the Job is deleted
 
 - The controller serves Prometheus metrics on `--metrics-addr` (default
