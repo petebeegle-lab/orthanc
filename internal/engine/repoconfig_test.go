@@ -183,7 +183,7 @@ func TestATimeoutNamesTheJobsOwnDeadline(t *testing.T) {
 	w.at(lane.Building, "petebeegle")
 	w.poll()
 	w.runs.states["run1"].Deadline = 20 * time.Minute // what the Job was launched with
-	w.runs.fail("run1", "DeadlineExceeded")
+	w.runs.timeOut("run1")
 	w.poll()
 	if body := w.gh.bodies(7); !strings.Contains(body, "timed out after 20m") {
 		t.Errorf("comment = %s", body)

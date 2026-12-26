@@ -406,6 +406,41 @@ func TestGetReportsAFailedRunWithItsReason(t *testing.T) {
 	}
 }
 
+func TestGetTellsATimeoutFromOtherFailures(t *testing.T) {
+	cases := map[string]struct {
+		cond    batchv1.JobConditionType
+		reason  string
+		outcome agentrun.Outcome
+		want    bool
+	}{
+		"the Job hit its deadline": {batchv1.JobFailed, "DeadlineExceeded", agentrun.Outcome{}, true},
+		"the Job failed, and the run's error only mentions a deadline": {
+			batchv1.JobFailed, "BackoffLimitExceeded", agentrun.Outcome{Error: "push: DeadlineExceeded"}, false},
+		"the Job completed, and the run's error only mentions a deadline": {
+			batchv1.JobComplete, "", agentrun.Outcome{Error: "push: DeadlineExceeded"}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			l, kube, _ := newLauncher(t)
+			r, _ := l.Launch(context.Background(), run())
+			setJobCondition(t, kube, tc.cond, tc.reason)
+			jobs, _ := kube.BatchV1().Jobs("orthanc").List(context.Background(), metav1.ListOptions{})
+			l.Logs = fakeLogs{text: map[string]string{jobs.Items[0].Name + "-xyz/finish": tc.outcome.Line() + "\n"}}
+
+			st, err := l.Get(context.Background(), r.ID)
+			if err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			if st.Phase != runner.Failed || !strings.Contains(st.Reason, "DeadlineExceeded") {
+				t.Fatalf("setup: state = %+v", st)
+			}
+			if st.TimedOut != tc.want {
+				t.Errorf("TimedOut = %v, want %v (reason %q)", st.TimedOut, tc.want, st.Reason)
+			}
+		})
+	}
+}
+
 func TestGetOfARunningJob(t *testing.T) {
 	l, _, _ := newLauncher(t)
 	r, _ := l.Launch(context.Background(), run())

@@ -502,6 +502,14 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\n%s\n\nDrag the card back to **%s** to try again.",
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run), run.Lane))
+	case PostTimeout:
+		smaller := "comment with what to leave out and drag it back to **Planning**."
+		if run.Lane == lane.Building {
+			smaller = "comment with what to leave out and drag it to **Planning** for a smaller plan. To run it again as it is, drag it back to **Building**."
+		}
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+			"The %s run timed out after %s. It isn't retried, because another run would get the same time limit.\n\nThe card is probably too big for one run. Split it into smaller cards, or %s\n\n%s",
+			strings.ToLower(string(run.Lane)), e.timeLimit(run), smaller, e.logsLink(run)))
 	case PostLate:
 		what := body
 		if what == "" {
@@ -530,8 +538,8 @@ func (e *Engine) failureReason(run *runner.State) string {
 
 func (e *Engine) rawFailureReason(run *runner.State) string {
 	switch {
-	case strings.Contains(run.Reason, "DeadlineExceeded"):
-		return "it timed out after " + formatDuration(cmp.Or(run.Deadline, e.deadline(run.Lane))) + "."
+	case run.TimedOut:
+		return "it timed out after " + e.timeLimit(run) + "."
 	case run.Outcome != nil && run.Outcome.Error != "":
 		return run.Outcome.Error
 	case run.Reason != "":
@@ -658,6 +666,11 @@ func (e *Engine) deadline(l lane.Lane) time.Duration {
 	return min(d, runner.MaxDeadline)
 }
 
+// timeLimit is the limit run had, for a comment: its Job's own, else its lane's.
+func (e *Engine) timeLimit(run *runner.State) string {
+	return formatDuration(cmp.Or(run.Deadline, e.deadline(run.Lane)))
+}
+
 // formatDuration renders 45m0s as 45m.
 func formatDuration(d time.Duration) string {
 	s := d.String()
@@ -716,7 +729,7 @@ func outcomeLabel(r *runner.State) string {
 	switch {
 	case o != nil && o.UsageLimit:
 		return "usage_limit"
-	case strings.Contains(r.Reason, "DeadlineExceeded"):
+	case r.TimedOut:
 		return "timed_out"
 	case isFailure(r):
 		return "failed"

@@ -23,6 +23,10 @@ func failed(l lane.Lane, reason string) *runner.State {
 	return &runner.State{ID: "r1", Lane: l, Phase: runner.Failed, Reason: reason}
 }
 
+func timedOut(l lane.Lane) *runner.State {
+	return &runner.State{ID: "r1", Lane: l, Phase: runner.Failed, Reason: "DeadlineExceeded", TimedOut: true}
+}
+
 func result(kind agentrun.Kind, pushed bool) *agentrun.Outcome {
 	return &agentrun.Outcome{Result: &agentrun.Result{Kind: kind, Body: "body"}, Pushed: pushed}
 }
@@ -80,7 +84,7 @@ func TestDecide(t *testing.T) {
 		{"build asked a question with its PR open: still block", engine.Input{Lane: lane.Building, Mover: engine.Human, OpenPR: true, Run: finished(lane.Building, result(agentrun.Question, false))},
 			[]engine.Action{P(engine.PostQuestion), A(engine.Move, lane.Blocked), del}},
 		// Failures: retry once, then block.
-		{"run failed, not yet retried: retry in the same lane", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: failed(lane.Building, "DeadlineExceeded")},
+		{"run failed, not yet retried: retry in the same lane", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: failed(lane.Building, "Error")},
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
 		{"planning run failed: retry planning", engine.Input{Lane: lane.Planning, Mover: engine.Self, Run: failed(lane.Planning, "Error")},
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Planning)}},
@@ -90,7 +94,7 @@ func TestDecide(t *testing.T) {
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
 		{"run reported an error: retry", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: finished(lane.Building, &agentrun.Outcome{Result: &agentrun.Result{Kind: agentrun.Summary}, Error: "push refused"})},
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
-		{"run failed again: block with the reason", engine.Input{Lane: lane.Building, Mover: engine.Human, Retried: true, Run: failed(lane.Building, "DeadlineExceeded")},
+		{"run failed again: block with the reason", engine.Input{Lane: lane.Building, Mover: engine.Human, Retried: true, Run: failed(lane.Building, "Error")},
 			[]engine.Action{P(engine.PostFailure), A(engine.Move, lane.Blocked), del}},
 		{"no outcome again: block", engine.Input{Lane: lane.Planning, Mover: engine.Self, Retried: true, Run: finished(lane.Planning, nil)},
 			[]engine.Action{P(engine.PostFailure), A(engine.Move, lane.Blocked), del}},
@@ -101,6 +105,16 @@ func TestDecide(t *testing.T) {
 		{"failure arrives after the human moved the card: comment only", engine.Input{Lane: lane.PlanReview, Mover: engine.Human, Run: failed(lane.Planning, "x")},
 			[]engine.Action{P(engine.PostLate), del}},
 		{"failure after the human moved the card is not retried", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Run: failed(lane.Building, "x")},
+			[]engine.Action{P(engine.PostLate), del}},
+
+		// Timeouts: never retried, since a retry would get the same limit.
+		{"build timed out: block at once", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: timedOut(lane.Building)},
+			[]engine.Action{P(engine.PostTimeout), A(engine.Move, lane.Blocked), del}},
+		{"planning timed out: block at once", engine.Input{Lane: lane.Planning, Mover: engine.Self, Run: timedOut(lane.Planning)},
+			[]engine.Action{P(engine.PostTimeout), A(engine.Move, lane.Blocked), del}},
+		{"timed out after a retried crash: still says it timed out", engine.Input{Lane: lane.Building, Mover: engine.Human, Retried: true, Run: timedOut(lane.Building)},
+			[]engine.Action{P(engine.PostTimeout), A(engine.Move, lane.Blocked), del}},
+		{"timed out after the human moved the card: comment only", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Run: timedOut(lane.Building)},
 			[]engine.Action{P(engine.PostLate), del}},
 
 		// Usage limit: a hold, never a failure.
