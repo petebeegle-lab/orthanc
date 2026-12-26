@@ -439,11 +439,16 @@ information.
 - CI builds the image with `make agent-image` and keeps no Docker layers
   between runs. `RUN --mount=type=cache` speeds only local builds of
   `orthanc-agent`.
+- A layer cache (`type=gha`) was considered and left out (#54). With the tools
+  downloaded, the step takes 64–71s, down from 112–182s. `orthanc-agent` would
+  still compile on every source change. Reconsider it if this step becomes the
+  slowest in `check` again.
 - setup-go owns the host Go cache (`GOMODCACHE`, `GOCACHE`) for `make test`
   and lint.
 
-**Why.** With no layer cache, CI compiled both tools on every run: 96s of a
-126s image build. Downloading and checking the archives takes seconds.
+**Why.** Before the downloads, CI compiled golangci-lint and ko on every run,
+with no layer cache: 96s of a 126s image build. Downloading and checking the
+archives takes seconds.
 
 **Rules out.** Compiling the tools in the image, and putting `COPY . .` before
 them.
