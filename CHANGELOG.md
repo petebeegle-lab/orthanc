@@ -1,5 +1,32 @@
 # Changelog
 
+## [0.4.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.3.0...orthanc-v0.4.0) (2026-12-26)
+
+
+### Features
+
+* add gcc, helm and python3 to the agent image ([69ada02](https://github.com/petebeegle-lab/orthanc/commit/69ada02252a383184178cd6674e30bc7763e9b0a))
+* add make check and fail the chart tests without helm ([c41fd60](https://github.com/petebeegle-lab/orthanc/commit/c41fd6080c3fdaf3bfc7e73bc985141681b12182))
+* add the labContext value and document the lab context ([936c08f](https://github.com/petebeegle-lab/orthanc/commit/936c08f113ac6a9e17fc4ec0a2038c53490f574c))
+* **engine:** ask builds for test evidence in the summary ([a05c966](https://github.com/petebeegle-lab/orthanc/commit/a05c966ad1aa51b9a8ff0ad9d8d19113cd03c34c))
+* **engine:** ask builds to run the checks the repository names ([d3847e8](https://github.com/petebeegle-lab/orthanc/commit/d3847e8673ca93c5cf720a6545a8d1c57595828d))
+* **engine:** give runs the lab context and hold launches when it can't be read ([936e9fd](https://github.com/petebeegle-lab/orthanc/commit/936e9fd644e1fd3305afaf331a77017464597c04))
+* **engine:** point the planning and building prompts at the shared skills ([2fdae20](https://github.com/petebeegle-lab/orthanc/commit/2fdae205452d404f87aea49224a4cd6d9227b15e)), refs [#61](https://github.com/petebeegle-lab/orthanc/issues/61)
+* **labcontext:** read the lab's context repo at its default branch ([2fb77f2](https://github.com/petebeegle-lab/orthanc/commit/2fb77f200a6e0401285771669691f14ab6690175))
+* **runner:** mount the lab's files read-only in the claude step ([681e6ba](https://github.com/petebeegle-lab/orthanc/commit/681e6baf7d76fbd806382826cf597c82270c275d))
+
+
+### Bug Fixes
+
+* **engine:** keep agent text in a failure reason from defeating the retry cap ([054d6c5](https://github.com/petebeegle-lab/orthanc/commit/054d6c56e96c01602307d68efa39f5b85d513049))
+* hold on Claude's usage limit by its API error and name the failed init step ([1ce8aad](https://github.com/petebeegle-lab/orthanc/commit/1ce8aade9b3b8a163b94735fc48862abe80cf346))
+* **runner:** share claude's config directory with setup ([c7087bc](https://github.com/petebeegle-lab/orthanc/commit/c7087bc0e58df5e7624e9ba708976ec6e6700376))
+
+
+### Performance Improvements
+
+* download the agent image's golangci-lint and ko ([6fc38dc](https://github.com/petebeegle-lab/orthanc/commit/6fc38dc81a973891a938c1b28e2c182b25c09cd0))
+
 ## [0.3.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.2.0...orthanc-v0.3.0) (2026-12-26)
 
 
