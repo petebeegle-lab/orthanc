@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.3.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.2.0...orthanc-v0.3.0) (2026-12-26)
+
+
+### Features
+
+* add a setup step that installs skills and dependencies ([a4363bb](https://github.com/petebeegle-lab/orthanc/commit/a4363bb6bacc3d237e770d18729002a5c7aaf88f))
+* apply repo settings when launching runs ([4ed0173](https://github.com/petebeegle-lab/orthanc/commit/4ed017316944f25fece1faeb5f45de8ebba13851))
+* carry Claude's token counts and cost in the run outcome ([776f8cd](https://github.com/petebeegle-lab/orthanc/commit/776f8cd652d3d2f6d90253373c904ec3160dc590))
+* make the chart's controller scrapeable ([22d809d](https://github.com/petebeegle-lab/orthanc/commit/22d809dbdf9513a09c9fc2757f30cfac27bf02fb))
+* read per-repo settings from .github/orthanc.yaml ([5a7e897](https://github.com/petebeegle-lab/orthanc/commit/5a7e89781bd63c403f51aa8a573e1ebae92b7ebe))
+* record run metrics and link every comment to its logs ([e9912dd](https://github.com/petebeegle-lab/orthanc/commit/e9912ddf5491f839ff4f5cd37d59014ff634b0e6))
+* run agent Jobs on Claude Opus 5.6 at medium effort ([6bbf84a](https://github.com/petebeegle-lab/orthanc/commit/6bbf84a01027a405a0b696d8c156991ae088d5f6))
+* serve Prometheus metrics from the controller ([90ff26d](https://github.com/petebeegle-lab/orthanc/commit/90ff26d46e7138491d28cde45f749d01874f1d9a))
+
+
+### Bug Fixes
+
+* drop the mattpocock/skills download from setup ([28485ee](https://github.com/petebeegle-lab/orthanc/commit/28485ee2c994f3f61a6f41a464adc4dde96a1bc9))
+* pause with the Blocked lane, drop label settings ([08c68cc](https://github.com/petebeegle-lab/orthanc/commit/08c68cc5ee94c166f6142467c0d208114919cead))
+* push a first build even when main moved during the run ([c5973bc](https://github.com/petebeegle-lab/orthanc/commit/c5973bc761abfdf6f89892526fbb06a95883c718))
+* return a rebuild with nothing to add to PR Review when its PR is open ([4921243](https://github.com/petebeegle-lab/orthanc/commit/4921243a753c721299b855e701f2f27597cc3d41))
+* return a rebuild with nothing to add to PR Review when its PR is open ([1accef9](https://github.com/petebeegle-lab/orthanc/commit/1accef9371b7fe92c879d28968573d0ee9c456c4))
+* treat an oversized or directory path in the repo settings as invalid ([1655d56](https://github.com/petebeegle-lab/orthanc/commit/1655d568ff6d9d68a71c83fb0f385bae4355bc28))
+
 ## [0.2.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.1.2...orthanc-v0.2.0) (2026-12-20)
 
 
