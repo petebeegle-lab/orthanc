@@ -394,7 +394,7 @@ func TestRetroIsOffUntilTheValueIsSet(t *testing.T) {
 	if c.Retro.Enabled || !reflect.DeepEqual(off, want) {
 		t.Errorf("by default: enabled = %v, rules = %v", c.Retro.Enabled, off)
 	}
-	c, on := load("--set", "retro.enabled=true")
+	c, on := load("--set", "retro.enabled=true", "--set", "labContext=petebeegle-lab/context")
 	want = append(want, rule{[]string{""}, []string{"configmaps"}, []string{"list", "delete"}})
 	if !c.Retro.Enabled || !reflect.DeepEqual(on, want) {
 		t.Errorf("turned on: enabled = %v, rules = %v", c.Retro.Enabled, on)

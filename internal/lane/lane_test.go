@@ -1,6 +1,7 @@
 package lane_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/petebeegle-lab/orthanc/internal/lane"
@@ -37,5 +38,11 @@ func TestDefaultPipelineOrderAndOwners(t *testing.T) {
 func TestLaneNamesAreTheBoardStatusOptions(t *testing.T) {
 	if lane.PlanReview != "Plan Review" || lane.PRReview != "PR Review" {
 		t.Errorf("lane names must match the board's Status options exactly")
+	}
+}
+
+func TestRetroIsARunTypeAndNotABoardLane(t *testing.T) {
+	if lane.Retro.IsAgent() || slices.Contains(lane.Default(), lane.Retro) {
+		t.Errorf("Retro must be neither an agent lane nor a Status option")
 	}
 }

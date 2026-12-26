@@ -17,6 +17,11 @@ const (
 	Done       Lane = "Done"
 )
 
+// Retro is the lane of a retro run. It is a run type and not a column: no card
+// is ever in it, and no board needs an option for it. See docs/decisions.md,
+// "A retro writes to the lab's context repository".
+const Retro Lane = "Retro"
+
 // Default returns the default pipeline in board order.
 func Default() []Lane {
 	return []Lane{Backlog, Ready, Planning, PlanReview, Building, PRReview, Blocked, Done}
