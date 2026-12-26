@@ -50,6 +50,20 @@ Unknown fields are errors, so a typo is caught rather than ignored.
   image does run with the Claude token, and it supplies the `claude` binary,
   so treat `agentImage` as trusted as the default branch itself.
 
+## A Go build cache for your repo
+
+In a repo with a `go.mod`, the setup step copies a Go build cache from the image,
+so the agent's first `go test` doesn't compile dependencies. orthanc's image
+holds the standard library and orthanc's own dependencies. To cover your repo's,
+build an image that replaces the files in `/usr/local/share/orthanc/go-build`,
+or that sets `ORTHANC_GO_CACHE_SEED` to another directory. Fill the cache as
+orthanc's [Dockerfile](https://github.com/petebeegle-lab/orthanc/blob/main/build/agent/Dockerfile)
+does in its `warm` stage: with `HOME=/home/agent`, in `/workspace/repo`, on the
+image the agent runs in. Go can't reuse most of a cache built with another home.
+
+The files must be readable by uid 1000. If the cache is missing or can't be
+copied, setup says so and the run goes on without it.
+
 ## A missing or invalid file
 
 - A missing file, or a prompt file that doesn't exist, means the built-in

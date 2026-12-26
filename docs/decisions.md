@@ -501,12 +501,17 @@ information.
 - CI builds the image with `make agent-image` and keeps no Docker layers
   between runs. `RUN --mount=type=cache` speeds only local builds of
   `orthanc-agent`.
+- The `warm` stage compiles orthanc and its dependencies twice, with and without
+  the race detector, on every source change: see
+  [A setup step downloads dependencies](#a-setup-step-downloads-dependencies).
+  In an agent pod with 2 CPUs those compiles take six and a half minutes or more.
 - A layer cache (`type=gha`) was considered and left out (#54). With the tools
-  downloaded, the step takes 64–71s, down from 112–182s. `orthanc-agent` would
+  downloaded, the step took 64–71s, down from 112–182s. `orthanc-agent` would
   still compile on every source change. The step is now a job of its own: see
   [CI runs parallel jobs behind `check`](#ci-runs-parallel-jobs-behind-check).
-  It took 68s in the last run measured before the split. Reconsider the cache,
-  in an issue of its own, if this job sets CI's total time.
+  Those times are from before the `warm` stage, which probably makes this CI's
+  slowest job. If it holds up pull requests, reconsider the cache in an issue of
+  its own.
 
 **Why.** Before the downloads, CI compiled golangci-lint and ko on every run,
 with no layer cache: 96s of a 126s image build. Downloading and checking the
@@ -658,17 +663,46 @@ anything.
   no token, and shares Claude's `/home/agent`, so what it installs is there
   when Claude starts. It runs in the same image as Claude, so a repo's
   `agentImage` can replace or extend the script.
-- The default script runs `go mod download` if the repo has a `go.mod`.
-- It runs on every run. A failure fails the step and the run, and the
-  existing retry rule applies.
+- If the repo has a `go.mod`, the default script copies a Go build cache from
+  the image into Go's own (`GOCACHE`), then runs `go mod download`. Other repos
+  get neither.
+- The image's cache is in `/usr/local/share/orthanc/go-build`. The `warm` stage
+  of `build/agent/Dockerfile` fills it by compiling orthanc's packages, tests
+  and dependencies, with and without `-race`. The two share almost nothing, and
+  agents use both.
+- The cache has to be copied: the Job mounts an empty volume over `/home/agent`,
+  which would hide one baked there. The copy takes new timestamps, because Go
+  deletes entries unused for 5 days and an image can be older.
+- Go reuses a compiled package only if the toolchain, gcc and the module's path
+  match. So `warm` builds on the agent's own base, with the agent's home and
+  clone path. `make agent-image` then runs `build/agent/check-cache.sh` in the
+  finished image, which fails if `go test` would still compile a dependency.
+- `ORTHANC_GO_CACHE_SEED` names another cache to copy. A repo image can set it,
+  or replace the files in the default place.
+- The step runs on every run. A missing cache or a failed copy prints a message,
+  and Go compiles what it lacks. Any other failure fails the step and the run,
+  and the existing retry rule applies.
 
-**Why.** Every run gets a warm module cache without each repo doing it.
+**Why.** Every run gets a warm module cache without each repo doing it. The
+build cache saves the longest wait: compiling orthanc's dependencies took a run's
+first `go test ./...` 11 minutes of its 45. Compiling them in `setup` would only
+move that cost, because `setup` counts against the same limit. In the image it is
+paid once per image, and each run pays for a copy that takes seconds.
+
+The price is about 1.6 GB more image on disk, 320 MB more to pull (gzip), and another
+1.6 GB of node disk for each Go run's copy. The cache is as old as the release:
+after a dependency or Go bump, runs compile what changed until the next one is
+deployed. Another Go repo gains the standard library if its Go version matches,
+and any dependency it shares with orthanc. For more it needs its own image.
+
 Shared skills do not come from this step: they come from the context repo
 (#59), so there is one source for them.
 
 **Rules out.** Downloading skills or other instructions at runtime in this
 step, and reading the script from the clone: that holds the agent's branch,
-and config comes from the default branch.
+and config comes from the default branch. Also a build cache volume shared between
+runs: it needs storage and care with concurrent runs, and one run's agent could
+plant compiled code that a later run executes.
 
 ## Builds report their test evidence in the summary
 

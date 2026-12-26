@@ -29,17 +29,24 @@ build: ## Build bin/orthanc
 image: ## Build the controller image with ko, without pushing
 	ko build --bare=false --base-import-paths --push=false ./cmd/orthanc
 
-agent-image: ## Build the agent image with docker, without pushing
+# Runs the agent image as the Job does: uid 1000, a read-only root filesystem,
+# and writable /tmp and home. Docker mounts a --tmpfs noexec by default, and Go
+# runs test binaries from /tmp.
+AGENT_RUN = docker run --rm --read-only --user 1000:1000 \
+  --tmpfs /tmp:exec --tmpfs /home/agent:exec -e HOME=/home/agent \
+  -v "$(CURDIR)":/workspace/repo -w /workspace/repo
+
+# The second command fails if a run would still compile the dependencies. It is
+# here, not in a target of its own, so that CI's agent-image job runs it.
+agent-image: ## Build the agent image with docker, without pushing, and check its Go build cache
 	docker build --file build/agent/Dockerfile --build-arg VERSION=$(VERSION) \
 	  --tag $(KO_DOCKER_REPO)/orthanc-agent:$(VERSION) .
+	$(AGENT_RUN) --entrypoint bash \
+	  $(KO_DOCKER_REPO)/orthanc-agent:$(VERSION) build/agent/check-cache.sh
 
-# The agent pod has no Docker, so a person runs this. It runs the image as the
-# Job does: uid 1000, a read-only root filesystem, and writable /tmp and home.
-# Docker mounts a --tmpfs noexec by default, and Go runs test binaries from /tmp.
+# The agent pod has no Docker, so a person runs this.
 agent-image-check: agent-image ## Run the tests and chart checks inside the agent image, with docker
-	docker run --rm --read-only --user 1000:1000 \
-	  --tmpfs /tmp:exec --tmpfs /home/agent:exec -e HOME=/home/agent \
-	  -v "$(CURDIR)":/workspace -w /workspace --entrypoint make \
+	$(AGENT_RUN) --entrypoint make \
 	  $(KO_DOCKER_REPO)/orthanc-agent:$(VERSION) test chart
 
 chart: ## Lint and render the Helm chart with the CI values
@@ -66,8 +73,10 @@ check: test chart lint ## Run what CI's jobs run, minus the image builds
 	fi
 
 check-scripts: ## Syntax-check the agent image's shell scripts (and shellcheck them if present)
-	bash -n build/agent/setup.sh
-	@if command -v shellcheck >/dev/null; then shellcheck build/agent/setup.sh; fi
+	@for script in build/agent/*.sh; do \
+	  echo "bash -n $$script"; bash -n "$$script" || exit 1; \
+	  if command -v shellcheck >/dev/null; then shellcheck "$$script" || exit 1; fi; \
+	done
 
 docs: ## Start the documentation site on http://localhost:3000
 	cd website && npm ci && npm run start

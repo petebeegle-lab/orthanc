@@ -50,6 +50,9 @@ is not.
 ## Setup step
 
 Each run's Job runs `setup` between cloning and Claude. It runs
-`/usr/local/lib/orthanc/setup.sh` from the agent image with no tokens: it
-runs `go mod download` when the repo has a `go.mod`. A repo's own image built
-`FROM orthanc-agent` overrides the script by replacing that file.
+`/usr/local/lib/orthanc/setup.sh` from the agent image with no tokens. When the
+repo has a `go.mod`, it copies the image's compiled Go dependencies into Go's
+build cache, then runs `go mod download`. A repo's own image built
+`FROM orthanc-agent` overrides the script by replacing that file. To keep the
+script and [supply a build cache](docs/config.md#a-go-build-cache-for-your-repo),
+replace the cache instead.
