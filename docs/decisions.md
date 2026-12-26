@@ -118,8 +118,13 @@ account.
   libc6-dev for `go test -race`, golangci-lint, helm, and Node for the docs. It
   also has python3, which agents reach for in most runs. `make check` runs what
   CI's jobs run, minus the image builds, and a test fails if any job in
-  `ci.yml` gains a make target it lacks. If npm can't be reached, it skips the
-  docs build and says so.
+  `ci.yml` gains a make target it lacks.
+- `make check` skips the docs build, and says so, when nothing in `docs/` or
+  `website/` has changed since the branch left `origin/main`, counting changes
+  that aren't committed. The build takes about 3 minutes of a run capped at 45,
+  and CI builds the docs on every pull request anyway. When git can't tell what
+  changed, it builds. It also skips the build, and says so, if npm can't be
+  reached.
 - A run is capped at 45 minutes by default, set per lane, and never above 50:
   the cap sits under the one-hour life of an installation token.
 
