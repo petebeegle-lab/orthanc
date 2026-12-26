@@ -8,7 +8,9 @@ FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c4
 # Only the pinned base and versions feed this stage, so source changes never
 # rebuild it. To bump a tool, change its version: the checksums come from the
 # same release, and an archive that doesn't match them fails the build.
+# renovate: datasource=github-releases depName=golangci/golangci-lint
 ARG GOLANGCI_LINT_VERSION=2.16.0
+# renovate: datasource=github-releases depName=ko-build/ko
 ARG KO_VERSION=0.19.2
 RUN set -eu; \
     mkdir -p /out /tmp/golangci-lint /tmp/ko; \
@@ -30,6 +32,7 @@ FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c4
 # Like tools, this stage has no source inputs. The checksums are pinned here, so
 # a version bump changes them too.
 ARG TARGETARCH
+# renovate: datasource=github-releases depName=helm/helm
 ARG HELM_VERSION=v4.3.3
 ARG HELM_SHA256_amd64=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656
 ARG HELM_SHA256_arm64=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637
@@ -60,6 +63,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       -o /out/orthanc-agent ./cmd/orthanc-agent
 
 FROM node:26-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
+# renovate: datasource=npm depName=@anthropic-ai/claude-code
 ARG CLAUDE_CODE_VERSION=2.1.353
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates curl gcc git jq libc6-dev make python3 \

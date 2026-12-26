@@ -430,6 +430,9 @@ information.
   helm's checksums, so a source change doesn't rebuild them. A bump to
   golangci-lint or ko changes only the version; a bump to helm changes its
   checksums too.
+- Bumps come from Renovate, which reads the `# renovate:` comment above each
+  tool's `ARG`. A helm bump waits for a person: see
+  [Renovate updates the dependencies](#renovate-updates-the-dependencies).
 - For golangci-lint and ko, the checksums catch a corrupt or mismatched
   download, not a compromised release: both files come from the same place.
   helm's pinned checksum also catches an archive replaced after the pin.
@@ -444,6 +447,34 @@ information.
 
 **Rules out.** Compiling the tools in the image, and putting `COPY . .` before
 them.
+
+## Renovate updates the dependencies
+
+- `renovate.json` covers the Go modules, `website/`, the GitHub Actions (pinned
+  by commit) and the agent image. The homelab Renovate instance runs it, and
+  opens pull requests weekly.
+- Two custom managers find the tool versions Renovate doesn't recognise by
+  itself: each `ARG *_VERSION` in the agent Dockerfile, through the
+  `# renovate:` comment above it, and ko in the workflows. A test fails if a
+  tool has no comment.
+- ko and golangci-lint are pinned in the Dockerfile and in the workflows. Each
+  has one dependency name everywhere, so it moves in one pull request. A test
+  fails if its versions differ.
+- helm's checksums are pinned in the Dockerfile and Renovate can't work them
+  out. A new helm version is only listed on Renovate's dashboard issue until a
+  person ticks it. The pull request then changes just the version, and the
+  agent image build fails until a person pushes the new checksums to it.
+- What ships in an image is `fix(deps)`, so release-please releases it: direct
+  Go modules, everything in the agent Dockerfile, and ko and golangci-lint
+  wherever they are pinned. `website/` and the Actions are `chore(deps)`.
+- Nothing merges by itself. A person merges each update.
+
+**Why.** Dependabot can't read a version from an `ARG` or an action's input, so
+it would miss the tools, and the homelab already runs Renovate. Homelab pins an
+exact chart version, so a new Claude Code reaches it only through a release.
+
+**Rules out.** Dependabot, automerge, and disabling helm in Renovate, which
+would hide its new versions.
 
 ## Documentation is a Docusaurus site built from `docs/`
 
