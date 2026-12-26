@@ -75,6 +75,10 @@ func TestDecide(t *testing.T) {
 			[]engine.Action{P(engine.PostQuestion), A(engine.Move, lane.Blocked), del}},
 		{"build changed nothing: block with its summary", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: finished(lane.Building, result(agentrun.Summary, false))},
 			[]engine.Action{P(engine.PostNoChanges), A(engine.Move, lane.Blocked), del}},
+		{"build changed nothing but its PR is open: back to PR Review", engine.Input{Lane: lane.Building, Mover: engine.Human, OpenPR: true, Run: finished(lane.Building, result(agentrun.Summary, false))},
+			[]engine.Action{P(engine.PostPR), A(engine.Move, lane.PRReview), del}},
+		{"build asked a question with its PR open: still block", engine.Input{Lane: lane.Building, Mover: engine.Human, OpenPR: true, Run: finished(lane.Building, result(agentrun.Question, false))},
+			[]engine.Action{P(engine.PostQuestion), A(engine.Move, lane.Blocked), del}},
 		// Failures: retry once, then block.
 		{"run failed, not yet retried: retry in the same lane", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: failed(lane.Building, "DeadlineExceeded")},
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
