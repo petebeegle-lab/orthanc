@@ -339,7 +339,7 @@ func TestTheBuildingPromptAsksForTestEvidence(t *testing.T) {
 	w.poll()
 
 	prompt := w.runs.launched[0].Prompt
-	for _, want := range []string{"## Test evidence", "e2e", "Not tested", "names the command"} {
+	for _, want := range []string{"## Test evidence", "e2e", "Not tested", "names the command", "if it names none"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("building prompt lacks %q:\n%s", want, prompt)
 		}

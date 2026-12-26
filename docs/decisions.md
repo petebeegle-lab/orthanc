@@ -114,6 +114,12 @@ account.
 - Then the controller posts the result, opens or updates the PR
   (`Closes #N`), and moves the card.
 - Claude Code runs with permission prompts off. The pod is the fence.
+- The image carries the tools to run orthanc's own `make check`: gcc and
+  libc6-dev for `go test -race`, golangci-lint, helm, and Node for the docs. It
+  also has python3, which agents reach for in most runs. `make check` runs what
+  CI's `check` job runs, minus the image builds, and a test fails if `ci.yml`
+  gains a step it lacks. If npm can't be reached, it skips the docs build and
+  says so.
 - A run is capped at 45 minutes by default, set per lane, and never above 50:
   the cap sits under the one-hour life of an installation token.
 
@@ -417,10 +423,16 @@ information.
   ko release archives (linux/amd64) and checks each against the checksum file
   from the same release. A mismatch fails the build. The final stage runs both
   binaries, so one that can't run there fails it too.
-- The stage's only inputs are the pinned base image and the two tool versions,
-  so a source change doesn't rebuild it. A bump changes only the version.
-- The checksums catch a corrupt or mismatched download, not a compromised
-  release: both files come from the same place.
+- The `helm` stage downloads helm's release archive (linux/amd64 or arm64) and
+  checks it against a checksum pinned in the Dockerfile. The final stage runs
+  helm too.
+- The two stages' only inputs are the pinned base image, the tool versions and
+  helm's checksums, so a source change doesn't rebuild them. A bump to
+  golangci-lint or ko changes only the version; a bump to helm changes its
+  checksums too.
+- For golangci-lint and ko, the checksums catch a corrupt or mismatched
+  download, not a compromised release: both files come from the same place.
+  helm's pinned checksum also catches an archive replaced after the pin.
 - CI builds the image with `make agent-image` and keeps no Docker layers
   between runs. `RUN --mount=type=cache` speeds only local builds of
   `orthanc-agent`.
