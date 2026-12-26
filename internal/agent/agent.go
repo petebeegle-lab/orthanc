@@ -6,9 +6,10 @@
 //   - RunSetup runs the image's setup script: dependencies, no token.
 //   - RunClaude runs Claude Code in the clone. It holds no GitHub token.
 //   - Finish reads the agent's result and pushes its commits. It holds the
-//     push token, and trusts nothing the agent could have changed: it copies
-//     the commits into a fresh repository with a clean config and no hooks,
-//     and pushes only to the one branch the controller named.
+//     push token, and trusts nothing the agent could have changed: it drops a
+//     result that holds a credential, copies the commits into a fresh
+//     repository with a clean config and no hooks, checks them there, and
+//     pushes only to the one branch the controller named.
 //
 // See docs/decisions.md, "Each run is a Job, and the agent only changes code".
 package agent
@@ -22,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +47,8 @@ type Config struct {
 	GitName    string
 	GitEmail   string
 	Push       bool
-	Secrets    []string      // values that must never be pushed
+	WriteDir   string        // the one directory this run may change; "" means no path check
+	Secrets    []string      // values that must never be pushed or reported
 	StopAt     time.Time     // when RunClaude stops Claude; zero means never
 	StopGrace  time.Duration // how long a stopped Claude gets to exit; 0 means 10 seconds
 }
@@ -71,6 +74,12 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: %w", agentrun.EnvStopAt, err)
 		}
 		c.StopAt = at
+	}
+	if v := getenv(agentrun.EnvWriteDir); v != "" {
+		if !fs.ValidPath(v) || v == "." {
+			return Config{}, fmt.Errorf("%s: %q is not a clean relative directory", agentrun.EnvWriteDir, v)
+		}
+		c.WriteDir = v
 	}
 	if t := getenv(agentrun.EnvClaudeToken); t != "" {
 		c.Secrets = append(c.Secrets, t)
@@ -312,7 +321,11 @@ func finishRun(ctx context.Context, cfg Config, st agentrun.ClaudeStatus) (agent
 		// the commits count.
 		o.TimedOut, o.Uncommitted = true, st.Uncommitted
 	default:
-		res, err := readResult(cfg.ResultFile)
+		token, err := cfg.token()
+		if err != nil {
+			return o, err
+		}
+		res, err := readResult(cfg.ResultFile, append([]string{token}, cfg.Secrets...))
 		if err != nil {
 			return o, err
 		}
@@ -384,6 +397,12 @@ func push(ctx context.Context, cfg Config) (string, error) {
 	if err := scanForSecrets(ctx, g, repo, oldSHA, newSHA, append(cfg.Secrets, token)); err != nil {
 		return "", err
 	}
+	// After the scan, because its error names a path, which could hold a secret.
+	if cfg.WriteDir != "" {
+		if err := checkWriteDir(ctx, g, repo, oldSHA, newSHA, cfg.WriteDir); err != nil {
+			return "", err
+		}
+	}
 	if _, err := g.run(ctx, repo, "push", "--quiet", "--no-verify", cfg.Remote, newSHA+":refs/heads/"+cfg.Branch); err != nil {
 		return "", err
 	}
@@ -403,14 +422,27 @@ func readStatus(path string) agentrun.ClaudeStatus {
 	return st
 }
 
-func readResult(path string) (agentrun.Result, error) {
+// errSecretInResult is fixed text: it goes into a public comment.
+var errSecretInResult = errors.New("refusing the result: it contains a secret (one of this run's credentials)")
+
+// readResult reads the agent's result, and refuses one that holds any of
+// secrets. It scans the file as written, then what it decodes to, since JSON can
+// spell a character as an escape. Both come before Validate, whose error quotes
+// the kind.
+func readResult(path string, secrets []string) (agentrun.Result, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {
 		return agentrun.Result{}, fmt.Errorf("the agent wrote no result: %w", err)
 	}
+	if containsSecret(string(b), secrets) {
+		return agentrun.Result{}, errSecretInResult
+	}
 	var r agentrun.Result
 	if err := json.Unmarshal(b, &r); err != nil {
 		return agentrun.Result{}, fmt.Errorf("the agent's result is not valid JSON: %w", err)
+	}
+	if containsSecret(string(r.Kind), secrets) || containsSecret(r.Body, secrets) {
+		return agentrun.Result{}, errSecretInResult
 	}
 	if err := r.Validate(); err != nil {
 		return agentrun.Result{}, fmt.Errorf("the agent's result is unusable: %w", err)
@@ -425,17 +457,26 @@ func scanForSecrets(ctx context.Context, g gitRunner, repo, oldSHA, newSHA strin
 	if err != nil {
 		return err
 	}
+	if containsSecret(history, secrets) {
+		return errors.New("refusing to push: the commits contain a secret (one of this run's credentials)")
+	}
+	return nil
+}
+
+// containsSecret reports whether text holds any of secrets, as written or
+// base64-encoded. Values too short to be a credential are skipped.
+func containsSecret(text string, secrets []string) bool {
 	for _, s := range secrets {
 		if len(s) < 8 {
 			continue
 		}
 		for _, form := range []string{s, base64.StdEncoding.EncodeToString([]byte(s)), base64.RawStdEncoding.EncodeToString([]byte(s))} {
-			if strings.Contains(history, form) {
-				return errors.New("refusing to push: the commits contain a secret (one of this run's credentials)")
+			if strings.Contains(text, form) {
+				return true
 			}
 		}
 	}
-	return nil
+	return false
 }
 
 func mkdirAll(dir string) string {

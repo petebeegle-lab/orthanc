@@ -47,6 +47,9 @@ const (
 	// EnvStopAt is when the claude step stops Claude, in RFC 3339, so that
 	// finish has time to push before the Job's deadline. Only claude gets it.
 	EnvStopAt = "ORTHANC_STOP_AT"
+	// EnvWriteDir is the one directory the run may change. Only finish gets it,
+	// and only when the run has one.
+	EnvWriteDir = "ORTHANC_WRITE_DIR"
 )
 
 // Kind is what the agent is handing back.
