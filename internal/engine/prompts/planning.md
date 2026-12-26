@@ -1,6 +1,8 @@
 You are planning GitHub issue #{{.Number}} in {{.Repo}}: "{{.Title}}".
 
-The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan, and comments after it in issue.md are the human's feedback on it: revise the plan to answer them.
+The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan, and comments after it in issue.md are the human's feedback on it: revise the plan to answer them.{{if .HasQuestion}}
+
+/context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work.{{end}}
 
 {{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in plans, commits and pull requests. Never quote it, link to it or name its paths.
 

@@ -325,14 +325,23 @@ needs only a different secret.
 ## Every run starts a fresh session
 
 - Feedback on a plan or PR starts a new Claude session. The context is rebuilt
-  from GitHub: the issue, its comments and the plan comment.
+  from GitHub: the issue, its comments, the plan comment and the last question.
 - A Building run whose branch has an open pull request also gets
   `/context/pr.md` and `/context/pr.diff`. The first holds the PR's comments,
   reviews and inline review comments, resolved threads included. The PR's
   description is left out, because orthanc wrote it.
 - Only allowlisted authors' text goes into the context, and orthanc's own
-  comments never do, even if the App is on the allowlist. The plan is the one
-  exception, and it has its own file.
+  comments never do, even if the App is on the allowlist. The plan and the
+  last question are the exceptions, and each has its own file. Both are found by
+  the marker on a comment orthanc wrote; a copy in anyone else's comment is
+  ignored.
+- `/context/question.md` holds the question orthanc last posted for the lane,
+  and when. The comments after it in `issue.md` are the answer. The question's
+  marker records the lane and which run's plan was current, and the question is
+  left out once the plan is another run's. Comment times can't show that: a
+  revised plan edits the first plan's comment, which keeps its creation time.
+- The agent's question sits between two markers, and any `<!--` in it is
+  escaped, so text that quotes a marker can't be read as one.
 - The diff is at most 256 KiB, and less when the rest of the context leaves
   less room under the 900 KiB limit for the whole. A cut diff says so on its
   first line and gives the `git diff` command for all of it, which works in the
@@ -344,7 +353,8 @@ needs only a different secret.
 
 **Why.** It keeps GitHub as the only memory. Context stays bounded instead of
 growing with every round. A run that starts without the review finds nothing
-to do and blocks the card, so a missing review must not pass unnoticed.
+to do and blocks the card, so a missing review must not pass unnoticed. An
+answer such as "the second one" means nothing without its question.
 
 **Rules out.** `--resume` and storing transcripts on a volume.
 

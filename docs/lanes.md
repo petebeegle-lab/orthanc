@@ -65,6 +65,11 @@ drag the card back to `Building`, the new run starts from the pushed commits.
 A question from the agent, or a build that committed nothing, is a result and
 not a failure. It moves the card to `Blocked` without a retry.
 
+To answer a question, comment on the issue and drag the card back to the lane
+that asked. The next run there gets the question along with your answer, so you
+don't need to quote it. Only the lane's last question is given, and only until a
+new or revised plan is posted.
+
 ## The Claude usage limit
 
 When a run hits the Claude usage limit, orthanc holds it and starts it again
