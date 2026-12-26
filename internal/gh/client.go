@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 )
 
 // DefaultBaseURL is GitHub's API root. GraphQL lives at DefaultBaseURL+"/graphql".
@@ -22,6 +23,9 @@ type Client struct {
 	http    *http.Client
 	baseURL string
 	app     *appInstall // set for clients made by NewAppClient
+
+	mu    sync.Mutex
+	heads map[string]etagged // branch head ETags by repo@branch; a cache, see HeadSHA
 }
 
 // NewClient returns a client using hc for every request. baseURL is the API

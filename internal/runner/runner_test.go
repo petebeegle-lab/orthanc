@@ -634,3 +634,52 @@ func TestAllSkipsJobsThatAreBeingDeleted(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestBuildUsesTheRepoImageOnlyForClaude(t *testing.T) {
+	r := run()
+	r.ClaudeImage = "ghcr.io/o/r-agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	r.ConfigSHA = "deadbeef"
+	job, secret, _ := runner.Build(r, opts())
+
+	for name, want := range map[string]string{"prepare": opts().Image, "claude": r.ClaudeImage, "finish": opts().Image} {
+		if got := container(t, job, name).Image; got != want {
+			t.Errorf("%s image = %q, want %q", name, got, want)
+		}
+	}
+	var tokenVolume string
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Secret != nil && v.Secret.SecretName == secret.Name {
+			tokenVolume = v.Name
+		}
+	}
+	for _, name := range []string{"prepare", "claude", "finish"} {
+		_, has := mounts(container(t, job, name))[tokenVolume]
+		if has != (name != "claude") {
+			t.Errorf("%s mounts the push token = %v", name, has)
+		}
+	}
+	if got := job.Annotations["orthanc.dev/config-sha"]; got != "deadbeef" {
+		t.Errorf("config-sha annotation = %q", got)
+	}
+}
+
+func TestBuildWithoutRepoSettings(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	if got := container(t, job, "claude").Image; got != opts().Image {
+		t.Errorf("claude image = %q, want the agent image", got)
+	}
+	if _, ok := job.Annotations["orthanc.dev/config-sha"]; ok {
+		t.Error("a config-sha annotation without a config SHA")
+	}
+}
+
+func TestStateReportsTheJobsOwnDeadline(t *testing.T) {
+	l, _, _ := newLauncher(t)
+	r := run()
+	r.Deadline = 20 * time.Minute
+	r, _ = l.Launch(context.Background(), r)
+	st, err := l.Get(context.Background(), r.ID)
+	if err != nil || st.Deadline != 20*time.Minute {
+		t.Errorf("deadline = %v, %v; want 20m", st.Deadline, err)
+	}
+}
