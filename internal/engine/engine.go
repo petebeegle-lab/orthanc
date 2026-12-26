@@ -500,7 +500,15 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	return fmt.Errorf("unknown post kind %d", kind)
 }
 
+// failureReason says why run failed, for a comment. The reason can carry text
+// the agent wrote, so it cannot open an HTML comment: one there would be read
+// as orthanc's own marker. Escaping, unlike marker.Strip, leaves nothing that a
+// nested marker could reassemble into.
 func (e *Engine) failureReason(run *runner.State) string {
+	return strings.ReplaceAll(e.rawFailureReason(run), "<!--", "&lt;!--")
+}
+
+func (e *Engine) rawFailureReason(run *runner.State) string {
 	switch {
 	case strings.Contains(run.Reason, "DeadlineExceeded"):
 		return "it timed out after " + formatDuration(cmp.Or(run.Deadline, e.deadline(run.Lane))) + "."

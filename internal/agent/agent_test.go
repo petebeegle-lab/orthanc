@@ -643,3 +643,77 @@ func finishOutcome(t *testing.T, w *world, wantErr bool) agentrun.Outcome {
 	}
 	return out
 }
+
+const (
+	rejectedEvent = `{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797742800,"rateLimitType":"five_hour"}}`
+	fiveHourLimit = `{"type":"result","subtype":"success","is_error":true,"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"You've hit your 5-hour limit · resets 5am (UTC)","total_cost_usd":0}`
+)
+
+func TestRunClaudeHoldsOnTheFiveHourLimit(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, rejectedEvent+"\n"+fiveHourLimit+"\n", 1)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatalf("RunClaude = %v, want nil", err)
+	}
+	if s := readStatus(t, w); !s.UsageLimit || s.ResetsAt == nil || s.ResetsAt.Unix() != 1797742800 {
+		t.Errorf("status = %+v, want a limit resetting at 1797742800", s)
+	}
+}
+
+func TestRunClaudeCountsAUsageLimitByItsAPIError(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, `{"type":"result","is_error":true,"api_error":"usage_limit_reached","result":"Something new"}`+"\n", 1)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); !s.UsageLimit || s.ResetsAt != nil {
+		t.Errorf("status = %+v, want a limit with no reset time", s)
+	}
+}
+
+func TestRunClaudeCountsA429RateLimitErrorAsALimit(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, `{"type":"result","is_error":true,"api_error_status":429,"api_error_type":"rate_limit_error","result":"Slow down"}`+"\n", 1)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); !s.UsageLimit {
+		t.Errorf("status = %+v, want a limit", s)
+	}
+}
+
+func TestRunClaudeIgnoresARateLimitErrorOnASuccessfulResult(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, `{"type":"result","is_error":false,"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"done"}`+"\n", 0)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); s.UsageLimit {
+		t.Errorf("status = %+v, want no limit", s)
+	}
+}
+
+func TestRunClaudePrefersTheResultSuffixForTheResetTime(t *testing.T) {
+	w := newWorld(t)
+	fakeClaude(t, rejectedEvent+"\n"+limitStream, 1)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); s.ResetsAt == nil || s.ResetsAt.Unix() != 1798000000 {
+		t.Errorf("status = %+v, want the suffix time 1798000000", s)
+	}
+}
+
+func TestRunClaudeUsesTheLatestRejectedRateLimitEvent(t *testing.T) {
+	w := newWorld(t)
+	ev := func(status string, at int) string {
+		return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":%q,"resetsAt":%d}}`+"\n", status, at)
+	}
+	fakeClaude(t, ev("rejected", 1797000000)+ev("rejected", 1797742800)+ev("allowed", 1799000000)+fiveHourLimit+"\n", 1)
+	if _, err := runClaude(t, w); err != nil {
+		t.Fatal(err)
+	}
+	if s := readStatus(t, w); s.ResetsAt == nil || s.ResetsAt.Unix() != 1797742800 {
+		t.Errorf("status = %+v, want 1797742800", s)
+	}
+}

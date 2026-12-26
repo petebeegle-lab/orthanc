@@ -158,6 +158,14 @@ comment on each waiting card, which would add GitHub writes on every poll.
   committed nothing, is a result, not a failure, and is never retried. Nor is
   a run held for the usage limit: it waits and relaunches without using up
   the retry.
+- When `prepare`, `setup` or `claude` fails, the failure reason names that step
+  and its exit code, read from the pod's init container statuses. `finish`
+  never ran, so its logs are not read. The container's termination message is
+  added only when the step could not start, since the agent can write it
+  otherwise.
+- A failure reason can carry text the agent wrote, so `<!--` is escaped in it.
+  Otherwise the agent could place a marker ahead of orthanc's own and get
+  retried forever.
 - A build that committed nothing goes to **Blocked** with its summary, unless
   the issue's branch already has an open pull request. Then the summary goes on
   that pull request and the card returns to **PR Review**: the work is there to
@@ -195,7 +203,11 @@ retry counter held in the controller's memory.
   1Password. Hitting a usage limit puts the run on hold and retries it later.
   It doesn't count as a failure.
 - A hold is detected in the `claude` step, which reads the stream-json `result`
-  event: an error that names a usage limit, with the reset time if it has one.
+  event: an error result whose `api_error` is `usage_limit_reached`, or whose
+  `api_error_type` is `rate_limit_error` with status 429. The result text
+  ("usage limit", "limit reached", "hit your limit") is a fallback for older
+  Claude Code versions. The reset time is the result's `|<seconds>` suffix, else
+  the latest rejected `rate_limit_event`'s `resetsAt`.
   The step writes `claude-status.json` itself after Claude exits, so the agent
   can't forge it, and exits 0. `finish` then reports a `usageLimit` outcome
   and pushes nothing. The controller annotates the finished Job with

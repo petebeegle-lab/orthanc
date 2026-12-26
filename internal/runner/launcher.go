@@ -243,6 +243,22 @@ func (l *Launcher) readOutcome(ctx context.Context, job *batchv1.Job, st *State)
 		st.Reason = joinReason(st.Reason, "no pod to read the outcome from")
 		return
 	}
+	// A failed init step means finish never started: name the step instead.
+	for _, c := range pods.Items[0].Status.InitContainerStatuses {
+		if t := c.State.Terminated; t != nil && t.ExitCode != 0 {
+			msg := fmt.Sprintf("step %q exited %d", c.Name, t.ExitCode)
+			if t.Reason != "" {
+				msg += " (" + t.Reason + ")"
+			}
+			// Anything in the step can write the message, unless it never started
+			// and the message is the runtime's own.
+			if t.Message != "" && (t.Reason == "StartError" || t.Reason == "ContainerCannotRun") {
+				msg += ": " + t.Message
+			}
+			st.Reason = joinReason(st.Reason, msg)
+			return
+		}
+	}
 	rc, err := l.Logs.Logs(ctx, l.Opts.Namespace, pods.Items[0].Name, "finish")
 	if err != nil {
 		st.Reason = joinReason(st.Reason, "read finish logs: "+err.Error())
