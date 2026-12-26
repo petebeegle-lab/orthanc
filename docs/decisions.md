@@ -163,7 +163,7 @@ GitHub token to the container Claude runs in.
 **Rules out.** A counter or queue kept in the controller, and a "Queued"
 comment on each waiting card, which would add GitHub writes on every poll.
 
-## A failed run is retried once, then blocked
+## A failed run is retried once, then blocked; a timeout is not retried
 
 - A run fails when it crashes, times out, or ends with no result (no outcome
   line, no result, or an error in the outcome). A question, or a build that
@@ -182,10 +182,10 @@ comment on each waiting card, which would add GitHub writes on every poll.
   the issue's branch already has an open pull request. Then the summary goes on
   that pull request and the card returns to **PR Review**: the work is there to
   review, and Blocked would hide it.
-- The first failure in a lane is retried at once: orthanc comments the reason
-  and a link to the logs, deletes the failed Job, and launches a new run in
-  the same lane on the same branch. The second failure posts the error and the
-  logs link, and moves the card to **Blocked**.
+- The first failure in a lane, unless it is a timeout, is retried at once:
+  orthanc comments the reason and a link to the logs, deletes the failed Job,
+  and launches a new run in the same lane on the same branch. The second
+  failure posts the error and the logs link, and moves the card to **Blocked**.
 - The count lives in a `retry` marker in that comment. It names the lane and
   the failed run. A failure is the second when orthanc's own comment carries a
   marker for the same lane, posted after the card's last move, naming a
@@ -194,6 +194,12 @@ comment on each waiting card, which would add GitHub writes on every poll.
   Job, so the retry is still owed.
 - A human dragging the card back into the lane is a new move, which resets
   the count: they get a fresh retry.
+- A run that times out moves its card straight to **Blocked**, whether or not an
+  earlier failure was retried. The comment gives the time limit and suggests
+  splitting the card. It carries no `retry` marker.
+- A run timed out when its Job failed with the reason `DeadlineExceeded`. That
+  is read from the Job's condition, never searched for in the failure text,
+  which the agent can write.
 - A run that fails after the card has moved is reported as a comment and
   isn't retried, since the human's move wins.
 - Timeouts are set per lane. The default is 45 minutes and the cap is 50,
@@ -204,8 +210,14 @@ absorbs those without a human. A second failure in a row is more likely to
 need a person, and retrying again would burn subscription quota on a run that
 keeps failing. Keeping the count in a comment keeps GitHub the only state.
 
-**Rules out.** Unlimited retries, retrying questions and empty builds, and a
-retry counter held in the controller's memory.
+A timeout isn't transient. The retry gets the same time limit and knows nothing
+of the first run, so it usually repeats the work and times out too. The fix is
+a smaller card, and choosing how to split it needs a person. The cost is that a
+run that was only unlucky, on a slow node for example, waits for someone to
+drag it back.
+
+**Rules out.** Unlimited retries, retrying questions, empty builds and
+timeouts, and a retry counter held in the controller's memory.
 
 ## Claude Code headless, on a subscription token
 

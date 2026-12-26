@@ -81,6 +81,7 @@ type State struct {
 	Finished time.Time         // when it completed or failed; zero while it runs
 	Outcome  *agentrun.Outcome // set once the run has finished, if it printed one
 	Reason   string            // why a run failed, or why its outcome is missing
+	TimedOut bool              // the run hit its time limit; Reason can hold the agent's text, so don't search it
 	RetryAt  *time.Time        // set on a Job held for the usage limit
 	Deadline time.Duration     // the Job's own time limit; zero if it has none
 }
@@ -316,6 +317,7 @@ func stateOf(job *batchv1.Job) State {
 			}
 		case batchv1.JobFailed:
 			st.Phase = Failed
+			st.TimedOut = c.Reason == batchv1.JobReasonDeadlineExceeded
 			st.Reason = joinReason(c.Reason, c.Message)
 			st.Finished = c.LastTransitionTime.Time
 		}

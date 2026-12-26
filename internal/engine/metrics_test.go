@@ -137,12 +137,13 @@ func TestEachKindOfEndHasItsOutcomeLabel(t *testing.T) {
 		setup   func(w *world)
 		outcome string
 	}{
-		"summary":    {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "done", true)) }, "summary"},
-		"no changes": {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "nothing", false)) }, "no_changes"},
-		"question":   {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Question, "which?", false)) }, "question"},
-		"timeout":    {lane.Building, func(w *world) { w.runs.fail("run1", "DeadlineExceeded: too long") }, "timed_out"},
-		"error":      {lane.Building, func(w *world) { w.runs.fail("run1", "pod crashed") }, "failed"},
-		"no outcome": {lane.Building, func(w *world) { w.runs.states["run1"].Phase = runner.Succeeded }, "failed"},
+		"summary":                        {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "done", true)) }, "summary"},
+		"no changes":                     {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "nothing", false)) }, "no_changes"},
+		"question":                       {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Question, "which?", false)) }, "question"},
+		"timeout":                        {lane.Building, func(w *world) { w.runs.timeOut("run1") }, "timed_out"},
+		"error that mentions a deadline": {lane.Building, func(w *world) { w.runs.fail("run1", "push: DeadlineExceeded") }, "failed"},
+		"error":                          {lane.Building, func(w *world) { w.runs.fail("run1", "pod crashed") }, "failed"},
+		"no outcome":                     {lane.Building, func(w *world) { w.runs.states["run1"].Phase = runner.Succeeded }, "failed"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -150,15 +151,7 @@ func TestEachKindOfEndHasItsOutcomeLabel(t *testing.T) {
 			w.at(tc.lane, "petebeegle")
 			w.poll()
 			tc.setup(w)
-			// A failure is retried first; make it the second one so the run is handled.
-			if tc.outcome == "failed" || tc.outcome == "timed_out" {
-				w.poll()
-				m.finished = nil
-				w.runs.fail("run2", map[string]string{"failed": "pod crashed", "timed_out": "DeadlineExceeded"}[tc.outcome])
-				w.poll()
-			} else {
-				w.poll()
-			}
+			w.poll()
 			if len(m.finished) != 1 || m.finished[0].Outcome != tc.outcome {
 				t.Errorf("finished = %+v, want one %q", m.finished, tc.outcome)
 			}

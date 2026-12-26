@@ -41,10 +41,17 @@ plan builds from the issue body alone.
 
 ## Failed runs and `Blocked`
 
-A run fails when it crashes, times out, or ends with no result. orthanc retries
-the first failure in a lane at once, and says why in a comment. The second
-failure posts the error and moves the card to `Blocked`. Dragging the card back
-into the lane is a new move, so you get a fresh retry.
+A run fails when it crashes, times out, or ends with no result. After a crash or
+a missing result, orthanc retries the first failure in a lane at once, and says
+why in a comment. The second failure posts the error and moves the card to
+`Blocked`. Dragging the card back into the lane is a new move, so you get a
+fresh retry.
+
+A run that times out isn't retried, because another run would get the same time
+limit. orthanc moves the card to `Blocked` and says so in a comment. The card is
+probably too big for one run, so split it into smaller cards. Or comment with
+what to leave out and drag it to `Planning` for a smaller plan. To run it again
+as it is, drag it back into the lane it timed out in.
 
 A question from the agent, or a build that committed nothing, is a result and
 not a failure. It moves the card to `Blocked` without a retry.

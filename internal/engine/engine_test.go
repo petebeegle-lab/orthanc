@@ -464,10 +464,7 @@ func TestAFailedMoveIsRetriedWithoutPostingTwice(t *testing.T) {
 	w := newWorld(t)
 	w.at(lane.Building, "petebeegle")
 	w.poll()
-	// This is the second failure: an earlier retry is on record.
-	w.gh.commentAt(7, self, marker.MustEncode("retry", map[string]string{"run": "earlier", "lane": "Building"}), time.Now().Add(time.Second))
-	w.runs.states["run1"].Phase = runner.Failed
-	w.runs.states["run1"].Reason = "DeadlineExceeded"
+	w.runs.timeOut("run1")
 	w.gh.moveErr = errors.New("GitHub is down")
 
 	w.poll()
@@ -789,6 +786,12 @@ func (f *fakeRuns) fail(id, reason string) {
 	f.states[id].Reason = reason
 }
 
+// timeOut ends run id as the Job controller does at the Job's deadline.
+func (f *fakeRuns) timeOut(id string) {
+	f.fail(id, "DeadlineExceeded: Job was active longer than specified deadline")
+	f.states[id].TimedOut = true
+}
+
 func (f *fakeGitHub) commentAt(n int, author, body string, at time.Time) {
 	f.nextID++
 	f.comments[n] = append(f.comments[n], gh.Comment{ID: f.nextID, Author: author, Body: body, CreatedAt: at})
@@ -1021,23 +1024,84 @@ func TestTheLanesTimeoutReachesTheRunAndIsCapped(t *testing.T) {
 	}
 }
 
-func TestATimeoutIsReportedAsOne(t *testing.T) {
+func TestATimeoutBlocksTheCardWithoutARetry(t *testing.T) {
+	cases := map[lane.Lane][]string{
+		lane.Building: {"The building run timed out after 30m", "isn't retried", "Split it into smaller cards", "drag it to **Planning**", "drag it back to **Building**"},
+		lane.Planning: {"The planning run timed out after 30m", "isn't retried", "Split it into smaller cards", "drag it back to **Planning**"},
+	}
+	for l, want := range cases {
+		t.Run(string(l), func(t *testing.T) {
+			w := newWorld(t)
+			w.eng.Namespace = "orthanc"
+			w.eng.Timeouts = map[lane.Lane]time.Duration{l: 30 * time.Minute}
+			w.at(l, "petebeegle")
+			w.poll()
+			w.runs.timeOut("run1")
+
+			w.poll()
+			w.poll()
+
+			if len(w.runs.launched) != 1 {
+				t.Errorf("launched %d runs, want no retry", len(w.runs.launched))
+			}
+			if w.card.Lane != string(lane.Blocked) {
+				t.Errorf("lane = %q, want Blocked", w.card.Lane)
+			}
+			if len(w.gh.comments[7]) != 1 {
+				t.Fatalf("comments = %d, want 1:\n%s", len(w.gh.comments[7]), w.gh.bodies(7))
+			}
+			body := w.gh.comments[7][0].Body
+			for _, s := range append(want, "orthanc-7-run1") {
+				if !strings.Contains(body, s) {
+					t.Errorf("comment lacks %q:\n%s", s, body)
+				}
+			}
+			if countMarkers(w.gh, 7, "retry") != 0 {
+				t.Errorf("a timeout left a retry marker:\n%s", body)
+			}
+		})
+	}
+}
+
+// A crash's reason can hold text the agent wrote.
+func TestACrashThatMentionsADeadlineIsStillRetried(t *testing.T) {
 	w := newWorld(t)
-	w.eng.Timeouts = map[lane.Lane]time.Duration{lane.Building: 30 * time.Minute}
 	w.at(lane.Building, "petebeegle")
 	w.poll()
-	w.runs.fail("run1", "DeadlineExceeded: Job was active longer than specified deadline")
+	w.runs.fail("run1", "push: DeadlineExceeded")
 
 	w.poll()
 
-	if body := w.gh.bodies(7); !strings.Contains(body, "timed out after 30m") {
-		t.Errorf("comment does not say it timed out:\n%s", body)
+	if len(w.runs.launched) != 2 || w.card.Lane != string(lane.Building) {
+		t.Errorf("launched %d, lane %q: want a retry", len(w.runs.launched), w.card.Lane)
+	}
+	if body := w.gh.bodies(7); !strings.Contains(body, "push: DeadlineExceeded") || strings.Contains(body, "timed out") {
+		t.Errorf("comment should give the crash's own reason:\n%s", body)
+	}
+}
+
+func TestATimeoutAfterTheHumanMovedTheCardIsOnlyReported(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+	w.runs.timeOut("run1")
+	w.at(lane.Backlog, "petebeegle")
+
+	w.poll()
+
+	if len(w.runs.launched) != 1 || w.card.Lane != string(lane.Backlog) {
+		t.Errorf("launched %d, lane %q: want the card left alone", len(w.runs.launched), w.card.Lane)
+	}
+	if body := w.gh.bodies(7); !strings.Contains(body, "It failed: it timed out after 45m") {
+		t.Errorf("comment does not report the timeout:\n%s", body)
 	}
 }
 
 func TestATimeoutWithNoLaneSettingSaysTheDefault(t *testing.T) {
-	w := buildingAfterFirstFailure(t)
-	w.runs.fail("run1", "DeadlineExceeded")
+	w := newWorld(t)
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+	w.runs.timeOut("run1")
 	w.poll()
 	if body := w.gh.bodies(7); !strings.Contains(body, "timed out after 45m") {
 		t.Errorf("comment = %s", body)

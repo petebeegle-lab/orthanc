@@ -86,6 +86,7 @@ const (
 	PostCancelled                 // a run stopped because the card moved
 	PostHeld                      // a run on hold for the Claude usage limit
 	PostRetry                     // a failed run is being retried once
+	PostTimeout                   // a run that hit its time limit, which is not retried
 )
 
 // Action is one step, with its argument.
@@ -157,7 +158,8 @@ func Decide(in Input) []Action {
 			// Moved while the run was finishing: report, don't move.
 			return []Action{{Kind: Post, Post: PostLate}, {Kind: DeleteRun}}
 		}
-		if isFailure(r) && !in.Retried {
+		if isFailure(r) && !r.TimedOut && !in.Retried {
+			// A timeout isn't retried: the retry would get the same limit.
 			// Delete before launching, so a lane never has two Jobs.
 			return []Action{{Kind: Post, Post: PostRetry}, {Kind: DeleteRun}, {Kind: Launch, Lane: r.Lane}}
 		}
@@ -190,6 +192,9 @@ func builtNothing(r *runner.State) bool {
 // resultOf maps a finished run to what to post and where the card goes.
 func resultOf(r *runner.State, openPR bool) (PostKind, lane.Lane) {
 	o := r.Outcome
+	if r.TimedOut {
+		return PostTimeout, lane.Blocked
+	}
 	if isFailure(r) {
 		return PostFailure, lane.Blocked
 	}
