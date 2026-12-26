@@ -15,6 +15,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -25,6 +26,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 )
@@ -36,13 +39,15 @@ type Config struct {
 	Branch     string // the only branch this run may push
 	RepoDir    string
 	ResultFile string
-	StatusFile string // where RunClaude records a usage limit; Finish reads it
+	StatusFile string // where RunClaude records a usage limit or a timeout; Finish reads it
 	ScratchDir string
 	TokenFile  string // optional; read by Prepare and Finish only
 	GitName    string
 	GitEmail   string
 	Push       bool
-	Secrets    []string // values that must never be pushed
+	Secrets    []string      // values that must never be pushed
+	StopAt     time.Time     // when RunClaude stops Claude; zero means never
+	StopGrace  time.Duration // how long a stopped Claude gets to exit; 0 means 10 seconds
 }
 
 // ConfigFromEnv reads the Config the controller set on the pod.
@@ -59,6 +64,13 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		GitName:    getenv(agentrun.EnvGitName),
 		GitEmail:   getenv(agentrun.EnvGitEmail),
 		Push:       getenv(agentrun.EnvPush) == "true",
+	}
+	if v := getenv(agentrun.EnvStopAt); v != "" {
+		at, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", agentrun.EnvStopAt, err)
+		}
+		c.StopAt = at
 	}
 	if t := getenv(agentrun.EnvClaudeToken); t != "" {
 		c.Secrets = append(c.Secrets, t)
@@ -185,38 +197,93 @@ func ClaudeArgs(prompt, model, effort string) []string {
 	return append(args, prompt)
 }
 
+// defaultStopGrace is how long Claude gets to exit after it is told to stop.
+const defaultStopGrace = 10 * time.Second
+
+// statusTimeout bounds the check for uncommitted changes, which must not use
+// up the time finish needs.
+const statusTimeout = 30 * time.Second
+
 // RunClaude runs Claude Code in the clone with the prompt from promptFile.
-// Its stream-json transcript goes to stdout, and so to the pod's logs.
+// Its stream-json transcript goes to stdout, and so to the pod's logs. At
+// cfg.StopAt it stops Claude, records the timeout for finish, and succeeds.
 func RunClaude(ctx context.Context, cfg Config, promptFile, model, effort string, stdout, stderr io.Writer) error {
 	prompt, err := os.ReadFile(promptFile)
 	if err != nil {
 		return fmt.Errorf("read the prompt: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, "claude", ClaudeArgs(string(prompt), model, effort)...)
+	runCtx := ctx
+	if !cfg.StopAt.IsZero() {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithDeadline(ctx, cfg.StopAt)
+		defer cancel()
+	}
+	cmd := exec.CommandContext(runCtx, "claude", ClaudeArgs(string(prompt), model, effort)...)
 	cmd.Dir = cfg.RepoDir
 	watch := &usageWatcher{out: stdout}
 	cmd.Stdout, cmd.Stderr = watch, stderr
+	timedOut := false
+	cmd.Cancel = func() error {
+		err := cmd.Process.Signal(syscall.SIGTERM)
+		// Not a timeout if Claude had already exited, or if the step itself was
+		// told to stop.
+		timedOut = err == nil && ctx.Err() == nil
+		return err
+	}
+	// After this, Claude is killed and its output closed, even if a command it
+	// started still holds the output open. Such a command ends with the container.
+	cmd.WaitDelay = cmp.Or(cfg.StopGrace, defaultStopGrace)
 	runErr := cmd.Run()
 	watch.Close()
+	if errors.Is(runErr, exec.ErrWaitDelay) {
+		runErr = nil // Claude itself succeeded; only a command it left behind did not end
+	}
+	switch {
+	case timedOut:
+		watch.Status.Uncommitted = uncommitted(ctx, cfg.RepoDir, stderr)
+	case cmd.Process == nil && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded):
+		timedOut = true // the time had passed before Claude could start
+	}
+	watch.Status.TimedOut = timedOut
 
 	// Written here, after Claude has exited, so nothing the agent left at
-	// this path counts. A run that hit the usage limit succeeds: finish must
-	// still run to report it.
+	// this path counts. A run that hit the usage limit or its time limit
+	// succeeds: finish must still run, to report it and to push.
 	if cfg.StatusFile != "" {
 		b, _ := json.Marshal(watch.Status)
 		if err := os.WriteFile(cfg.StatusFile, b, 0o644); err != nil {
 			return fmt.Errorf("write the claude status: %w", err)
 		}
 	}
-	if watch.Status.UsageLimit {
+	if watch.Status.UsageLimit || watch.Status.TimedOut {
 		return nil
 	}
 	return runErr
 }
 
+// uncommitted reports whether the clone at dir holds changes that are not
+// committed. git status runs commands named in the clone's config, which the
+// agent can write, so only the claude step may call this: finish holds the push
+// token. When git can't tell, it logs why and reports false.
+func uncommitted(ctx context.Context, dir string, log io.Writer) bool {
+	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "status", "--porcelain")
+	cmd.Dir = dir
+	cmd.Env = gitEnv("")
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		_, _ = fmt.Fprintf(log, "check for uncommitted changes: %v\n", err)
+		return false
+	}
+	return len(out) > 0
+}
+
 // Finish reads the agent's result, pushes its commits when the lane pushes,
-// and prints the Outcome line. It returns an error when the run failed; the
-// outcome line is printed either way.
+// and prints the Outcome line. A run stopped at its time limit has no result,
+// but its commits are pushed all the same. It returns an error when there is
+// no usable result or the push failed; the outcome line is printed either way.
 func Finish(ctx context.Context, cfg Config, out io.Writer) error {
 	o, err := finish(ctx, cfg)
 	if err != nil {
@@ -236,83 +303,95 @@ func finish(ctx context.Context, cfg Config) (agentrun.Outcome, error) {
 
 func finishRun(ctx context.Context, cfg Config, st agentrun.ClaudeStatus) (agentrun.Outcome, error) {
 	var o agentrun.Outcome
-	if st.UsageLimit {
+	switch {
+	case st.UsageLimit:
 		// On hold: no result to read, and partial work is not pushed.
 		return agentrun.Outcome{UsageLimit: true, ResetsAt: st.ResetsAt}, nil
+	case st.TimedOut:
+		// Claude was cut off: any result file is not its last word, so only
+		// the commits count.
+		o.TimedOut, o.Uncommitted = true, st.Uncommitted
+	default:
+		res, err := readResult(cfg.ResultFile)
+		if err != nil {
+			return o, err
+		}
+		o.Result = &res
 	}
-	res, err := readResult(cfg.ResultFile)
-	if err != nil {
-		return o, err
-	}
-	o.Result = &res
 	if !cfg.Push {
 		return o, nil
 	}
+	head, err := push(ctx, cfg)
+	o.Pushed, o.Head = head != "", head
+	return o, err
+}
 
+// push pushes the commits at the clone's HEAD to cfg.Branch and returns the
+// pushed commit, or "" when there was nothing new to push.
+func push(ctx context.Context, cfg Config) (string, error) {
 	token, err := cfg.token()
 	if err != nil {
-		return o, err
+		return "", err
 	}
 	g := gitRunner{env: gitEnv(token)}
 	// A fresh bare repository: its config and hooks are ours, not the agent's.
 	repo, err := os.MkdirTemp(mkdirAll(cfg.ScratchDir), "push-*.git")
 	if err != nil {
-		return o, err
+		return "", err
 	}
 	defer func() { _ = os.RemoveAll(repo) }()
 	if _, err := g.run(ctx, repo, "init", "--quiet", "--bare"); err != nil {
-		return o, err
+		return "", err
 	}
 
 	// What the remote has now, fetched by us rather than taken from the workspace.
 	exists, err := g.remoteHas(ctx, repo, cfg.Remote, cfg.Branch)
 	if err != nil {
-		return o, err
+		return "", err
 	}
 	from := cfg.Base
 	if exists {
 		from = cfg.Branch
 	}
 	if _, err := g.run(ctx, repo, "fetch", "--quiet", "--no-tags", cfg.Remote, "+refs/heads/"+from+":refs/orthanc/old"); err != nil {
-		return o, err
+		return "", err
 	}
 	// The agent's work: only the objects reachable from its HEAD.
 	if _, err := g.run(ctx, repo, "fetch", "--quiet", "--no-tags", "file://"+cfg.RepoDir, "+HEAD:refs/orthanc/new"); err != nil {
-		return o, err
+		return "", err
 	}
 	oldSHA, err := g.run(ctx, repo, "rev-parse", "refs/orthanc/old")
 	if err != nil {
-		return o, err
+		return "", err
 	}
 	newSHA, err := g.run(ctx, repo, "rev-parse", "refs/orthanc/new")
 	if err != nil {
-		return o, err
+		return "", err
 	}
 	if exists {
 		if oldSHA == newSHA {
-			return o, nil // no commits
+			return "", nil // no commits
 		}
 		// Only history already on the remote branch needs protecting.
 		if _, err := g.run(ctx, repo, "merge-base", "--is-ancestor", oldSHA, newSHA); err != nil {
-			return o, fmt.Errorf("refusing to rewrite history: %s is not built on %s's tip", short(newSHA), cfg.Branch)
+			return "", fmt.Errorf("refusing to rewrite history: %s is not built on %s's tip", short(newSHA), cfg.Branch)
 		}
 	} else if _, err := g.run(ctx, repo, "merge-base", "--is-ancestor", newSHA, oldSHA); err == nil {
 		// First build: there is no remote history to rewrite, and main may have
 		// moved since the clone. HEAD already on main's tip means no commits.
-		return o, nil
+		return "", nil
 	}
 	if err := scanForSecrets(ctx, g, repo, oldSHA, newSHA, append(cfg.Secrets, token)); err != nil {
-		return o, err
+		return "", err
 	}
 	if _, err := g.run(ctx, repo, "push", "--quiet", "--no-verify", cfg.Remote, newSHA+":refs/heads/"+cfg.Branch); err != nil {
-		return o, err
+		return "", err
 	}
-	o.Pushed, o.Head = true, newSHA
-	return o, nil
+	return newSHA, nil
 }
 
 // readStatus reads what RunClaude recorded. A missing or unreadable file means
-// no usage limit, so the run is judged by its result as before.
+// neither limit was hit, so the run is judged by its result.
 func readStatus(path string) agentrun.ClaudeStatus {
 	var st agentrun.ClaudeStatus
 	if path == "" {

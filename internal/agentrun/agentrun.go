@@ -20,7 +20,8 @@ const (
 	RepoDir    = "/workspace/repo"        // the clone the agent works in
 	ResultFile = "/workspace/result.json" // the agent's Result, outside the repo
 	// ClaudeStatusFile is written by the claude step once Claude exits and read
-	// by finish. It says whether the run hit the Claude usage limit.
+	// by finish. It says whether the run hit the Claude usage limit or its time
+	// limit.
 	ClaudeStatusFile = "/workspace/claude-status.json"
 	ContextDir       = "/context" // ConfigMap: prompt.md and context files
 	PromptFile       = "/context/prompt.md"
@@ -43,6 +44,9 @@ const (
 	EnvModel       = "ORTHANC_MODEL"     // the Claude model
 	EnvEffort      = "ORTHANC_EFFORT"    // the Claude effort level
 	EnvClaudeToken = "CLAUDE_CODE_OAUTH_TOKEN"
+	// EnvStopAt is when the claude step stops Claude, in RFC 3339, so that
+	// finish has time to push before the Job's deadline. Only claude gets it.
+	EnvStopAt = "ORTHANC_STOP_AT"
 )
 
 // Kind is what the agent is handing back.
@@ -85,6 +89,12 @@ type Outcome struct {
 	UsageLimit bool `json:"usageLimit,omitempty"`
 	// ResetsAt is when Claude said the limit lifts, if it said.
 	ResetsAt *time.Time `json:"resetsAt,omitempty"`
+	// TimedOut means Claude was stopped at the run's time limit. There is no
+	// Result then, but what was committed is pushed, unless Error says why not.
+	TimedOut bool `json:"timedOut,omitempty"`
+	// Uncommitted means a timed-out run left changes it had not committed. They
+	// are lost.
+	Uncommitted bool `json:"uncommitted,omitempty"`
 	// Usage is what Claude reported spending, for metrics. Nil when the
 	// transcript had no usage.
 	Usage *Usage `json:"usage,omitempty"`
@@ -142,4 +152,8 @@ type ClaudeStatus struct {
 	UsageLimit bool       `json:"usageLimit"`
 	ResetsAt   *time.Time `json:"resetsAt,omitempty"`
 	Usage      *Usage     `json:"usage,omitempty"`
+	// TimedOut means the claude step stopped Claude at EnvStopAt, and
+	// Uncommitted that the clone then held changes that were not committed.
+	TimedOut    bool `json:"timedOut,omitempty"`
+	Uncommitted bool `json:"uncommitted,omitempty"`
 }
