@@ -26,7 +26,7 @@ Unknown fields are errors, so a typo is caught rather than ignored.
 | `model` | Passed to `claude --model`. An alias (`opus`, `sonnet`) or a full model ID. Letters, digits and `. _ [ ] -` only, starting with a letter or digit. A typo is not caught here; the run fails. | Both lanes: `claude-opus-5-6`, at medium effort. |
 | `timeout` | The run's time limit, a Go duration such as `30m`. Must be positive. Values above 50 minutes are clamped to 50 minutes, below the one-hour life of the push token. | 45 minutes |
 | `prompt` | A file in the repo, relative to its root, with no `..`. At most 256 KiB, as is `orthanc.yaml` itself. | none |
-| `agentImage` | An image for the `claude` step, pinned by digest (`name@sha256:<64 hex digits>`). It must be built `FROM` orthanc's agent image; orthanc can't check that. | orthanc's agent image |
+| `agentImage` | An image for the `setup` and `claude` steps, pinned by digest (`name@sha256:<64 hex digits>`). It must be built `FROM` orthanc's agent image; orthanc can't check that. | orthanc's agent image |
 
 ## How the settings are used
 
@@ -44,7 +44,8 @@ Unknown fields are errors, so a typo is caught rather than ignored.
 - **Prompt.** The repo's prompt is appended to orthanc's own, under the
   heading "Repository instructions". It never replaces it: the instructions
   for the result file stay with orthanc.
-- **Image.** Replaces only the `claude` container. `prepare` and `finish`,
+- **Image.** Replaces only the `setup` and `claude` containers, so the image
+  can bring its own setup script. `prepare` and `finish`,
   which handle the push token, always use orthanc's own image. The repo's
   image does run with the Claude token, and it supplies the `claude` binary,
   so treat `agentImage` as trusted as the default branch itself.

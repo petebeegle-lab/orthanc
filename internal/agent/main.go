@@ -11,14 +11,14 @@ import (
 // Main runs one step of the agent Job and returns the exit code.
 func Main(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) != 1 {
-		_, _ = fmt.Fprintln(stderr, "usage: orthanc-agent prepare|claude|finish")
+		_, _ = fmt.Fprintln(stderr, "usage: orthanc-agent prepare|setup|claude|finish")
 		return 2
 	}
 	step := args[0]
 	switch step {
-	case "prepare", "claude", "finish":
+	case "prepare", "setup", "claude", "finish":
 	default:
-		_, _ = fmt.Fprintf(stderr, "orthanc-agent: unknown step %q; want prepare, claude or finish\n", step)
+		_, _ = fmt.Fprintf(stderr, "orthanc-agent: unknown step %q; want prepare, setup, claude or finish\n", step)
 		return 2
 	}
 	cfg, err := ConfigFromEnv(getenv)
@@ -33,6 +33,8 @@ func Main(ctx context.Context, args []string, getenv func(string) string, stdout
 	switch step {
 	case "prepare":
 		err = Prepare(ctx, cfg, stderr)
+	case "setup":
+		err = RunSetup(ctx, agentrun.SetupScript, agentrun.RepoDir, stdout, stderr)
 	case "claude":
 		err = RunClaude(ctx, cfg, agentrun.PromptFile, getenv(agentrun.EnvModel), getenv(agentrun.EnvEffort), stdout, stderr)
 	case "finish":

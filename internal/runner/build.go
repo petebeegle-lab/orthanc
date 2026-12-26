@@ -72,8 +72,8 @@ type Run struct {
 	// Anything above MaxDeadline is clamped to it.
 	Deadline time.Duration
 	Prompt   string
-	// ClaudeImage replaces Options.Image for the claude step only; empty means
-	// no replacement. prepare and finish always use Options.Image, so a repo's
+	// ClaudeImage replaces Options.Image for the setup and claude steps only;
+	// empty means no replacement. prepare and finish always use Options.Image, so a repo's
 	// image never sees the push token.
 	ClaudeImage string
 	// ConfigSHA is the commit the repo's settings were read at, recorded on the
@@ -169,6 +169,11 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 
 	claudeImage := cmp.Or(r.ClaudeImage, o.Image)
 	prepare := step("prepare", o.Image, common, small, workspace, token)
+	// setup downloads dependencies into the home that claude then uses. It runs
+	// in claude's image, so a repo's image can bring its own setup script, and
+	// like claude it never holds the push token.
+	setup := step("setup", claudeImage, append(append([]corev1.EnvVar{}, common...), corev1.EnvVar{Name: "HOME", Value: "/home/agent"}),
+		o.Resources, workspace, corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
 	claudeEnv := append(append([]corev1.EnvVar{}, common...),
 		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
 		corev1.EnvVar{Name: agentrun.EnvEffort, Value: r.Effort},
@@ -188,7 +193,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		{Name: volContext, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{LocalObjectReference: corev1.LocalObjectReference{Name: cm.Name}}}},
 		{Name: volToken, VolumeSource: corev1.VolumeSource{Secret: &corev1.SecretVolumeSource{SecretName: secret.Name, DefaultMode: ptr(int32(0o440))}}},
 	}
-	for _, s := range []string{"prepare", "claude", "finish"} {
+	for _, s := range []string{"prepare", "setup", "claude", "finish"} {
 		volumes = append(volumes, corev1.Volume{Name: "tmp-" + s, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 	}
 
@@ -211,7 +216,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 						FSGroup:        ptr(int64(1000)),
 						SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 					},
-					InitContainers: []corev1.Container{prepare, claude},
+					InitContainers: []corev1.Container{prepare, setup, claude},
 					Containers:     []corev1.Container{finish},
 					Volumes:        volumes,
 				},

@@ -89,9 +89,11 @@ account.
 - The Job's pod runs its steps in order, and only the last one holds a token:
   1. Clone the repository and write the context: the issue, its comments, the
      plan, the PR diff and the review threads.
-  2. Run Claude. The agent edits, commits, and writes a result file: a
+  2. Set up. Run the image's setup script, which warms the repo's
+     dependencies. It holds no token.
+  3. Run Claude. The agent edits, commits, and writes a result file: a
      summary, a plan or a question. It never holds a GitHub token.
-  3. Push. This container alone gets an installation token for that one
+  4. Push. This container alone gets an installation token for that one
      repository. It pushes exactly `HEAD:refs/heads/orthanc/<issue>-<slug>`,
      a branch name the controller chose, with git hooks disabled.
 - Push trusts nothing in the workspace. It creates a fresh bare repository,
@@ -261,7 +263,7 @@ copying or restating them.
   is the Job's `orthanc.dev/config-sha` annotation. A repo prompt is appended
   to the built-in one, never replacing it, so the result-file contract stays
   with orthanc.
-- `agentImage` replaces only the `claude` container. `prepare` and `finish`
+- `agentImage` replaces only the `setup` and `claude` containers. `prepare` and `finish`
   always use orthanc's image, so a repo's image never sees the push token. It
   must be pinned by digest and is as trusted as the default branch.
 - An invalid file stops new launches for that repo (cards wait in their lane;
@@ -433,3 +435,22 @@ time. Recording at the delete gives each run exactly one count without storing
 anything.
 
 **Rules out.** Persisting metrics, and a metrics library for two metric types.
+
+## A setup step downloads dependencies
+
+- Between clone and Claude, a `setup` step runs
+  `/usr/local/lib/orthanc/setup.sh`. It is baked into the agent image, holds
+  no token, and shares Claude's `/home/agent`, so what it installs is there
+  when Claude starts. It runs in the same image as Claude, so a repo's
+  `agentImage` can replace or extend the script.
+- The default script runs `go mod download` if the repo has a `go.mod`.
+- It runs on every run. A failure fails the step and the run, and the
+  existing retry rule applies.
+
+**Why.** Every run gets a warm module cache without each repo doing it.
+Shared skills do not come from this step: they come from the context repo
+(#59), so there is one source for them.
+
+**Rules out.** Downloading skills or other instructions at runtime in this
+step, and reading the script from the clone: that holds the agent's branch,
+and config comes from the default branch.

@@ -1,7 +1,7 @@
 // Package repoconfig reads a target repo's .github/orthanc.yaml: the model,
 // time limit and extra prompt for each agent lane, and an image for the
-// claude step. See docs/config.md and docs/decisions.md, "Config and prompts
-// come from the default branch".
+// setup and claude steps. See docs/config.md and docs/decisions.md, "Config
+// and prompts come from the default branch".
 package repoconfig
 
 import (
@@ -32,7 +32,7 @@ type LaneSettings struct {
 // defaults.
 type Settings struct {
 	Lanes      map[lane.Lane]LaneSettings
-	AgentImage string // for the claude step only
+	AgentImage string // for the setup and claude steps only
 }
 
 // Model is the model for l: the repo's, else def.

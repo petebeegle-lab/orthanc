@@ -1,6 +1,6 @@
 # The agent image: Claude Code, git, and the orthanc-agent steps (prepare,
-# claude, finish). It also carries Go, golangci-lint and ko, because the first
-# repository orthanc works on is orthanc itself; per-repo images come with
+# setup, claude, finish). It also carries Go, golangci-lint and ko, because the
+# first repository orthanc works on is orthanc itself; per-repo images come with
 # .github/orthanc.yaml (#12).
 
 FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS tools
@@ -35,6 +35,7 @@ RUN apt-get update \
 COPY --from=build /usr/local/go /usr/local/go
 COPY --from=tools /out/ /usr/local/bin/
 COPY --from=build /out/ /usr/local/bin/
+COPY build/agent/setup.sh /usr/local/lib/orthanc/setup.sh
 ENV PATH=/usr/local/go/bin:$PATH \
     DISABLE_AUTOUPDATER=1
 LABEL org.opencontainers.image.source=https://github.com/petebeegle-lab/orthanc

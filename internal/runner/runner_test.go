@@ -80,8 +80,8 @@ func TestBuildRunsTheStepsInOrder(t *testing.T) {
 	for _, c := range spec.InitContainers {
 		init = append(init, c.Name)
 	}
-	if strings.Join(init, ",") != "prepare,claude" || len(spec.Containers) != 1 || spec.Containers[0].Name != "finish" {
-		t.Errorf("steps = init %v then %v, want prepare, claude, then finish", init, spec.Containers)
+	if strings.Join(init, ",") != "prepare,setup,claude" || len(spec.Containers) != 1 || spec.Containers[0].Name != "finish" {
+		t.Errorf("steps = init %v then %v, want prepare, setup, claude, then finish", init, spec.Containers)
 	}
 	for _, c := range append(spec.InitContainers, spec.Containers...) {
 		if c.Image != opts().Image || len(c.Args) != 1 || c.Args[0] != c.Name {
@@ -101,8 +101,10 @@ func TestBuildKeepsThePushTokenAwayFromClaude(t *testing.T) {
 	if tokenVolume == "" {
 		t.Fatal("no volume for the push token Secret")
 	}
-	if _, ok := mounts(container(t, job, "claude"))[tokenVolume]; ok {
-		t.Error("the claude container mounts the push token")
+	for _, name := range []string{"setup", "claude"} {
+		if _, ok := mounts(container(t, job, name))[tokenVolume]; ok {
+			t.Errorf("the %s container mounts the push token", name)
+		}
 	}
 	for _, name := range []string{"prepare", "finish"} {
 		if got := mounts(container(t, job, name))[tokenVolume]; got != agentrun.TokenDir {
@@ -120,8 +122,10 @@ func TestBuildKeepsThePushTokenAwayFromClaude(t *testing.T) {
 
 func TestBuildGivesTheClaudeTokenOnlyToClaudeAndFinish(t *testing.T) {
 	job, _, _ := runner.Build(run(), opts())
-	if envNames(container(t, job, "prepare"))[agentrun.EnvClaudeToken] {
-		t.Error("prepare gets the Claude token")
+	for _, name := range []string{"prepare", "setup"} {
+		if envNames(container(t, job, name))[agentrun.EnvClaudeToken] {
+			t.Errorf("%s gets the Claude token", name)
+		}
 	}
 	for _, name := range []string{"claude", "finish"} {
 		if !envNames(container(t, job, name))[agentrun.EnvClaudeToken] {
@@ -652,13 +656,33 @@ func TestAllSkipsJobsThatAreBeingDeleted(t *testing.T) {
 
 func ptrTime(t time.Time) *time.Time { return &t }
 
-func TestBuildUsesTheRepoImageOnlyForClaude(t *testing.T) {
+func TestBuildGivesSetupTheClaudeHome(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	setup, claude := container(t, job, "setup"), container(t, job, "claude")
+	if got := mounts(setup)["home"]; got != "/home/agent" || mounts(claude)["home"] != got {
+		t.Errorf("setup mounts home at %q, claude at %q; want both /home/agent", got, mounts(claude)["home"])
+	}
+	home := ""
+	for _, e := range setup.Env {
+		if e.Name == "HOME" {
+			home = e.Value
+		}
+	}
+	if home != "/home/agent" {
+		t.Errorf("setup HOME = %q", home)
+	}
+	if mounts(setup)["tmp-setup"] != "/tmp" {
+		t.Error("setup lacks its own /tmp")
+	}
+}
+
+func TestBuildUsesTheRepoImageOnlyForSetupAndClaude(t *testing.T) {
 	r := run()
 	r.ClaudeImage = "ghcr.io/o/r-agent@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	r.ConfigSHA = "deadbeef"
 	job, secret, _ := runner.Build(r, opts())
 
-	for name, want := range map[string]string{"prepare": opts().Image, "claude": r.ClaudeImage, "finish": opts().Image} {
+	for name, want := range map[string]string{"prepare": opts().Image, "setup": r.ClaudeImage, "claude": r.ClaudeImage, "finish": opts().Image} {
 		if got := container(t, job, name).Image; got != want {
 			t.Errorf("%s image = %q, want %q", name, got, want)
 		}
@@ -669,9 +693,9 @@ func TestBuildUsesTheRepoImageOnlyForClaude(t *testing.T) {
 			tokenVolume = v.Name
 		}
 	}
-	for _, name := range []string{"prepare", "claude", "finish"} {
+	for _, name := range []string{"prepare", "setup", "claude", "finish"} {
 		_, has := mounts(container(t, job, name))[tokenVolume]
-		if has != (name != "claude") {
+		if has != (name == "prepare" || name == "finish") {
 			t.Errorf("%s mounts the push token = %v", name, has)
 		}
 	}
