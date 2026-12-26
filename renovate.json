@@ -1,0 +1,52 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits",
+    "schedule:weekly"
+  ],
+  "postUpdateOptions": ["gomodTidy"],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Tools in the agent image: the ARG under a renovate comment",
+      "managerFilePatterns": ["/^build/agent/Dockerfile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\nARG \\w+_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "ko in the workflows",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "uses: ko-build/setup-ko@[^\\n]*\\n\\s+with:\\n\\s+version: (?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "ko-build/ko"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "The docs site and Actions ship in nothing, so they don't make a release",
+      "matchFileNames": ["website/**", ".github/workflows/**"],
+      "semanticCommitType": "chore"
+    },
+    {
+      "description": "These ship in an image, so they make a patch release",
+      "matchFileNames": ["go.mod", "build/agent/Dockerfile"],
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "The workflows pin these too, and each moves in one pull request with the agent image",
+      "matchDepNames": ["ko-build/ko", "golangci/golangci-lint"],
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "Renovate can't update helm's checksums in the agent Dockerfile, so a person starts the pull request and pushes them",
+      "matchDepNames": ["helm/helm"],
+      "dependencyDashboardApproval": true
+    }
+  ]
+}
