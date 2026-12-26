@@ -1,5 +1,33 @@
 # Changelog
 
+## [0.5.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.4.0...orthanc-v0.5.0) (2026-12-26)
+
+
+### Features
+
+* check where a run may write, and scan its result for credentials ([aee0a1c](https://github.com/petebeegle-lab/orthanc/commit/aee0a1c2ce12094ef9c130b8f150c5b2e7db4a2b))
+* choose which nodes agent runs may use ([4b31415](https://github.com/petebeegle-lab/orthanc/commit/4b314153e03112099946191a0e9b109c213e79d6))
+* choose which nodes agent runs may use ([2ff2d3e](https://github.com/petebeegle-lab/orthanc/commit/2ff2d3e9a3913362a7ecec75ae3d7953c8e6fe58))
+* **engine:** give Building runs the pull request's discussion and diff ([2c4a1da](https://github.com/petebeegle-lab/orthanc/commit/2c4a1dac28bd1d71078c5013374e0c6d358d763e)), refs [#55](https://github.com/petebeegle-lab/orthanc/issues/55)
+* give the next run the question it asked ([6a9205e](https://github.com/petebeegle-lab/orthanc/commit/6a9205e9945cee7107bc2018d9ab16099a43dc53)), refs [#97](https://github.com/petebeegle-lab/orthanc/issues/97)
+* keep each run's transcript until its card leaves the board ([1ea6352](https://github.com/petebeegle-lab/orthanc/commit/1ea635234caeafd20c79b6c0e46c0d767509842b))
+* let a run push to another repository and read saved transcripts ([a1037f2](https://github.com/petebeegle-lab/orthanc/commit/a1037f2268719c5dd455e2dfa55973a8fcec9235))
+* list every pull request on a branch ([e318def](https://github.com/petebeegle-lab/orthanc/commit/e318defc32f1ae559db8e3d7626629460c3ac95c))
+* push a timed-out run's commits before the deadline ([403637c](https://github.com/petebeegle-lab/orthanc/commit/403637c68d2073224a23d35ae39bd5bbe7a32f3a))
+* record a run's push repository, and require labContext for the retro ([9f8a59e](https://github.com/petebeegle-lab/orthanc/commit/9f8a59e3630e823b3bc986a795d7f15ddc1b182e))
+* run a retro when a card is done ([aaf758c](https://github.com/petebeegle-lab/orthanc/commit/aaf758c9a1bfcf4df9e79d2a0dfaf49e5ef5fca8))
+* stop Claude at a set time and push what a timed-out run committed ([e1ef957](https://github.com/petebeegle-lab/orthanc/commit/e1ef957f6c8f36fa62bae6dda5b5dca5f77f4084))
+* store a run's transcript in a ConfigMap ([9ff2beb](https://github.com/petebeegle-lab/orthanc/commit/9ff2beb75fabb66e92d4924fc827ad44897dd085))
+* warm the Go build cache in the agent image ([4ee7979](https://github.com/petebeegle-lab/orthanc/commit/4ee7979ec8b72f8010a236a5c7f0ef78e697ffe2))
+
+
+### Bug Fixes
+
+* don't delete transcripts after an incomplete board read ([5350ed5](https://github.com/petebeegle-lab/orthanc/commit/5350ed51ec47f3670a3b8bcb638390f569e8ec46))
+* don't retry a run that timed out ([767ed66](https://github.com/petebeegle-lab/orthanc/commit/767ed66291e38ba3a21190bd919e1c563ffbe875))
+* scan binary files and merge commits for the run's credentials ([1dadee0](https://github.com/petebeegle-lab/orthanc/commit/1dadee0e5a5e95ee017817b0a859bbfa0be50334))
+* stop go's telemetry racing the setup tests' cleanup ([5a5937c](https://github.com/petebeegle-lab/orthanc/commit/5a5937c950e7ded263128c733fd92e3ef913a21b))
+
 ## [0.4.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.3.0...orthanc-v0.4.0) (2026-12-26)
 
 
