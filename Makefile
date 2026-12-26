@@ -46,14 +46,15 @@ chart: ## Lint and render the Helm chart with the CI values
 	helm lint charts/orthanc --values charts/orthanc/ci/test-values.yaml
 	helm template orthanc charts/orthanc --namespace orthanc --values charts/orthanc/ci/test-values.yaml > /dev/null
 
-# CI runs these as separate steps; a test in internal/docscheck fails if CI gains
-# one that is missing here. The image builds stay out: agent-image needs Docker,
-# and image pulls its base from a registry.
+# CI runs these in parallel jobs, gated by its check job; a test in
+# internal/docscheck fails if CI gains one that is missing here. The image
+# builds stay out: agent-image needs Docker, and image pulls its base from a
+# registry.
 #
 # The docs build is slow, so it is skipped when nothing in SITE has changed since
 # the branch left origin/main, counting changes that aren't committed. If any git
 # command fails, we can't tell, so it builds.
-check: test chart lint ## Run CI's check job, minus the image builds
+check: test chart lint ## Run what CI's jobs run, minus the image builds
 	@if base=$$(git merge-base HEAD origin/main 2>/dev/null) && \
 	    git diff --quiet "$$base" -- $(SITE) && \
 	    new=$$(git ls-files --others --exclude-standard -- $(SITE)) && [ -z "$$new" ]; then \

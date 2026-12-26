@@ -15,16 +15,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # `check` is the required status check on main. Keep the job name stable.
-  check:
+  go:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Go deletes cache entries unused for 5 days, which would throw away most
+      # of an older restored cache. A fresh timestamp puts that off for a day.
+      - name: Stop Go trimming the restored build cache
+        run: |
+          cache="$(go env GOCACHE)"
+          mkdir -p "$cache"
+          date +%s > "$cache/trim.txt"
       - run: make test
       - run: make chart
+      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+        with:
+          version: v2.16.0
+
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: website/.nvmrc
@@ -32,9 +46,25 @@ jobs:
           cache-dependency-path: website/package-lock.json
       - name: Build the documentation site
         run: make docs-build
-      - uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          version: v2.16.0
+          go-version-file: go.mod
+          # .ko.yaml gives this job a cache key of its own. With a shared key,
+          # whichever job finished first would save its cache for both.
+          cache-dependency-path: |
+            go.mod
+            .ko.yaml
+      # As in the go job. On a cold cache the directory doesn't exist yet.
+      - name: Stop Go trimming the restored build cache
+        run: |
+          cache="$(go env GOCACHE)"
+          mkdir -p "$cache"
+          date +%s > "$cache/trim.txt"
       - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
         with:
           version: v0.19.2
@@ -42,7 +72,29 @@ jobs:
         run: make image
         env:
           VERSION: ci-${{ github.sha }}
+
+  agent-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build the agent image without pushing
         run: make agent-image
         env:
           VERSION: ci-${{ github.sha }}
+
+  # `check` is the required status check on main. Keep the job name stable.
+  check:
+    # Without always(), a failed job would skip this one, and GitHub counts a
+    # skipped required check as a pass.
+    if: always()
+    needs: [go, docs, image, agent-image]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done
