@@ -47,6 +47,9 @@ why in a comment. The second failure posts the error and moves the card to
 `Blocked`. Dragging the card back into the lane is a new move, so you get a
 fresh retry.
 
+A run also fails if its result contains one of the run's own credentials: the
+Claude token or the push token. orthanc drops the result and pushes nothing.
+
 A run that times out isn't retried, because another run would get the same time
 limit. orthanc moves the card to `Blocked` and says so in a comment. The card is
 probably too big for one run, so split it into smaller cards. Or comment with

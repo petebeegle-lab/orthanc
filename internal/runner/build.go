@@ -82,6 +82,10 @@ type Run struct {
 	Base     string // the branch new work starts from
 	Branch   string // the only branch this run may push
 	Push     bool   // whether the lane's commits are pushed
+	// WriteDir is the one directory this run may change, such as "notes".
+	// Markdown files at the root are allowed too, and files that steer later runs
+	// never are. Empty means finish doesn't check paths.
+	WriteDir string
 	// Deadline is the run's time limit; zero means the Options' deadline.
 	// Anything above MaxDeadline is clamped to it.
 	Deadline time.Duration
@@ -261,7 +265,11 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		claudeMounts = append(claudeMounts, corev1.VolumeMount{Name: volTranscripts, MountPath: agentrun.TranscriptsDir, ReadOnly: true})
 	}
 	claude := step("claude", claudeImage, claudeEnv, o.Resources, claudeMounts...)
-	finish := step("finish", o.Image, append(append([]corev1.EnvVar{}, common...), claudeToken), small, workspace, token)
+	finishEnv := append(append([]corev1.EnvVar{}, common...), claudeToken)
+	if r.WriteDir != "" {
+		finishEnv = append(finishEnv, corev1.EnvVar{Name: agentrun.EnvWriteDir, Value: r.WriteDir})
+	}
+	finish := step("finish", o.Image, finishEnv, small, workspace, token)
 
 	volumes := []corev1.Volume{
 		{Name: volWorkspace, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}},

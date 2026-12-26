@@ -108,6 +108,34 @@ account.
   rewrite: the agent's commits may sit on an older `main`, because `main` can
   move while the run goes. The secret scan covers every commit not already on
   the base branch's current tip.
+- In every lane, the push step scans the result for the same credentials in the
+  same forms before anything else uses it: the file as written, then the kind
+  and body it decodes to, because JSON can write any character as an escape. On
+  a match it drops the result, pushes nothing, and fails the run with a fixed
+  message. It does this before it checks that the result is valid, because that
+  error quotes the kind.
+- A run can be limited to one directory (`runner.Run.WriteDir`). No lane sets
+  this yet; the retro will
+  ([#65](https://github.com/petebeegle-lab/orthanc/issues/65)). The push step
+  then refuses the push unless every commit changes only regular files under
+  that directory and `.md` files at the root.
+  - Some paths are refused even inside that directory, in any case:
+    `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md` and `.claude/` at any depth, and
+    `skills/` at the root, the only place orthanc loads skills from. Symlinks,
+    submodules, merge commits and commits with no parent are refused too.
+  - Each commit is compared with its own parent, with rename detection off. So
+    a move counts as both paths, and a change that a later commit undoes is
+    still refused, because it would stay in the branch's history. Changes merged
+    to the base meanwhile don't count, and nor do commits already on the card's
+    branch.
+  - The check runs in the push step's own fresh repository, after the credential
+    scan, because its error names a path and a path could hold a credential.
+  - A setting that isn't a clean relative path fails the run instead of turning
+    the check off.
+- Both credential scans catch accidents, not an agent set on leaking. A
+  credential that is split up or encoded another way gets past them. So can
+  ordinary shell output: `echo "$TOKEN" | base64` encodes the newline too, which
+  can change the last characters, and `base64` wraps long lines.
 - A run may name a push repository other than its card's. It then clones and
   pushes to that one, and its token covers that one instead of the card's, never
   both. The Job's labels and name keep the card's repository and issue, because
@@ -162,6 +190,13 @@ controller down. An agent misled by text in an issue can change only what
 lands on its own branch: it can't push elsewhere, move cards, post comments,
 or reach other repositories. Branch protection alone would not stop a push to
 another branch, but keeping the token away from the agent does.
+
+The result becomes a public comment or a pull request description, so it can
+leak a credential as easily as a commit can. The push step is the last one before
+that, and it holds both credentials, so it knows what to look for. The path rule
+is for a run that reads text from outside and pushes to a repository whose
+`AGENTS.md` and `skills/` steer every later run: misled once, it could otherwise
+mislead them all.
 
 **Rules out.** Running agents inside the controller pod, and handing any
 GitHub token to the container Claude runs in.

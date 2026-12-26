@@ -681,6 +681,33 @@ func TestBuildStopsClaudeBeforeTheDeadlineSoFinishCanPush(t *testing.T) {
 	}
 }
 
+func TestBuildTellsOnlyFinishWhereTheRunMayWrite(t *testing.T) {
+	r := run()
+	r.WriteDir = "notes"
+	job, _, _ := runner.Build(r, opts())
+	got := ""
+	for _, e := range container(t, job, "finish").Env {
+		if e.Name == "ORTHANC_WRITE_DIR" {
+			got = e.Value
+		}
+	}
+	if got != "notes" {
+		t.Errorf("finish has ORTHANC_WRITE_DIR = %q, want notes", got)
+	}
+	for _, name := range []string{"prepare", "setup", "claude"} {
+		if envNames(container(t, job, name))["ORTHANC_WRITE_DIR"] {
+			t.Errorf("%s gets the write directory", name)
+		}
+	}
+
+	job, _, _ = runner.Build(run(), opts())
+	for _, name := range []string{"prepare", "setup", "claude", "finish"} {
+		if envNames(container(t, job, name))["ORTHANC_WRITE_DIR"] {
+			t.Errorf("%s gets a write directory when the run has none", name)
+		}
+	}
+}
+
 func TestLaunchCountsTheStopTimeFromNow(t *testing.T) {
 	l, kube, _ := newLauncher(t)
 	before := time.Now()
