@@ -293,7 +293,7 @@ func TestListingTranscriptsAsksForMetadataOnly(t *testing.T) {
 		got = r
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"kind":"PartialObjectMetadataList","apiVersion":"meta.k8s.io/v1","metadata":{},"items":[
-			{"metadata":{"name":"a","uid":"u1","labels":{"orthanc.dev/owner":"petebeegle-lab","orthanc.dev/repo":"orthanc","orthanc.dev/issue":"7","orthanc.dev/run":"abc123"}}},
+			{"metadata":{"name":"a","uid":"u1","labels":{"orthanc.dev/owner":"petebeegle-lab","orthanc.dev/repo":"orthanc","orthanc.dev/issue":"7","orthanc.dev/run":"abc123"},"annotations":{"orthanc.dev/lane-name":"Plan Review","orthanc.dev/branch":"orthanc/7-add-thing"}}},
 			{"metadata":{"name":"b","uid":"u2","labels":{"orthanc.dev/owner":"someone-else","orthanc.dev/repo":"orthanc","orthanc.dev/issue":"8","orthanc.dev/run":"def456"}}}]}`)
 	}))
 	defer srv.Close()
@@ -307,7 +307,8 @@ func TestListingTranscriptsAsksForMetadataOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := runner.Transcript{Name: "a", UID: "u1", Repo: "petebeegle-lab/orthanc", Issue: 7, Run: "abc123"}
+	want := runner.Transcript{Name: "a", UID: "u1", Repo: "petebeegle-lab/orthanc", Issue: 7, Run: "abc123",
+		Lane: lane.PlanReview, Branch: "orthanc/7-add-thing"}
 	if len(list) != 1 || list[0] != want {
 		t.Errorf("list = %+v, want only %+v", list, want)
 	}

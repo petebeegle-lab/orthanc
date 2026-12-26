@@ -110,7 +110,7 @@ func (l *Launcher) Launch(ctx context.Context, r Run) (Run, error) {
 		return r, fmt.Errorf("the run's context is %d bytes, over the %d-byte limit; trim the comments on the issue or its pull request", size, MaxContext)
 	}
 
-	token, _, err := l.Tokens.RepoToken(ctx, r.Repo)
+	token, _, err := l.Tokens.RepoToken(ctx, r.pushRepo())
 	if err != nil {
 		return r, err
 	}

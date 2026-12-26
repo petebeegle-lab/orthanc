@@ -108,6 +108,14 @@ account.
   rewrite: the agent's commits may sit on an older `main`, because `main` can
   move while the run goes. The secret scan covers every commit not already on
   the base branch's current tip.
+- A run may name a push repository other than its card's. It then clones and
+  pushes to that one, and its token covers that one instead of the card's, never
+  both. The Job's labels and name keep the card's repository and issue, because
+  they say which card the run belongs to. No lane does this yet; the retro
+  (issue #65) will.
+- Kubernetes deletes a finished Job after 24 hours. A run may opt out, so that
+  its outcome isn't lost while the controller is down. Whoever launches such a
+  run must delete its Job, because nothing else will. No lane does this yet.
 - The push Secret and the context ConfigMap are owned by the Job, so deleting
   the Job deletes them. The Job is created suspended and released only once
   both exist.
@@ -312,6 +320,12 @@ to do and blocks the card, so a missing review must not pass unnoticed.
   `claude` log, gzipped, into a ConfigMap named `<job name>-transcript`. It has
   no owner, so it outlives the Job. It is off by default. The retro itself is
   issue #65; until then nothing reads the copies.
+- A run can be given saved transcripts. They are mounted read-only at
+  `/transcripts`, one `<run>.jsonl.gz` each, in the `claude` container only. The
+  kubelet mounts the ConfigMaps, so the controller never reads the logs. They
+  don't go in the run's context ConfigMap, because one transcript can fill it.
+  Each is optional: one with no log, or deleted before the pod starts, is a
+  missing file and doesn't stop the pod. No lane gives a run any yet.
 - They are records, not state. No decision about a card reads them, and losing
   one changes nothing on the board, so "GitHub is the only state" still holds.
 - A run is saved at the first poll that sees it finished, or just before its Job
@@ -349,7 +363,7 @@ to do and blocks the card, so a missing review must not pass unnoticed.
   Kubernetes' built-in `view` role allows, as it does pod logs. A transcript can
   quote the lab's private context or a credential the agent printed, and it now
   stays for as long as the card does. Agent pods have no service account token,
-  so agents can't read them.
+  so an agent reads only the transcripts its run was given.
 - With the value on, the controller may also `list` and `delete` ConfigMaps. RBAC
   can't filter by label, so that covers every ConfigMap in the namespace. The
   code deletes only ones it listed by the transcript labels, by UID.

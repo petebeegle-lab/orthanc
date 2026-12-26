@@ -25,6 +25,7 @@ const (
 	ClaudeStatusFile = "/workspace/claude-status.json"
 	ContextDir       = "/context" // ConfigMap: prompt.md and context files
 	PromptFile       = "/context/prompt.md"
+	TranscriptsDir   = "/transcripts"      // saved transcripts, only in a claude step that was given some
 	TokenDir         = "/run/orthanc/push" // Secret: the push token, mounted only in prepare and finish
 	TokenFile        = "/run/orthanc/push/token"
 	ScratchDir       = "/tmp/orthanc" // finish's private git directory
