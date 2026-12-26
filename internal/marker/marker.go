@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
-	"strings"
 )
 
 // Encode returns the marker for kind holding v as JSON. encoding/json escapes
@@ -41,11 +40,4 @@ func Decode(body, kind string, v any) (bool, error) {
 		return false, fmt.Errorf("decode %s marker: %w", kind, err)
 	}
 	return true, nil
-}
-
-var anyMarker = regexp.MustCompile(`<!-- orthanc:[a-z0-9-]+ .*? -->`)
-
-// Strip removes every orthanc marker from body and trims the result.
-func Strip(body string) string {
-	return strings.TrimSpace(anyMarker.ReplaceAllString(body, ""))
 }
