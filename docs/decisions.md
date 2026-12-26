@@ -466,8 +466,13 @@ information.
   downloaded, the step takes 64–71s, down from 112–182s. `orthanc-agent` would
   still compile on every source change. Reconsider it if this step becomes the
   slowest in `check` again.
-- setup-go owns the host Go cache (`GOMODCACHE`, `GOCACHE`) for `make test`
-  and lint.
+- setup-go owns the host Go cache (`GOMODCACHE`, `GOCACHE`) for `make test`,
+  lint and `make image`. Go trims build-cache entries unused for 5 days,
+  checking at most once a day. A restored cache keeps its old timestamps, and
+  setup-go doesn't save it again while its key matches. So CI resets the
+  cache's `trim.txt` straight after setup-go, before any build or test.
+  Otherwise `make test` would trim the entries that lint and `make image` need
+  (#66). A test in `internal/docscheck` runs that step.
 
 **Why.** Before the downloads, CI compiled golangci-lint and ko on every run,
 with no layer cache: 96s of a 126s image build. Downloading and checking the

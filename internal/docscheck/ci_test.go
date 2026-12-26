@@ -2,11 +2,15 @@ package docscheck_test
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sigs.k8s.io/yaml"
 )
@@ -20,23 +24,31 @@ var (
 	checkTarget = regexp.MustCompile(`(?m)^check:([^#\n]*).*\n((?:\t.*\n?)*)`)
 )
 
-// ciTargets returns the make targets the workflow's check job runs. The
-// golangci-lint action counts as the lint target.
-func ciTargets(t *testing.T, workflow string) []string {
+type ciStep struct {
+	Run  string `json:"run"`
+	Uses string `json:"uses"`
+}
+
+// checkSteps returns the steps of the workflow's check job.
+func checkSteps(t *testing.T, workflow string) []ciStep {
 	t.Helper()
 	var w struct {
 		Jobs map[string]struct {
-			Steps []struct {
-				Run  string `json:"run"`
-				Uses string `json:"uses"`
-			} `json:"steps"`
+			Steps []ciStep `json:"steps"`
 		} `json:"jobs"`
 	}
 	if err := yaml.Unmarshal([]byte(workflow), &w); err != nil {
 		t.Fatal(err)
 	}
+	return w.Jobs["check"].Steps
+}
+
+// ciTargets returns the make targets the workflow's check job runs. The
+// golangci-lint action counts as the lint target.
+func ciTargets(t *testing.T, workflow string) []string {
+	t.Helper()
 	var targets []string
-	for _, s := range w.Jobs["check"].Steps {
+	for _, s := range checkSteps(t, workflow) {
 		if strings.HasPrefix(s.Uses, "golangci/golangci-lint-action@") {
 			targets = append(targets, "lint")
 		}
@@ -109,5 +121,43 @@ jobs:
 	got := missingFromCheck(makefile, ciTargets(t, workflow))
 	if want := []string{"new-thing", "lint"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("missing = %v, want %v", got, want)
+	}
+}
+
+// Go trims its build cache unless trim.txt holds a Unix time less than a day
+// old. See "The agent image downloads its tools" in docs/decisions.md.
+func TestCIStopsGoTrimmingTheRestoredCache(t *testing.T) {
+	steps := checkSteps(t, readFile(t, "../../.github/workflows/ci.yml"))
+	setup := slices.IndexFunc(steps, func(s ciStep) bool {
+		return strings.HasPrefix(s.Uses, "actions/setup-go@")
+	})
+	if setup < 0 {
+		t.Fatal("found no actions/setup-go step in ci.yml's check job")
+	}
+	// Check what the step is before running it: any other step could be
+	// `make test`, which would run this test again.
+	if setup+1 == len(steps) || !strings.Contains(steps[setup+1].Run, "trim.txt") {
+		t.Fatal("the step after actions/setup-go in ci.yml's check job must reset trim.txt in the Go build cache, or Go trims the restored cache mid-job")
+	}
+
+	cache := t.TempDir()
+	trim := filepath.Join(cache, "trim.txt")
+	old := strconv.FormatInt(time.Now().Add(-7*24*time.Hour).Unix(), 10)
+	if err := os.WriteFile(trim, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("bash", "-e", "-c", steps[setup+1].Run)
+	cmd.Env = append(os.Environ(), "GOCACHE="+cache)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("the step failed: %v\n%s", err, out)
+	}
+
+	got := strings.TrimSpace(readFile(t, trim))
+	secs, err := strconv.ParseInt(got, 10, 64)
+	if err != nil {
+		t.Fatalf("trim.txt holds %q, want a Unix time in seconds", got)
+	}
+	if age := time.Since(time.Unix(secs, 0)); age.Abs() > time.Minute {
+		t.Errorf("trim.txt holds a time %v from now, want the current time", age)
 	}
 }
