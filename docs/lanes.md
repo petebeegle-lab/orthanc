@@ -15,7 +15,7 @@ order.
 | `Planning` | an agent | An agent reads the issue and posts a plan comment. |
 | `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
 | `Building` | an agent | An agent builds the change, and orthanc opens a pull request. |
-| `PR Review` | you | Review the pull request. Comment, and move the card back to `Building` for another round. |
+| `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round. |
 | `Blocked` | you | A run failed twice, asked a question, or built nothing. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
 | `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
 

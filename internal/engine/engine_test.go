@@ -332,6 +332,36 @@ func TestBuildingOpensThePR(t *testing.T) {
 	}
 }
 
+// Wording may change freely, so these check key phrases only.
+func TestTheBuildingPromptAsksForTestEvidence(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+
+	prompt := w.runs.launched[0].Prompt
+	for _, want := range []string{"## Test evidence", "e2e", "Not tested", "names the command"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("building prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "how you tested it") {
+		t.Errorf("building prompt asks for test results outside the evidence section:\n%s", prompt)
+	}
+}
+
+func TestThePlanningPromptAsksForPlannedEvidence(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Ready, "petebeegle")
+	w.poll()
+
+	prompt := w.runs.launched[0].Prompt
+	for _, want := range []string{"evidence the build will report", "e2e"} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("planning prompt lacks %q:\n%s", want, prompt)
+		}
+	}
+}
+
 func TestARebuildCommentsOnTheOpenPR(t *testing.T) {
 	w := newWorld(t)
 	w.gh.prs["orthanc/7-add-the-thing"] = &gh.PR{Number: 41, State: "open"}

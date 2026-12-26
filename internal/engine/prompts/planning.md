@@ -11,7 +11,7 @@ Write a plan a reviewer can approve in a few minutes:
 - the goal, in a sentence or two;
 - the approach, and why this one;
 - the files to change;
-- the tests to write first;
+- the tests to write first, and the evidence the build will report (including e2e, if the repository has it);
 - risks and open questions.
 
 When you are done, write {{.ResultFile}} as JSON: {"kind": "plan", "body": "<the plan, in Markdown>"}.
