@@ -118,12 +118,33 @@ func TestBuildDeliversLabFilesThroughTheContextConfigMap(t *testing.T) {
 	if !before(order, "/home/agent", "/home/agent/.claude") || !before(order, "/home/agent/.claude", "/home/agent/.claude/skills") {
 		t.Errorf("mount order %v: parents must come first", order)
 	}
-	for _, n := range []string{"prepare", "setup", "finish"} {
+	for _, n := range []string{"prepare", "finish"} {
 		for name := range mounts(container(t, job, n)) {
 			if name == "context" || name == "skills" || name == "claude-config" {
 				t.Errorf("%s mounts %s", n, name)
 			}
 		}
+	}
+}
+
+// What a setup script writes to ~/.claude must be there when Claude starts, so
+// setup shares the volume that covers that directory in claude.
+func TestBuildSetupSharesClaudesConfigDirectory(t *testing.T) {
+	job, _, _ := runner.Build(labRun(), opts())
+	var order []string
+	for _, m := range container(t, job, "setup").VolumeMounts {
+		order = append(order, m.MountPath)
+		switch m.Name {
+		case "claude-config":
+			if m.MountPath != "/home/agent/.claude" || m.ReadOnly {
+				t.Errorf("claude-config mount = %+v", m)
+			}
+		case "context", "skills":
+			t.Errorf("setup mounts %s", m.Name)
+		}
+	}
+	if !before(order, "/home/agent", "/home/agent/.claude") {
+		t.Errorf("mount order %v: want /home/agent then /home/agent/.claude", order)
 	}
 }
 

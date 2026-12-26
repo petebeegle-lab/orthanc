@@ -288,8 +288,10 @@ its own instructions in its own pull request.
   mounted only in the `claude` container. `lab/` is a subdirectory of the one
   `/context` volume, and `skills/` is a second, read-only volume over the same
   ConfigMap, with an `emptyDir` at `~/.claude` so Claude Code can still write
-  its own state there. `prepare` and `finish` get neither. No token goes into
-  the pod.
+  its own state there. `setup` mounts that `emptyDir` too, so what a setup
+  script writes to `~/.claude` is there when Claude starts, but it gets neither
+  the files nor the skills. `prepare` and `finish` get none of it. No token
+  goes into the pod.
 - The tree is read once per commit, and the total is checked against a
   256 KiB budget from the tree's sizes before any file is fetched. If the
   repository can't be read or is over budget, launches in that repo wait, as

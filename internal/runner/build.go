@@ -200,8 +200,14 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	// setup downloads dependencies into the home that claude then uses. It runs
 	// in claude's image, so a repo's image can bring its own setup script, and
 	// like claude it never holds the push token.
+	setupMounts := []corev1.VolumeMount{workspace, {Name: volHome, MountPath: "/home/agent"}}
+	if len(skillItems) > 0 {
+		// claude mounts its own volume over ~/.claude, so setup needs it too, or
+		// what a setup script writes there would be hidden from claude.
+		setupMounts = append(setupMounts, corev1.VolumeMount{Name: volClaude, MountPath: claudeDir})
+	}
 	setup := step("setup", claudeImage, append(append([]corev1.EnvVar{}, common...), corev1.EnvVar{Name: "HOME", Value: "/home/agent"}),
-		o.Resources, workspace, corev1.VolumeMount{Name: volHome, MountPath: "/home/agent"})
+		o.Resources, setupMounts...)
 	claudeEnv := append(append([]corev1.EnvVar{}, common...),
 		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
 		corev1.EnvVar{Name: agentrun.EnvEffort, Value: r.Effort},
