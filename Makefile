@@ -42,10 +42,11 @@ chart: ## Lint and render the Helm chart with the CI values
 	helm lint charts/orthanc --values charts/orthanc/ci/test-values.yaml
 	helm template orthanc charts/orthanc --namespace orthanc --values charts/orthanc/ci/test-values.yaml > /dev/null
 
-# CI runs these as separate steps; a test in internal/docscheck fails if CI gains
-# one that is missing here. The image builds stay out: agent-image needs Docker,
-# and image pulls its base from a registry.
-check: test chart lint ## Run CI's check job, minus the image builds
+# CI runs these in parallel jobs, gated by its check job; a test in
+# internal/docscheck fails if CI gains one that is missing here. The image
+# builds stay out: agent-image needs Docker, and image pulls its base from a
+# registry.
+check: test chart lint ## Run what CI's jobs run, minus the image builds
 	@if curl -fsS -m 5 -o /dev/null https://registry.npmjs.org/; then \
 	  $(MAKE) docs-build; \
 	else \

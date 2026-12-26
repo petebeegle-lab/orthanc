@@ -38,9 +38,10 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
   compiler (for `go test -race`) and `helm`; the chart tests fail without
   `helm`. When the npm registry can't be reached it skips the docs build and
   says so.
-- CI's `check` job, a required check on `main`, runs the same checks, then
-  builds both images (`make image` and `make agent-image`), which `make check`
-  leaves out. If you change `build/agent/`, a person with Docker runs
+- CI runs the same checks as parallel jobs, plus both image builds
+  (`make image` and `make agent-image`), which `make check` leaves out. Its
+  `check` job, the required check on `main`, passes only if every other job
+  succeeded. If you change `build/agent/`, a person with Docker runs
   `make agent-image-check`.
 - Test first. Write a test that fails, then the code that makes it pass.
   Behaviour that can be tested lands with its test.
