@@ -8,6 +8,7 @@
   "boards" .Values.boards
   "logsURL" .Values.logsURL
   "labContext" .Values.labContext
+  "retro" (dict "enabled" .Values.retro.enabled)
   "agent" (dict
     "namespace" .Release.Namespace
     "image" (include "orthanc.image" (dict "image" .Values.agent.image "root" .))

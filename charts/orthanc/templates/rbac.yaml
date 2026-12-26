@@ -26,6 +26,13 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log"]
     verbs: ["get"]
+  {{- if .Values.retro.enabled }}
+  # Saved transcripts. RBAC can't filter by label, so this covers every
+  # ConfigMap in the namespace.
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list", "delete"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding

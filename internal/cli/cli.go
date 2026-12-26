@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -129,9 +130,21 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("read the App private key: %w", err)
 	}
-	kube, err := kubeClient()
+	kubeCfg, err := kubeConfig()
 	if err != nil {
 		return err
+	}
+	kube, err := kubernetes.NewForConfig(kubeCfg)
+	if err != nil {
+		return err
+	}
+	var transcripts engine.Transcripts // stays nil, which is off, unless enabled
+	if cfg.Retro.Enabled {
+		meta, err := metadata.NewForConfig(kubeCfg)
+		if err != nil {
+			return err
+		}
+		transcripts = &runner.Transcripts{Kube: kube, Meta: meta, Logs: runner.KubeLogs{Kube: kube}, Namespace: cfg.Agent.Namespace}
 	}
 	recorder := metrics.NewRecorder()
 	clients := ownerClients{}
@@ -161,15 +174,16 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 				GitName:           bot.Login,
 				GitEmail:          bot.Email,
 			}},
-			Limit:     cfg.MaxConcurrentRuns,
-			Backoff:   cfg.UsageLimitBackoff,
-			Trust:     trust.New(cfg.Allowlist),
-			Self:      bot.Login,
-			Log:       log,
-			LogsURL:   cfg.LogsURL,
-			Namespace: cfg.Agent.Namespace,
-			Metrics:   recorder,
-			Repos:     repoconfig.NewLoader(c),
+			Transcripts: transcripts,
+			Limit:       cfg.MaxConcurrentRuns,
+			Backoff:     cfg.UsageLimitBackoff,
+			Trust:       trust.New(cfg.Allowlist),
+			Self:        bot.Login,
+			Log:         log,
+			LogsURL:     cfg.LogsURL,
+			Namespace:   cfg.Agent.Namespace,
+			Metrics:     recorder,
+			Repos:       repoconfig.NewLoader(c),
 		}
 		if cfg.LabContext != "" {
 			engines[b.Owner].Lab = labcontext.NewLoader(c, cfg.LabContext)
@@ -210,8 +224,8 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	return nil
 }
 
-// kubeClient connects in-cluster, or through KUBECONFIG when run elsewhere.
-func kubeClient() (kubernetes.Interface, error) {
+// kubeConfig connects in-cluster, or through KUBECONFIG when run elsewhere.
+func kubeConfig() (*rest.Config, error) {
 	rc, err := rest.InClusterConfig()
 	if err != nil {
 		rules := clientcmd.NewDefaultClientConfigLoadingRules()
@@ -220,7 +234,7 @@ func kubeClient() (kubernetes.Interface, error) {
 			return nil, fmt.Errorf("no Kubernetes config (not in a cluster, and KUBECONFIG gave none): %w", err)
 		}
 	}
-	return kubernetes.NewForConfig(rc)
+	return rc, nil
 }
 
 // ownerClients routes each call to the App installation of the owner it

@@ -74,6 +74,13 @@ logsURL: ""
 # read it. Empty turns this off.
 labContext: ""
 
+# The retro on a finished card's runs. For now, enabled only keeps each run's
+# transcript, in a ConfigMap in this namespace, until its card leaves the board.
+# Anyone who can read ConfigMaps here can read them. It also lets the controller
+# list and delete ConfigMaps here.
+retro:
+  enabled: false
+
 pollInterval: 45s
 
 # The most agent Jobs running at once, across every board. Cards past the limit

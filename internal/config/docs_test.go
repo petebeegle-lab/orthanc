@@ -30,6 +30,7 @@ func configKeys() []string {
 	keys := jsonKeys(file{}, "")
 	keys = append(keys, jsonKeys(agentFile{}, "agent.")...)
 	keys = append(keys, jsonKeys(Board{}, "boards[].")...)
+	keys = append(keys, jsonKeys(retroFile{}, "retro.")...)
 	return keys
 }
 

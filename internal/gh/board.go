@@ -11,6 +11,9 @@ type Board struct {
 	Title  string
 	Status StatusField
 	Cards  []Card
+	// Unreadable counts the items GitHub returned without their content, because
+	// the App may not see it. Any of them could be an issue's card.
+	Unreadable int
 }
 
 // StatusField is the board's single-select Status field. Its options are the
@@ -196,7 +199,11 @@ func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board
 			b.Status = StatusField{ID: p.Field.ID, Options: p.Field.Options}
 		}
 		for _, n := range p.Items.Nodes {
-			if n.Content == nil || n.Content.Typename != "Issue" {
+			if n.Content == nil {
+				b.Unreadable++
+				continue
+			}
+			if n.Content.Typename != "Issue" {
 				continue
 			}
 			ct := n.Content

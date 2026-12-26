@@ -134,3 +134,21 @@ func TestMoveCardSetsStatusOption(t *testing.T) {
 		t.Errorf("vars = %v", v)
 	}
 }
+
+func TestReadBoardCountsItemsItCannotSee(t *testing.T) {
+	f := newFake(t)
+	f.op("ReadBoard", func(vars map[string]any) any {
+		hidden := obj{"id": "HIDDEN", "fieldValueByName": nil, "content": nil}
+		if vars["after"] == nil {
+			return boardPage(arr{hidden, obj{"id": "DRAFT", "fieldValueByName": nil, "content": obj{"__typename": "DraftIssue"}}}, true, "C1")
+		}
+		return boardPage(arr{hidden, issueItem("I1", "Ready", 10, arr{})}, false, "")
+	})
+	b, err := gh.NewClient(f.srv.Client(), f.srv.URL).ReadBoard(context.Background(), "petebeegle-lab", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.Unreadable != 2 || len(b.Cards) != 1 {
+		t.Errorf("unreadable = %d, cards = %d; want 2 (a draft is readable) and 1", b.Unreadable, len(b.Cards))
+	}
+}

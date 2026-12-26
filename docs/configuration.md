@@ -22,6 +22,7 @@ hand. An unknown key is an error, so a misspelt key fails at start.
 | `agent` | none (required) | How agent Jobs run. See below. |
 | `logsURL` | empty | A template for the link to a run's logs in failure comments. See below. |
 | `labContext` | empty | A repository, as `owner/name`, whose files every run is given. Empty turns it off. See below. |
+| `retro` | off | The retro on a card's runs. See below. |
 
 ## `boards`
 
@@ -67,6 +68,12 @@ private and the target repository may be public.
 
 The built-in prompts say when to use three skills by name, `tdd`,
 `codebase-design` and `diagnosing-bugs`, and work without them.
+
+## `retro`
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `retro.enabled` | `false` | Keep a compressed copy of each run's transcript in the cluster, in a ConfigMap in `agent.namespace`, until its card leaves the board. The controller then also needs to `list` and `delete` ConfigMaps there, which the chart grants. See [Helm values](helm.md#keeping-transcripts). |
 
 ## `logsURL`
 

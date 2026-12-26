@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -337,5 +338,65 @@ func TestThePodMonitorRendersOnlyWhenEnabled(t *testing.T) {
 	if pm.Kind != "PodMonitor" || pm.Spec.Selector.MatchLabels["app.kubernetes.io/name"] != "orthanc" ||
 		len(pm.Spec.Endpoints) != 1 || pm.Spec.Endpoints[0].Port != "metrics" || pm.Spec.Endpoints[0].Path != "/metrics" {
 		t.Errorf("PodMonitor = %+v\n%s", pm, out)
+	}
+}
+
+// TestRetroIsOffUntilTheValueIsSet checks what retro.enabled turns on: the
+// controller's setting, and exactly the ConfigMap permissions it needs.
+func TestRetroIsOffUntilTheValueIsSet(t *testing.T) {
+	type rule struct {
+		APIGroups []string `json:"apiGroups"`
+		Resources []string `json:"resources"`
+		Verbs     []string `json:"verbs"`
+	}
+	load := func(extra ...string) (config.Config, []rule) {
+		t.Helper()
+		out, err := render(t, "templates/configmap.yaml", extra...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var cm struct {
+			Data map[string]string `json:"data"`
+		}
+		if err := yaml.Unmarshal([]byte(out), &cm); err != nil {
+			t.Fatal(err)
+		}
+		c, err := config.Parse(strings.NewReader(cm.Data["config.json"]))
+		if err != nil {
+			t.Fatalf("the controller rejects the chart's config: %v", err)
+		}
+		if out, err = render(t, "templates/rbac.yaml", extra...); err != nil {
+			t.Fatal(err)
+		}
+		for _, doc := range strings.Split(out, "\n---\n") {
+			var role struct {
+				Kind  string `json:"kind"`
+				Rules []rule `json:"rules"`
+			}
+			if err := yaml.Unmarshal([]byte(doc), &role); err != nil {
+				t.Fatal(err)
+			}
+			if role.Kind == "Role" {
+				return c, role.Rules
+			}
+		}
+		t.Fatal("no Role")
+		return c, nil
+	}
+
+	c, off := load()
+	want := []rule{
+		{[]string{"batch"}, []string{"jobs"}, []string{"create", "get", "list", "watch", "update", "patch", "delete"}},
+		{[]string{""}, []string{"secrets", "configmaps"}, []string{"create"}},
+		{[]string{""}, []string{"pods"}, []string{"list"}},
+		{[]string{""}, []string{"pods/log"}, []string{"get"}},
+	}
+	if c.Retro.Enabled || !reflect.DeepEqual(off, want) {
+		t.Errorf("by default: enabled = %v, rules = %v", c.Retro.Enabled, off)
+	}
+	c, on := load("--set", "retro.enabled=true")
+	want = append(want, rule{[]string{""}, []string{"configmaps"}, []string{"list", "delete"}})
+	if !c.Retro.Enabled || !reflect.DeepEqual(on, want) {
+		t.Errorf("turned on: enabled = %v, rules = %v", c.Retro.Enabled, on)
 	}
 }
