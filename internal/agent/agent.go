@@ -173,22 +173,25 @@ func Prepare(ctx context.Context, cfg Config, log io.Writer) error {
 }
 
 // ClaudeArgs returns the arguments for a headless Claude Code run.
-func ClaudeArgs(prompt, model string) []string {
+func ClaudeArgs(prompt, model, effort string) []string {
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
 	if model != "" {
 		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		args = append(args, "--effort", effort)
 	}
 	return append(args, prompt)
 }
 
 // RunClaude runs Claude Code in the clone with the prompt from promptFile.
 // Its stream-json transcript goes to stdout, and so to the pod's logs.
-func RunClaude(ctx context.Context, cfg Config, promptFile, model string, stdout, stderr io.Writer) error {
+func RunClaude(ctx context.Context, cfg Config, promptFile, model, effort string, stdout, stderr io.Writer) error {
 	prompt, err := os.ReadFile(promptFile)
 	if err != nil {
 		return fmt.Errorf("read the prompt: %w", err)
 	}
-	cmd := exec.CommandContext(ctx, "claude", ClaudeArgs(string(prompt), model)...)
+	cmd := exec.CommandContext(ctx, "claude", ClaudeArgs(string(prompt), model, effort)...)
 	cmd.Dir = cfg.RepoDir
 	watch := &usageWatcher{out: stdout}
 	cmd.Stdout, cmd.Stderr = watch, stderr

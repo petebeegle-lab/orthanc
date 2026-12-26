@@ -159,7 +159,7 @@ func TestPlanningKeepsTheDefaultsTheFileDoesNotSet(t *testing.T) {
 	w.at(lane.Planning, "petebeegle")
 	w.poll()
 	r := w.runs.launched[0]
-	if r.Model != "claude-opus-5-5" || r.Deadline != 45*time.Minute || r.ClaudeImage != "" || strings.Contains(r.Prompt, "Repository instructions") {
+	if r.Model != "claude-opus-5-6" || r.Deadline != 45*time.Minute || r.ClaudeImage != "" || strings.Contains(r.Prompt, "Repository instructions") {
 		t.Errorf("run = %+v", r)
 	}
 }

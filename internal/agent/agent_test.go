@@ -398,10 +398,17 @@ func TestFinishReportsAMissingOrInvalidResult(t *testing.T) {
 	}
 }
 
+func TestClaudeArgsOmitsAnEmptyEffort(t *testing.T) {
+	joined := strings.Join(agent.ClaudeArgs("p", "claude-opus-5-6", ""), " ")
+	if strings.Contains(joined, "--effort") {
+		t.Errorf("args %q have --effort", joined)
+	}
+}
+
 func TestClaudeArgs(t *testing.T) {
-	args := agent.ClaudeArgs("do the thing", "claude-sonnet-5-5")
+	args := agent.ClaudeArgs("do the thing", "claude-opus-5-6", "medium")
 	joined := strings.Join(args, " ")
-	for _, want := range []string{"-p", "--output-format stream-json", "--verbose", "--model claude-sonnet-5-5", "--dangerously-skip-permissions"} {
+	for _, want := range []string{"-p", "--output-format stream-json", "--verbose", "--model claude-opus-5-6", "--effort medium", "--dangerously-skip-permissions"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args %q lack %q", joined, want)
 		}
@@ -433,7 +440,7 @@ func runClaude(t *testing.T, w *world) (stdout string, err error) {
 	prompt := filepath.Join(w.workspace, "prompt.md")
 	writeFile(t, prompt, "do it")
 	var out bytes.Buffer
-	err = agent.RunClaude(t.Context(), w.cfg, prompt, "", &out, io.Discard)
+	err = agent.RunClaude(t.Context(), w.cfg, prompt, "", "", &out, io.Discard)
 	return out.String(), err
 }
 

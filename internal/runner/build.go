@@ -38,6 +38,7 @@ const (
 	annotationLane   = "orthanc.dev/lane-name"
 	annotationBranch = "orthanc.dev/branch"
 	annotationModel  = "orthanc.dev/model"
+	annotationEffort = "orthanc.dev/effort"
 	annotationConfig = "orthanc.dev/config-sha"
 	// AnnotationRetryAt is set on a finished Job whose run hit the Claude usage
 	// limit: an RFC 3339 time before which nothing launches.
@@ -63,6 +64,7 @@ type Run struct {
 	Issue  int
 	Lane   lane.Lane
 	Model  string
+	Effort string // Claude Code effort level; empty leaves the default
 	Base   string // the branch new work starts from
 	Branch string // the only branch this run may push
 	Push   bool   // whether the lane's commits are pushed
@@ -119,6 +121,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	}
 	meta := func(n string) metav1.ObjectMeta {
 		ann := map[string]string{annotationLane: string(r.Lane), annotationBranch: r.Branch, annotationModel: r.Model}
+		if r.Effort != "" {
+			ann[annotationEffort] = r.Effort
+		}
 		if r.ConfigSHA != "" {
 			ann[annotationConfig] = r.ConfigSHA
 		}
@@ -166,6 +171,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	prepare := step("prepare", o.Image, common, small, workspace, token)
 	claudeEnv := append(append([]corev1.EnvVar{}, common...),
 		corev1.EnvVar{Name: agentrun.EnvModel, Value: r.Model},
+		corev1.EnvVar{Name: agentrun.EnvEffort, Value: r.Effort},
 		corev1.EnvVar{Name: "HOME", Value: "/home/agent"},
 		corev1.EnvVar{Name: "DISABLE_AUTOUPDATER", Value: "1"},
 		// Only the API is on the egress allowlist: no telemetry or error reports.
