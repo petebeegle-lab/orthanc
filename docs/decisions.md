@@ -824,8 +824,14 @@ list of documented names.
 
 ## npm advisories don't fail `check`
 
-- `check` builds the documentation site but doesn't run `npm audit`. Advisories
-  belong in a scheduled job, apart from pull requests.
+- `check` builds the documentation site but doesn't run `npm audit`. The
+  `Audit` workflow (`.github/workflows/audit.yml`) runs it apart from pull
+  requests, weekly and by hand.
+- It fails only on critical advisories, because the high ones left on purpose
+  would keep a lower threshold red. The log still lists every advisory.
+- When it fails, open an issue and fix the advisory, with an override if the
+  dependency ranges exclude the fix. If it can't be fixed, record here why it
+  stays.
 - `overrides` in `website/package.json` pins fixed versions of indirect
   packages where the ranges of Docusaurus or its dependencies exclude them.
   Delete an override once those ranges allow a fixed version.
