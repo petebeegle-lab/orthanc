@@ -126,9 +126,23 @@ func (c *Client) Tree(ctx context.Context, repo, sha string) ([]TreeEntry, error
 // get sends one GET with the given headers and reads at most limit bytes of
 // the body, failing if there is more.
 func (c *Client) get(ctx context.Context, u string, hdr http.Header, limit int64) (int, http.Header, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	status, h, body, cut, err := c.getUpTo(ctx, u, hdr, limit)
 	if err != nil {
 		return 0, nil, nil, err
+	}
+	// A long error page says nothing about the file: keep the status.
+	if cut && status <= 299 {
+		return 0, nil, nil, fmt.Errorf("GET %s: %w: over %d bytes", u, ErrTooLarge, limit)
+	}
+	return status, h, body, nil
+}
+
+// getUpTo is get for a body that is still of use when cut: it returns the
+// first limit bytes and whether there were more.
+func (c *Client) getUpTo(ctx context.Context, u string, hdr http.Header, limit int64) (status int, h http.Header, body []byte, cut bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, nil, nil, false, err
 	}
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	for k, v := range hdr {
@@ -136,19 +150,15 @@ func (c *Client) get(ctx context.Context, u string, hdr http.Header, limit int64
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("GET %s: %w", u, err)
+		return 0, nil, nil, false, fmt.Errorf("GET %s: %w", u, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	body, err = io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return 0, nil, nil, fmt.Errorf("GET %s: read response: %w", u, err)
+		return 0, nil, nil, false, fmt.Errorf("GET %s: read response: %w", u, err)
 	}
 	if int64(len(body)) > limit {
-		if resp.StatusCode > 299 {
-			// A long error page says nothing about the file: keep the status.
-			return resp.StatusCode, resp.Header, body[:limit], nil
-		}
-		return 0, nil, nil, fmt.Errorf("GET %s: %w: over %d bytes", u, ErrTooLarge, limit)
+		return resp.StatusCode, resp.Header, body[:limit], true, nil
 	}
-	return resp.StatusCode, resp.Header, body, nil
+	return resp.StatusCode, resp.Header, body, false, nil
 }

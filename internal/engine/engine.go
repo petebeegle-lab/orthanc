@@ -53,6 +53,9 @@ type GitHub interface {
 	UpdateComment(ctx context.Context, repo string, id int64, body string) error
 	DefaultBranch(ctx context.Context, repo string) (string, error)
 	FindPR(ctx context.Context, repo, head string) (*gh.PR, error)
+	Reviews(ctx context.Context, repo string, number int) ([]gh.Review, error)
+	ReviewComments(ctx context.Context, repo string, number int) ([]gh.ReviewComment, error)
+	PRDiff(ctx context.Context, repo string, number, limit int) (gh.Diff, error)
 	CreatePR(ctx context.Context, repo string, p gh.NewPR) (gh.PR, error)
 }
 
@@ -330,7 +333,7 @@ func (e *Engine) move(ctx context.Context, board gh.Board, c gh.Card, to lane.La
 type promptData struct {
 	Repo, Title, Branch, ResultFile string
 	Number                          int
-	HasPlan, HasLab                 bool
+	HasPlan, HasLab, HasPR          bool
 	RepoName                        string
 }
 
@@ -349,9 +352,20 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		files["plan.md"] = plan
 	}
 	branch := BranchName(n, c.Issue.Title)
+	var pr *gh.PR
+	if l == lane.Building {
+		if pr, err = e.openPR(ctx, repo, branch); err != nil {
+			return err
+		}
+	}
+	if pr != nil {
+		if files["pr.md"], err = e.prContext(ctx, repo, pr); err != nil {
+			return err
+		}
+	}
 	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
-	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan}
+	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil}
 	labLoaded := labOf(ctx, repo).loaded
 	var lab []runner.LabFile
 	for _, f := range labLoaded.Files {
@@ -376,6 +390,12 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		trimmed := strings.TrimRight(prompt.String(), "\n")
 		prompt.Reset()
 		prompt.WriteString(trimmed + "\n\n## Repository instructions\n\n" + text)
+	}
+	// The diff comes last: it is the one file that can be cut to fit.
+	if pr != nil {
+		if files["pr.diff"], err = e.prDiff(ctx, repo, pr, base, contextRoom(prompt.String(), files, lab)); err != nil {
+			return err
+		}
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
 		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: efforts[l],
@@ -409,7 +429,7 @@ func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	}
 	var shown int
 	for _, cm := range comments {
-		if !e.Trust.Allows(cm.Author) {
+		if !e.trusted(cm.Author) {
 			continue
 		}
 		if shown == 0 {
