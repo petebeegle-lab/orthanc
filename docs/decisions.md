@@ -117,9 +117,14 @@ account.
 - The image carries the tools to run orthanc's own `make check`: gcc and
   libc6-dev for `go test -race`, golangci-lint, helm, and Node for the docs. It
   also has python3, which agents reach for in most runs. `make check` runs what
-  CI's `check` job runs, minus the image builds, and a test fails if `ci.yml`
-  gains a step it lacks. If npm can't be reached, it skips the docs build and
-  says so.
+  CI's jobs run, minus the image builds, and a test fails if any job in
+  `ci.yml` gains a make target it lacks.
+- `make check` skips the docs build, and says so, when nothing in `docs/` or
+  `website/` has changed since the branch left `origin/main`, counting changes
+  that aren't committed. The build takes about 3 minutes of a run capped at 45,
+  and CI builds the docs on every pull request anyway. When git can't tell what
+  changed, it builds. It also skips the build, and says so, if npm can't be
+  reached.
 - A run is capped at 45 minutes by default, set per lane, and never above 50:
   the cap sits under the one-hour life of an installation token.
 
@@ -464,15 +469,10 @@ information.
   `orthanc-agent`.
 - A layer cache (`type=gha`) was considered and left out (#54). With the tools
   downloaded, the step takes 64–71s, down from 112–182s. `orthanc-agent` would
-  still compile on every source change. Reconsider it if this step becomes the
-  slowest in `check` again.
-- setup-go owns the host Go cache (`GOMODCACHE`, `GOCACHE`) for `make test`,
-  lint and `make image`. Go trims build-cache entries unused for 5 days,
-  checking at most once a day. A restored cache keeps its old timestamps, and
-  setup-go doesn't save it again while its key matches. So CI resets the
-  cache's `trim.txt` straight after setup-go, before any build or test.
-  Otherwise `make test` would trim the entries that lint and `make image` need
-  (#66). A test in `internal/docscheck` runs that step.
+  still compile on every source change. The step is now a job of its own: see
+  [CI runs parallel jobs behind `check`](#ci-runs-parallel-jobs-behind-check).
+  It took 68s in the last run measured before the split. Reconsider the cache,
+  in an issue of its own, if this job sets CI's total time.
 
 **Why.** Before the downloads, CI compiled golangci-lint and ko on every run,
 with no layer cache: 96s of a 126s image build. Downloading and checking the
@@ -480,6 +480,37 @@ archives takes seconds.
 
 **Rules out.** Compiling the tools in the image, and putting `COPY . .` before
 them.
+
+## CI runs parallel jobs behind `check`
+
+- `ci.yml` runs four jobs side by side: `go` (tests, chart and lint), `docs`,
+  `image` and `agent-image`. A fifth, `check`, needs all of them and is the one
+  required status on `main`.
+- `check` runs with `if: always()` and fails unless every result is `success`.
+  A failed, cancelled or skipped job fails it. Tests in `internal/docscheck`
+  fail if a job is left out of its `needs`, if `always()` goes, or if a job
+  sets `continue-on-error`. They also run its script against each result.
+- Tests, chart and lint stay in one job because they share a Go build cache.
+- setup-go owns the host Go cache (`GOMODCACHE`, `GOCACHE`) in `go` and
+  `image`. `image` adds `.ko.yaml` to `cache-dependency-path`, which gives it a
+  cache key of its own.
+- Both jobs reset Go's `trim.txt` after the cache is restored. Go deletes
+  entries unused for 5 days, checking at most once a day, so it would empty an
+  older cache partway through the job (#66). A test in `internal/docscheck`
+  fails unless the step straight after each setup-go resets it, and runs that
+  step against an old cache and a cold one.
+
+**Why.** The steps don't depend on each other, but one job ran them in turn:
+315s in a typical run on 2026-12-26, of which the controller image took 108s.
+In parallel, a run takes as long as its slowest job. GitHub counts a skipped
+required check as a pass, and without `always()` a failed job would skip
+`check`. A cache is saved once per key, by the first job to finish. If the two
+Go jobs shared a key, `image` could save a cache without the race-detector
+builds, and tests would stay slow until the key changed.
+
+**Rules out.** Making each job a required status, which would tie the branch
+rules to the job names, and `continue-on-error` in `ci.yml`. The cost is more
+runner time in total, because each job repeats its own setup.
 
 ## Renovate updates the dependencies
 
