@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run for its previous commit. Runs on
+# main fall back to the run's own ID, so each merged commit gets a full check.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # `check` is the required status check on main. Keep the job name stable.
   check:
