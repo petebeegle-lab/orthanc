@@ -17,8 +17,8 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 
 - **GitHub is the only state.** After a restart, the controller rebuilds
   everything from the board, the issues, and orthanc's marker comments. It has
-  no database and keeps no files. Saved transcripts are records for the retro:
-  no decision about a card reads them.
+  no database and keeps no files. Saved transcripts can start a retro, but they
+  never move a card or start one of its runs.
 - **Agents only change code.** The agent edits, commits and writes a result
   file. It never holds a GitHub token. A separate push step pushes the one
   branch the controller named. The controller does all other GitHub writes:

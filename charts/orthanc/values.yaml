@@ -74,8 +74,11 @@ logsURL: ""
 # read it. Empty turns this off.
 labContext: ""
 
-# The retro on a finished card's runs. For now, enabled only keeps each run's
-# transcript, in a ConfigMap in this namespace, until its card leaves the board.
+# The retro on a finished card's runs. When a card is in Done and its pull
+# request is merged, one more run looks back over the card's runs and opens a
+# pull request on labContext, which must be set, and which the App must be able
+# to write to. labContext needs the skills retro and writing-for-agents.
+# Until the retro ends, each run's transcript is kept in a ConfigMap in this namespace.
 # Anyone who can read ConfigMaps here can read them. It also lets the controller
 # list and delete ConfigMaps here.
 retro:

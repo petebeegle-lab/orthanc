@@ -15,6 +15,10 @@ orthanc will work on. It needs read and write access to the repository's
 issues, pull requests and contents, and to the organization's Projects. Note
 the App's numeric ID, and generate a private key (a PEM file).
 
+If you set `labContext`, install the App on that repository too. The
+[retro](configuration.md#retro) opens pull requests there, so it needs the same
+read and write access to contents and pull requests.
+
 ## 2. Create the Secrets
 
 orthanc reads two Secrets, which you create in the namespace you install into.

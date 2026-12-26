@@ -22,7 +22,7 @@ hand. An unknown key is an error, so a misspelt key fails at start.
 | `agent` | none (required) | How agent Jobs run. See below. |
 | `logsURL` | empty | A template for the link to a run's logs in failure comments. See below. |
 | `labContext` | empty | A repository, as `owner/name`, whose files every run is given. Empty turns it off. See below. |
-| `retro` | off | The retro on a card's runs. See below. |
+| `retro` | off | A run that looks back over each finished card's runs. See below. |
 
 ## `boards`
 
@@ -73,7 +73,19 @@ The built-in prompts say when to use three skills by name, `tdd`,
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `retro.enabled` | `false` | Keep a compressed copy of each run's transcript in the cluster, in a ConfigMap in `agent.namespace`, until its card leaves the board. The controller then also needs to `list` and `delete` ConfigMaps there, which the chart grants. See [Helm values](helm.md#keeping-transcripts). |
+| `retro.enabled` | `false` | Run a [retro](lanes.md#the-retro) on each card in `Done` whose pull request is merged. Until then, keep a compressed copy of each run's transcript in the cluster, in a ConfigMap in `agent.namespace`. The controller then also needs to `list` and `delete` ConfigMaps there, which the chart grants. See [Helm values](helm.md#keeping-transcripts). |
+
+`retro.enabled` needs `labContext`: without it, the controller stops at startup.
+The App must be able to write to that repository's contents and pull requests, and
+the repository must hold the skills `skills/retro/` and
+`skills/writing-for-agents/`. While one is missing no retro starts, and the
+controller logs which, once.
+
+A retro uses the built-in model, effort and image and a 45-minute limit. The card
+repository's `.github/orthanc.yaml` doesn't apply to it.
+
+Turning it off starts no more retros and keeps the saved transcripts, but saves no
+new ones. A retro already running is still finished.
 
 ## `logsURL`
 
