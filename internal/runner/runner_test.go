@@ -5,6 +5,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"maps"
 	"reflect"
 	"strings"
 	"testing"
@@ -253,12 +254,12 @@ func TestBuildPassesTheRunSettings(t *testing.T) {
 }
 
 type fakeTokens struct {
-	repo string
-	err  error
+	repos []string // every repository a token was minted for
+	err   error
 }
 
 func (f *fakeTokens) RepoToken(_ context.Context, repo string) (string, time.Time, error) {
-	f.repo = repo
+	f.repos = append(f.repos, repo)
 	return "ghs_push", time.Now().Add(time.Hour), f.err
 }
 
@@ -289,8 +290,8 @@ func TestLaunchCreatesTheJobAndItsOwnedSecretAndContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if tokens.repo != "petebeegle-lab/orthanc" {
-		t.Errorf("minted a token for %q", tokens.repo)
+	if len(tokens.repos) != 1 || tokens.repos[0] != "petebeegle-lab/orthanc" {
+		t.Errorf("minted tokens for %v", tokens.repos)
 	}
 	jobs, _ := kube.BatchV1().Jobs("orthanc").List(ctx, metav1.ListOptions{})
 	if len(jobs.Items) != 1 {
@@ -963,5 +964,152 @@ func TestGetRepeatsATerminationMessageOnlyWhenTheStepNeverStarted(t *testing.T) 
 				t.Errorf("reason = %q; message repeated = %v, want %v", st.Reason, got, want)
 			}
 		})
+	}
+}
+
+func TestBuildClonesAndPushesToThePushRepository(t *testing.T) {
+	r := run()
+	r.PushRepo = "petebeegle-lab/lab"
+	job, secret, cm := runner.Build(r, opts())
+
+	for _, name := range []string{"prepare", "setup", "claude", "finish"} {
+		remote := ""
+		for _, e := range container(t, job, name).Env {
+			if e.Name == agentrun.EnvRemote {
+				remote = e.Value
+			}
+		}
+		if remote != "https://github.com/petebeegle-lab/lab.git" {
+			t.Errorf("%s has remote %q, want the push repository", name, remote)
+		}
+	}
+	// The run is still about the card.
+	if job.Name != "orthanc-7-abc123" || job.Annotations["orthanc.dev/branch"] != "orthanc/7-add-thing" {
+		t.Errorf("job %q, annotations %v", job.Name, job.Annotations)
+	}
+	for _, l := range []map[string]string{job.Labels, job.Spec.Template.Labels, secret.Labels, cm.Labels} {
+		if l["orthanc.dev/owner"] != "petebeegle-lab" || l["orthanc.dev/repo"] != "orthanc" || l["orthanc.dev/issue"] != "7" {
+			t.Errorf("labels = %v, want the card's repository and issue", l)
+		}
+	}
+}
+
+func TestLaunchMintsATokenForThePushRepositoryOnly(t *testing.T) {
+	for name, tc := range map[string]struct{ push, want string }{
+		"no push repository": {"", "petebeegle-lab/orthanc"},
+		"a push repository":  {"petebeegle-lab/lab", "petebeegle-lab/lab"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l, _, tokens := newLauncher(t)
+			r := run()
+			r.PushRepo = tc.push
+			if _, err := l.Launch(context.Background(), r); err != nil {
+				t.Fatal(err)
+			}
+			if len(tokens.repos) != 1 || tokens.repos[0] != tc.want {
+				t.Errorf("minted tokens for %v, want only %s", tokens.repos, tc.want)
+			}
+		})
+	}
+}
+
+func TestAJobExpiresAfterADayUnlessTheRunOptsOut(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	if ttl := job.Spec.TTLSecondsAfterFinished; ttl == nil || *ttl != 86400 {
+		t.Errorf("TTL = %v, want 24 hours", ttl)
+	}
+	r := run()
+	r.NoExpiry = true
+	job, _, _ = runner.Build(r, opts())
+	if ttl := job.Spec.TTLSecondsAfterFinished; ttl != nil {
+		t.Errorf("TTL = %d with NoExpiry, want none", *ttl)
+	}
+}
+
+func transcriptRun() runner.Run {
+	r := run()
+	r.Transcripts = []runner.Transcript{
+		{Name: "orthanc-7-aaa111-transcript", Run: "aaa111"},
+		{Name: "orthanc-7-bbb222-transcript", Run: "bbb222"},
+	}
+	return r
+}
+
+// transcriptSources returns the sources of the volume mounted at /transcripts
+// in the claude step.
+func transcriptSources(t *testing.T, job *batchv1.Job) []corev1.VolumeProjection {
+	t.Helper()
+	for _, m := range container(t, job, "claude").VolumeMounts {
+		if m.MountPath != "/transcripts" {
+			continue
+		}
+		if !m.ReadOnly {
+			t.Error("claude can write to the transcripts")
+		}
+		v := volume(job.Spec.Template.Spec.Volumes, m.Name)
+		if v == nil || v.Projected == nil {
+			t.Fatalf("volume %s = %+v, want a projected one", m.Name, v)
+		}
+		return v.Projected.Sources
+	}
+	t.Fatal("claude has nothing at /transcripts")
+	return nil
+}
+
+func TestBuildMountsEachTranscriptAtItsPathForClaudeOnly(t *testing.T) {
+	r := transcriptRun()
+	job, _, _ := runner.Build(r, opts())
+
+	files := map[string]string{} // path in the pod, to the ConfigMap it is from
+	for _, s := range transcriptSources(t, job) {
+		if s.ConfigMap == nil || len(s.ConfigMap.Items) != 1 || s.ConfigMap.Items[0].Key != "transcript.jsonl.gz" {
+			t.Fatalf("source = %+v, want the log of one transcript", s)
+		}
+		files["/transcripts/"+s.ConfigMap.Items[0].Path] = s.ConfigMap.Name
+	}
+	want := map[string]string{
+		"/transcripts/aaa111.jsonl.gz": "orthanc-7-aaa111-transcript",
+		"/transcripts/bbb222.jsonl.gz": "orthanc-7-bbb222-transcript",
+	}
+	if !maps.Equal(files, want) {
+		t.Errorf("files = %v, want %v", files, want)
+	}
+	for _, tr := range r.Transcripts {
+		if files[tr.Path()] != tr.Name {
+			t.Errorf("Path() = %q, where %s isn't mounted", tr.Path(), tr.Name)
+		}
+	}
+	for _, name := range []string{"prepare", "setup", "finish"} {
+		for _, m := range container(t, job, name).VolumeMounts {
+			if v := volume(job.Spec.Template.Spec.Volumes, m.Name); v != nil && v.Projected != nil {
+				t.Errorf("%s mounts the transcripts", name)
+			}
+		}
+	}
+}
+
+// A transcript whose log couldn't be read has no such key, and one can be
+// deleted between listing and starting. Kubernetes starts a pod without the
+// file only when the source is optional.
+func TestBuildLetsThePodStartWithoutATranscriptsLog(t *testing.T) {
+	job, _, _ := runner.Build(transcriptRun(), opts())
+	for _, s := range transcriptSources(t, job) {
+		if s.ConfigMap.Optional == nil || !*s.ConfigMap.Optional {
+			t.Errorf("%s is not optional", s.ConfigMap.Name)
+		}
+	}
+}
+
+func TestBuildWithoutTranscriptsHasNoVolumeForThem(t *testing.T) {
+	job, _, _ := runner.Build(run(), opts())
+	for _, v := range job.Spec.Template.Spec.Volumes {
+		if v.Projected != nil {
+			t.Errorf("volume %s exists with no transcripts", v.Name)
+		}
+	}
+	for _, m := range container(t, job, "claude").VolumeMounts {
+		if m.MountPath == "/transcripts" {
+			t.Error("claude has a transcripts mount")
+		}
 	}
 }

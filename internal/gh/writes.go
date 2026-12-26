@@ -60,10 +60,8 @@ func (p prJSON) pr() PR {
 // FindPR returns the newest pull request from branch head in repo (its own
 // owner), open or closed, or nil when there is none.
 func (c *Client) FindPR(ctx context.Context, repo, head string) (*PR, error) {
-	owner, _, _ := strings.Cut(repo, "/")
-	q := url.Values{"head": {owner + ":" + head}, "state": {"all"}, "per_page": {"10"}}
 	var resp []prJSON
-	if _, err := c.rest(ctx, "GET", "/repos/"+repo+"/pulls?"+q.Encode(), nil, &resp); err != nil {
+	if _, err := c.rest(ctx, "GET", pullsFrom(repo, head, 10), nil, &resp); err != nil {
 		return nil, err
 	}
 	if len(resp) == 0 {
@@ -71,6 +69,33 @@ func (c *Client) FindPR(ctx context.Context, repo, head string) (*PR, error) {
 	}
 	pr := resp[0].pr()
 	return &pr, nil
+}
+
+// FindPRs lists every pull request from branch head in repo (its own owner),
+// open or closed, newest first.
+func (c *Client) FindPRs(ctx context.Context, repo, head string) ([]PR, error) {
+	var all []PR
+	url := pullsFrom(repo, head, 100)
+	for url != "" {
+		var page []prJSON
+		h, err := c.rest(ctx, "GET", url, nil, &page)
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range page {
+			all = append(all, p.pr())
+		}
+		url = nextLink(h)
+	}
+	return all, nil
+}
+
+// pullsFrom is the path that lists the pull requests from branch head, open or
+// closed. GitHub's default order is newest first.
+func pullsFrom(repo, head string, perPage int) string {
+	owner, _, _ := strings.Cut(repo, "/")
+	q := url.Values{"head": {owner + ":" + head}, "state": {"all"}, "per_page": {strconv.Itoa(perPage)}}
+	return "/repos/" + repo + "/pulls?" + q.Encode()
 }
 
 // NewPR is a pull request to open.

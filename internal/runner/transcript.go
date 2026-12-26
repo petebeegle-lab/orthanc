@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +21,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
+
+	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
 )
 
 // Labels and annotations on a saved transcript, besides its run's.
@@ -72,7 +76,16 @@ type Transcript struct {
 	Repo  string // owner/name
 	Issue int
 	Run   string
+	// Lane and Branch are the run's, as Save recorded them.
+	Lane   lane.Lane
+	Branch string
 }
+
+// Path is where the transcript is in the pod of a run it was given to. There is
+// no file when no log was saved.
+func (t Transcript) Path() string { return path.Join(agentrun.TranscriptsDir, t.file()) }
+
+func (t Transcript) file() string { return t.Run + ".jsonl.gz" }
 
 // Save stores the transcript of run, whose card is on the board numbered
 // project. A log that can't be read, or not to its end, is recorded with the
@@ -154,6 +167,7 @@ func (t *Transcripts) List(ctx context.Context, owner string, project int) ([]Tr
 		}
 		out = append(out, Transcript{
 			Name: m.Name, UID: m.UID, Repo: m.Labels[LabelOwner] + "/" + m.Labels[LabelRepo], Issue: issue, Run: m.Labels[LabelRun],
+			Lane: lane.Lane(m.Annotations[annotationLane]), Branch: m.Annotations[annotationBranch],
 		})
 	}
 	return out, nil

@@ -75,9 +75,13 @@ type Run struct {
 	Lane   lane.Lane
 	Model  string
 	Effort string // Claude Code effort level; empty leaves the default
-	Base   string // the branch new work starts from
-	Branch string // the only branch this run may push
-	Push   bool   // whether the lane's commits are pushed
+	// PushRepo is the repository (owner/name) the run clones and pushes to, when
+	// that isn't the card's; empty means Repo. Base and Branch are branches of
+	// it. The labels, annotations and Job name stay the card's.
+	PushRepo string
+	Base     string // the branch new work starts from
+	Branch   string // the only branch this run may push
+	Push     bool   // whether the lane's commits are pushed
 	// WriteDir is the one directory this run may change, such as "notes".
 	// Markdown files at the root are allowed too, and files that steer later runs
 	// never are. Empty means finish doesn't check paths.
@@ -85,6 +89,10 @@ type Run struct {
 	// Deadline is the run's time limit; zero means the Options' deadline.
 	// Anything above MaxDeadline is clamped to it.
 	Deadline time.Duration
+	// NoExpiry keeps the finished Job until something deletes it, instead of for
+	// 24 hours. The caller must delete it (Cancel does), because nothing else
+	// will.
+	NoExpiry bool
 	// Launched is when the run was launched; Launch sets it. The claude step's
 	// stop time counts from it, and without it Claude isn't stopped early.
 	Launched time.Time
@@ -105,7 +113,13 @@ type Run struct {
 	LabSHA string
 	// Lab holds the lab's shared files, read-only, for the claude step only.
 	Lab []LabFile
+	// Transcripts are saved transcripts to mount, read-only, for the claude step
+	// only. Each is at its Path.
+	Transcripts []Transcript
 }
+
+// pushRepo is the one repository the run clones and its push token covers.
+func (r Run) pushRepo() string { return cmp.Or(r.PushRepo, r.Repo) }
 
 // LabFile is one file of the lab's shared context. A Path under "lab/" goes
 // to /context/lab; one under "skills/" (Skill set) goes to the agent's
@@ -121,13 +135,14 @@ type LabFile struct {
 const claudeDir = "/home/agent/.claude"
 
 const (
-	volWorkspace = "workspace"
-	volContext   = "context"
-	volToken     = "push-token"
-	volSkills    = "skills"
-	volClaude    = "claude-config"
-	volHome      = "home"
-	tokenKey     = "token"
+	volWorkspace   = "workspace"
+	volContext     = "context"
+	volToken       = "push-token"
+	volSkills      = "skills"
+	volClaude      = "claude-config"
+	volHome        = "home"
+	volTranscripts = "transcripts"
+	tokenKey       = "token"
 )
 
 // Build returns the Job for r and the Secret and ConfigMap it mounts. The
@@ -180,7 +195,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	ctxItems, skillItems := addLab(cm, r.Lab)
 
 	common := []corev1.EnvVar{
-		{Name: agentrun.EnvRemote, Value: fmt.Sprintf("%s/%s.git", strings.TrimRight(o.RemoteBase, "/"), r.Repo)},
+		{Name: agentrun.EnvRemote, Value: fmt.Sprintf("%s/%s.git", strings.TrimRight(o.RemoteBase, "/"), r.pushRepo())},
 		{Name: agentrun.EnvBase, Value: r.Base},
 		{Name: agentrun.EnvBranch, Value: r.Branch},
 		{Name: agentrun.EnvPush, Value: strconv.FormatBool(r.Push)},
@@ -246,6 +261,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 			corev1.VolumeMount{Name: volClaude, MountPath: claudeDir},
 			corev1.VolumeMount{Name: volSkills, MountPath: claudeDir + "/skills", ReadOnly: true})
 	}
+	if len(r.Transcripts) > 0 {
+		claudeMounts = append(claudeMounts, corev1.VolumeMount{Name: volTranscripts, MountPath: agentrun.TranscriptsDir, ReadOnly: true})
+	}
 	claude := step("claude", claudeImage, claudeEnv, o.Resources, claudeMounts...)
 	finishEnv := append(append([]corev1.EnvVar{}, common...), claudeToken)
 	if r.WriteDir != "" {
@@ -264,6 +282,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 			corev1.Volume{Name: volSkills, VolumeSource: corev1.VolumeSource{ConfigMap: &corev1.ConfigMapVolumeSource{
 				LocalObjectReference: corev1.LocalObjectReference{Name: cm.Name}, DefaultMode: ptr(int32(0o444)), Items: skillItems}}},
 			corev1.Volume{Name: volClaude, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+	}
+	if len(r.Transcripts) > 0 {
+		volumes = append(volumes, corev1.Volume{Name: volTranscripts, VolumeSource: corev1.VolumeSource{Projected: transcriptSource(r.Transcripts)}})
 	}
 	for _, s := range []string{"prepare", "setup", "claude", "finish"} {
 		volumes = append(volumes, corev1.Volume{Name: "tmp-" + s, VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
@@ -295,6 +316,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 				},
 			},
 		},
+	}
+	if r.NoExpiry {
+		job.Spec.TTLSecondsAfterFinished = nil
 	}
 	return job, secret, cm
 }
@@ -359,6 +383,21 @@ func contextSource(name string, items []corev1.KeyToPath) *corev1.ConfigMapVolum
 	if len(items) > 0 {
 		src.Items = items
 		src.DefaultMode = ptr(int32(0o444))
+	}
+	return src
+}
+
+// transcriptSource is the /transcripts volume: one file for each transcript.
+// Each source is optional, because a transcript whose log couldn't be read has
+// no such key, and without that the pod would never start.
+func transcriptSource(trs []Transcript) *corev1.ProjectedVolumeSource {
+	src := &corev1.ProjectedVolumeSource{DefaultMode: ptr(int32(0o444))}
+	for _, tr := range trs {
+		src.Sources = append(src.Sources, corev1.VolumeProjection{ConfigMap: &corev1.ConfigMapProjection{
+			LocalObjectReference: corev1.LocalObjectReference{Name: tr.Name},
+			Items:                []corev1.KeyToPath{{Key: transcriptKey, Path: tr.file()}},
+			Optional:             ptr(true),
+		}})
 	}
 	return src
 }

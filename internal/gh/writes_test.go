@@ -3,7 +3,10 @@ package gh_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/petebeegle-lab/orthanc/internal/gh"
@@ -69,6 +72,49 @@ func TestFindPRWhenThereIsNone(t *testing.T) {
 	pr, err := c.FindPR(context.Background(), "petebeegle-lab/orthanc", "orthanc/7-x")
 	if err != nil || pr != nil {
 		t.Errorf("FindPR = %+v, %v; want nil, nil", pr, err)
+	}
+}
+
+// FindPR returns only the newest, so a later closed pull request would hide a
+// merged one.
+func TestFindPRsReturnsEveryPullRequestOfABranch(t *testing.T) {
+	f := newFake(t)
+	var queries []url.Values
+	f.route("GET /repos/petebeegle-lab/lab/pulls", func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		queries = append(queries, q)
+		if q.Get("page") == "2" {
+			writeJSON(w, arr{obj{"number": 21, "state": "closed", "merged_at": "2026-12-19T10:00:00Z", "html_url": "https://github.com/x/pull/21"}})
+			return
+		}
+		q.Set("page", "2")
+		w.Header().Set("Link", fmt.Sprintf(`<%s%s?%s>; rel="next"`, f.srv.URL, r.URL.Path, q.Encode()))
+		writeJSON(w, arr{obj{"number": 30, "state": "closed", "merged_at": nil, "html_url": "https://github.com/x/pull/30"}})
+	})
+	c := gh.NewClient(f.srv.Client(), f.srv.URL)
+
+	prs, err := c.FindPRs(context.Background(), "petebeegle-lab/lab", "orthanc/7-retro")
+	want := []gh.PR{
+		{Number: 30, State: "closed", URL: "https://github.com/x/pull/30"},
+		{Number: 21, State: "closed", Merged: true, URL: "https://github.com/x/pull/21"},
+	}
+	if err != nil || !slices.Equal(prs, want) {
+		t.Errorf("FindPRs = %+v, %v; want %+v", prs, err, want)
+	}
+	if len(queries) != 2 {
+		t.Fatalf("made %d requests, want one per page", len(queries))
+	}
+	if q := queries[0]; q.Get("head") != "petebeegle-lab:orthanc/7-retro" || q.Get("state") != "all" || q.Get("per_page") != "100" {
+		t.Errorf("query = %v", q)
+	}
+}
+
+func TestFindPRsWhenThereAreNone(t *testing.T) {
+	f := newFake(t)
+	f.route("GET /repos/petebeegle-lab/lab/pulls", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, arr{}) })
+	prs, err := gh.NewClient(f.srv.Client(), f.srv.URL).FindPRs(context.Background(), "petebeegle-lab/lab", "orthanc/7-x")
+	if err != nil || len(prs) != 0 {
+		t.Errorf("FindPRs = %+v, %v; want none", prs, err)
 	}
 }
 
