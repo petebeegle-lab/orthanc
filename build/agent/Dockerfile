@@ -5,11 +5,25 @@
 
 FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS tools
 # Only the pinned base and versions feed this stage, so source changes never
-# rebuild the tools. Bump a version here and the layer rebuilds.
-RUN --mount=type=cache,target=/root/.cache/go-build \
-    --mount=type=cache,target=/go/pkg/mod \
-    GOBIN=/out go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0 \
- && GOBIN=/out go install github.com/google/ko@v0.19.2
+# rebuild it. To bump a tool, change its version: the checksums come from the
+# same release, and an archive that doesn't match them fails the build.
+ARG GOLANGCI_LINT_VERSION=2.16.0
+ARG KO_VERSION=0.19.2
+RUN set -eu; \
+    mkdir -p /out /tmp/golangci-lint /tmp/ko; \
+    cd /tmp/golangci-lint; \
+    base="https://github.com/golangci/golangci-lint/releases/download/v${GOLANGCI_LINT_VERSION}"; \
+    name="golangci-lint-${GOLANGCI_LINT_VERSION}-linux-amd64"; \
+    sums="golangci-lint-${GOLANGCI_LINT_VERSION}-checksums.txt"; \
+    curl -fsSL --retry 3 -O "$base/$name.tar.gz" -O "$base/$sums"; \
+    sha256sum --check --ignore-missing "$sums"; \
+    tar -xzf "$name.tar.gz" -C /out --strip-components=1 "$name/golangci-lint"; \
+    cd /tmp/ko; \
+    base="https://github.com/ko-build/ko/releases/download/v${KO_VERSION}"; \
+    name="ko_${KO_VERSION}_Linux_x86_64"; \
+    curl -fsSL --retry 3 -O "$base/$name.tar.gz" -O "$base/checksums.txt"; \
+    sha256sum --check --ignore-missing checksums.txt; \
+    tar -xzf "$name.tar.gz" -C /out ko
 
 FROM golang:1.27-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS build
 WORKDIR /src
@@ -34,6 +48,8 @@ RUN apt-get update \
  && npm cache clean --force
 COPY --from=build /usr/local/go /usr/local/go
 COPY --from=tools /out/ /usr/local/bin/
+# Fails the build if either binary can't run here, and logs the versions.
+RUN golangci-lint version && ko version
 COPY --from=build /out/ /usr/local/bin/
 COPY build/agent/setup.sh /usr/local/lib/orthanc/setup.sh
 ENV PATH=/usr/local/go/bin:$PATH \
