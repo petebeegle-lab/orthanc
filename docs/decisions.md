@@ -507,3 +507,24 @@ Shared skills do not come from this step: they come from the context repo
 **Rules out.** Downloading skills or other instructions at runtime in this
 step, and reading the script from the clone: that holds the agent's branch,
 and config comes from the default branch.
+
+## Builds report their test evidence in the summary
+
+- The built-in building prompt asks for a `## Test evidence` section at the
+  end of the summary: the commands run and what they showed, the behaviour the
+  new tests prove, whether e2e ran, and what is untested. The planning prompt
+  asks for the evidence the build will report, so approving a plan approves
+  that too.
+- The summary is already the pull request's body, and the comment on a rebuild,
+  so the evidence needs no new GitHub write.
+- The evidence is self-reported, and the controller doesn't check for it. CI
+  stays the real check.
+- Running a repo's e2e target is an instruction, not a gate.
+- There are no images or videos. Media was left out to keep this change to the
+  prompts: the agent holds no token, and orthanc has no upload step.
+
+**Why.** A reviewer finds what was tested, and what wasn't, in the same place
+on every pull request.
+
+**Rules out.** A separate Verify lane: it would add a second agent run to every
+card, using more quota and repeating the workspace setup.
