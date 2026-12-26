@@ -16,11 +16,10 @@ const config: Config = {
 
   // A broken link or page fails the build, which fails CI.
   onBrokenLinks: 'throw',
-  onBrokenMarkdownLinks: 'throw',
 
   // Plain .md stays CommonMark, so text with < or { in decisions.md can't
   // break the build. Only .mdx files are parsed as MDX.
-  markdown: {format: 'detect'},
+  markdown: {format: 'detect', hooks: {onBrokenMarkdownLinks: 'throw'}},
 
   i18n: {defaultLocale: 'en', locales: ['en']},
 
