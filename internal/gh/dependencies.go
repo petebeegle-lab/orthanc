@@ -3,7 +3,6 @@ package gh
 import (
 	"context"
 	"strconv"
-	"strings"
 )
 
 // BlockedBy lists the issues in repo (owner/name) that block issue number there,
@@ -21,7 +20,7 @@ func (c *Client) BlockedBy(ctx context.Context, repo string, number int) ([]int,
 			return nil, err
 		}
 		for _, p := range page {
-			if strings.HasSuffix(strings.ToLower(p.Repo), "/repos/"+strings.ToLower(repo)) {
+			if inRepo(p.Repo, repo) {
 				all = append(all, p.Number)
 			}
 		}
