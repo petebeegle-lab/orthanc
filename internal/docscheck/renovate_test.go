@@ -247,3 +247,17 @@ func TestAToolPinnedWithAChecksumNeedsApproval(t *testing.T) {
 		}
 	}
 }
+
+// The oldest supported version is a promise in the docs, so only a person
+// raises it.
+func TestRenovateUpdatesOnlyTheNewestLogcli(t *testing.T) {
+	makefile := readFile(t, "../../Makefile")
+	var got []string
+	for _, p := range readRenovate(t).pins(t, "Makefile", makefile) {
+		name, _, _ := strings.Cut(p.line, " ")
+		got = append(got, p.depName+" "+name)
+	}
+	if want := []string{"grafana/loki LOGCLI_VERSION"}; !slices.Equal(got, want) {
+		t.Errorf("Renovate updates %q in the Makefile, want %q", got, want)
+	}
+}
