@@ -107,3 +107,69 @@ func TestLabFileContentsAreNeverLogged(t *testing.T) {
 		t.Errorf("the log holds a lab file's content:\n%s", w.log)
 	}
 }
+
+const leftOutPage = "orthanc/retros/2026-12-01-7.md"
+
+func TestRetrosLeftOutAreLoggedOncePerCommit(t *testing.T) {
+	l := withAgents()
+	l.LeftOut = []string{leftOutPage, "orthanc/retros/2026-11-30-3.md"}
+	w, f := labWorld(t, l)
+	w.at(lane.Ready, "petebeegle")
+	warnings := func() int { return strings.Count(w.log.String(), "level=WARN") }
+	w.poll()
+	w.poll()
+	if len(w.runs.launched) != 1 {
+		t.Errorf("launched %d: pages left out must not hold back the run", len(w.runs.launched))
+	}
+	if warnings() != 1 {
+		t.Errorf("logged %d warnings over two polls of one commit:\n%s", warnings(), w.log)
+	}
+	for _, want := range []string{leftOutPage, "orthanc/retros/2026-11-30-3.md", "sha=c1", "count=2"} {
+		if !strings.Contains(w.log.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, w.log)
+		}
+	}
+	f.loaded.SHA = "c2"
+	w.poll()
+	if warnings() != 2 {
+		t.Errorf("logged %d warnings after a new commit, want 2:\n%s", warnings(), w.log)
+	}
+}
+
+func TestNothingIsLoggedWhenNoRetroIsLeftOut(t *testing.T) {
+	w, _ := labWorld(t, withAgents())
+	w.at(lane.Ready, "petebeegle")
+	w.poll()
+	if strings.Contains(w.log.String(), "level=WARN") {
+		t.Errorf("log:\n%s", w.log)
+	}
+}
+
+func TestThePromptSaysWhenRetrosWereLeftOut(t *testing.T) {
+	const line = " Some older retro pages were left out of it for size: if a page it links to is missing, carry on without it."
+	for _, l := range []lane.Lane{lane.Planning, lane.Building} {
+		t.Run(string(l), func(t *testing.T) {
+			prompt := func(leftOut ...string) string {
+				loaded := withAgents()
+				loaded.LeftOut = leftOut
+				w, _ := labWorld(t, loaded)
+				w.at(l, "petebeegle")
+				w.poll()
+				if len(w.runs.launched) != 1 {
+					t.Fatalf("launched %d", len(w.runs.launched))
+				}
+				return w.runs.launched[0].Prompt
+			}
+			without, with := prompt(), prompt(leftOutPage)
+			if strings.Contains(without, "retro pages") {
+				t.Errorf("nothing was left out, but the prompt says so:\n%s", without)
+			}
+			if strings.Count(with, line) != 1 {
+				t.Errorf("the prompt lacks %q:\n%s", line, with)
+			}
+			if strings.Replace(with, line, "", 1) != without {
+				t.Errorf("the prompts differ by more than the line:\n%s", with)
+			}
+		})
+	}
+}
