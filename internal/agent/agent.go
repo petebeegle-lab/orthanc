@@ -448,7 +448,7 @@ func readResult(path string, secrets []string) (agentrun.Result, error) {
 	}
 	var r agentrun.Result
 	if err := json.Unmarshal(b, &r); err != nil {
-		return agentrun.Result{}, fmt.Errorf("the agent's result is not valid JSON: %w", err)
+		return agentrun.Result{}, fmt.Errorf("the agent's result can't be decoded: %w", err)
 	}
 	decoded := []string{string(r.Kind), r.Body}
 	for _, t := range r.Tickets {

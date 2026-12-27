@@ -1,7 +1,9 @@
 package agentrun_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -76,6 +78,58 @@ func TestATicketsResultIsCheckedTicketByTicket(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The third of four tickets names blockers, as an agent would write them.
+func TestATicketCanOnlyBeBlockedByEarlierOnes(t *testing.T) {
+	const result = `{"kind": "tickets", "body": "Big.", "tickets": [{"title": "A", "body": "a"}, {"title": "B", "body": "b", "blockedBy": %s},
+		{"title": "C", "body": "c", "blockedBy": %s}, {"title": "D", "body": "d"}]}`
+	for name, tc := range map[string]struct {
+		second, third string
+		want          []int  // the third ticket's blockers
+		err           string // none when the result is usable
+	}{
+		"earlier tickets": {"[1]", "[1, 2]", []int{1, 2}, ""},
+		"none":            {"[]", "null", nil, ""},
+		"repeated":        {"[]", "[2, 1, 2]", []int{1, 2}, ""},
+		"itself":          {"[]", "[3]", nil, "ticket 3 is blocked by ticket 3, but only tickets 1 to 2 come before it"},
+		"a later one":     {"[]", "[1, 4]", nil, "ticket 3 is blocked by ticket 4, but only tickets 1 to 2 come before it"},
+		"one before it":   {"[3]", "[]", nil, "ticket 2 is blocked by ticket 3, but only ticket 1 comes before it"},
+		"zero":            {"[]", "[0]", nil, "ticket 3 is blocked by ticket 0, but"},
+		"negative":        {"[]", "[-1]", nil, "ticket 3 is blocked by ticket -1, but"},
+		"unknown":         {"[]", "[99]", nil, "ticket 3 is blocked by ticket 99, but"},
+		"a string":        {"[]", `["SENSITIVE"]`, nil, "ticket 3 has a blockedBy that isn't a list of ticket numbers"},
+		"a fraction":      {"[]", "[1.5]", nil, "ticket 3 has a blockedBy that isn't"},
+		"not a list":      {"1", "[]", nil, "ticket 2 has a blockedBy that isn't"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var r agentrun.Result
+			err := json.Unmarshal(fmt.Appendf(nil, result, tc.second, tc.third), &r)
+			if err == nil {
+				err = r.Validate()
+			}
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("err = %v, want %q", err, tc.err)
+				}
+				// It reaches a public comment.
+				if strings.Contains(err.Error(), "SENSITIVE") || strings.Contains(err.Error(), "1.5") {
+					t.Errorf("err quotes the value: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(r.Tickets) != 4 || r.Tickets[2].Title != "C" || r.Body != "Big." || !slices.Equal(r.Tickets[2].BlockedBy, tc.want) {
+				t.Errorf("result = %+v, want ticket 3 blocked by %v", r, tc.want)
+			}
+		})
+	}
+	r := tickets(2, func(ts []agentrun.Ticket) { ts[0].BlockedBy = []int{1} })
+	if err := r.Validate(); err == nil || !strings.Contains(err.Error(), "ticket 1 is blocked by ticket 1, but no ticket comes before it") {
+		t.Errorf("err = %v", err)
 	}
 }
 

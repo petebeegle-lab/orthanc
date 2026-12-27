@@ -143,7 +143,7 @@ func (c *Client) rest(ctx context.Context, method, url string, in, out any) (htt
 		if msg == "" {
 			msg = snippet(raw)
 		}
-		return nil, &HTTPError{Method: method, URL: url, Status: resp.StatusCode, Message: msg}
+		return nil, &HTTPError{Method: method, URL: url, Status: resp.StatusCode, Message: msg, RateLimited: rateLimited(resp, msg)}
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -158,6 +158,20 @@ type HTTPError struct {
 	Method, URL string
 	Status      int
 	Message     string
+	RateLimited bool // the same call can work later
+}
+
+// rateLimited reports whether a failed call hit a rate limit. GitHub can answer
+// 403 for one, and doesn't always send a header that says so.
+func rateLimited(resp *http.Response, msg string) bool {
+	switch resp.StatusCode {
+	case http.StatusTooManyRequests:
+		return true
+	case http.StatusForbidden:
+		return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" ||
+			strings.Contains(strings.ToLower(msg), "rate limit")
+	}
+	return false
 }
 
 func (e *HTTPError) Error() string {
@@ -169,6 +183,20 @@ func IsNotFound(err error) bool {
 	var he *HTTPError
 	var ge *GraphQLError
 	return errors.As(err, &he) && he.Status == http.StatusNotFound || errors.As(err, &ge) && ge.NotFound
+}
+
+// IsRefused reports whether err is a REST answer that trying again won't change:
+// 403, unless it is a rate limit, 404, 410 or 422.
+func IsRefused(err error) bool {
+	var he *HTTPError
+	if !errors.As(err, &he) || he.RateLimited {
+		return false
+	}
+	switch he.Status {
+	case http.StatusForbidden, http.StatusNotFound, http.StatusGone, http.StatusUnprocessableEntity:
+		return true
+	}
+	return false
 }
 
 // nextLink returns the rel="next" URL of a Link header, or "".
