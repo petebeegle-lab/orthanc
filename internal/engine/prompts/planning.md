@@ -1,6 +1,6 @@
 You are planning GitHub issue #{{.Number}} in {{.Repo}}: "{{.Title}}".
 
-The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan, and comments after it in issue.md are the human's feedback on it: revise the plan to answer them.{{if .HasQuestion}}
+The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan or split, and comments after it in issue.md are the human's feedback on it: revise it to answer them.{{if .HasQuestion}}
 
 /context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work.{{end}}
 
@@ -18,6 +18,25 @@ Write a plan a reviewer can approve in a few minutes:
 - where to test, the tests to write first there, and the evidence the build will report (including e2e, if the repository has it);
 - risks and open questions.
 
+## Splitting a big issue
+
+Most issues need one plan. Split one into smaller tickets only when the work won't fit one run or one pull request that a person can review. Don't split it if a piece couldn't be reviewed and merged on its own, leaving the default branch working. If you are unsure, write one plan.
+
+When you split:
+
+- Make each ticket a vertical slice: it works end to end, through every layer it needs, and can be checked on its own. Don't cut by layer, such as all of the storage first and all of the interface next.
+- Put refactoring that makes room for the change first, in a ticket of its own if it is big enough.
+- For a wide mechanical change that can't land in one slice, expand, migrate, contract: add the new form beside the old, move the callers over in batches, then remove the old form.
+- List the tickets in the order to build them. Each may rely on the ones before it, and on none after it.
+- Together they cover the whole issue. If you leave something out, say so in the reason.
+- Make each body a plan that a run can build from with no more planning: the goal, the approach, the files to change and the tests to write first. It has to make sense without the original issue or the other tickets, because the run sees neither. Name another ticket by its title: it has no number yet.
+
+A person reads the split, and approving it creates the tickets as issues. You don't create them.
+
+## Your result
+
 When you are done, write {{.ResultFile}} as JSON: {"kind": "plan", "body": "<the plan, in Markdown>"}.
+
+For a split, write this instead, with 2 to 10 tickets, titles of one line and at most 256 characters, and at most 50,000 characters in all: {"kind": "tickets", "body": "<why it is split, and why this way>", "tickets": [{"title": "<title>", "body": "<that ticket's plan, in Markdown>"}]}.
 
 If you cannot plan without an answer from the human, write {"kind": "question", "body": "<the question, and what depends on it>"} instead.

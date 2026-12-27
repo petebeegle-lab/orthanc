@@ -565,3 +565,12 @@ func TestATicketsRetroGetsItsDescriptionAsThePlan(t *testing.T) {
 		t.Errorf("launched %+v, want a retro with the description as its plan", w.runs.launched)
 	}
 }
+
+// Wording may change freely, so this checks key phrases only.
+func TestThePlanningPromptSaysWhenAndHowToSplit(t *testing.T) {
+	w := newWorld(t)
+	prompt := w.start(lane.Planning).Prompt
+	wantAll(t, prompt, `{"kind": "tickets"`, `"tickets": [{"title":`, "2 to 10 tickets", "256 characters", "50,000 characters",
+		"end to end", "Don't split", "reviewed and merged on its own", "in the order to build them", "expand", "contract",
+		"the approach, the files to change and the tests", "without the original issue")
+}

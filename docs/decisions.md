@@ -1058,6 +1058,12 @@ place, and splitting an issue in Refining.
   smaller tickets in the order to build them. Each has a title of at most 256
   characters and a body, and all the text together is at most 50,000 characters, so
   that it fits in one comment. Each body is a plan to build that ticket from.
+- The planning prompt says to split only work that won't fit one run or one
+  reviewable pull request, and not when a piece can't be reviewed and merged on its
+  own. Its rules for a ticket come from the `to-tickets` skill in
+  [mattpocock/skills](https://github.com/mattpocock/skills): each one works end to
+  end. They are in the prompt because that skill talks to a person and writes to a
+  tracker, and a run can do neither.
 - **orthanc creates the issues, not the agent.** The agent never holds a GitHub
   token, so nothing it reads can make it write to the tracker, and a person sees
   every ticket before it exists.
