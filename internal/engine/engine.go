@@ -69,6 +69,8 @@ type GitHub interface {
 	ParentIssue(ctx context.Context, repo string, number int) (gh.Parent, error)
 	CreateSubIssue(ctx context.Context, p gh.Parent, title, body string) (id string, number int, err error)
 	AddCard(ctx context.Context, projectID, issueID string) (itemID, lane string, err error)
+	BlockedBy(ctx context.Context, repo string, number int) ([]int, error)
+	AddBlockedBy(ctx context.Context, repo string, number, blocker int) error
 }
 
 // Runs starts and inspects agent runs.

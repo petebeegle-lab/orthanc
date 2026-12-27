@@ -28,6 +28,8 @@ When you split:
 - Put refactoring that makes room for the change first, in a ticket of its own if it is big enough.
 - For a wide mechanical change that can't land in one slice, expand, migrate, contract: add the new form beside the old, move the callers over in batches, then remove the old form.
 - List the tickets in the order to build them. Each may rely on the ones before it, and on none after it.
+- Say which earlier tickets block each one, in `blockedBy`. A ticket blocks a later one when the later one can't be built, or can't pass its tests, until the earlier one is merged. Coming first in the build order, or changing the same file, isn't enough. List only direct blockers: if 3 needs 2 and 2 needs 1, then 3 lists only 2.
+- When you revise a split, start from the "Blocked by" lines in /context/plan.md, which include the person's edits. Renumber them if the tickets change. Don't write such a line in a ticket's body.
 - Together they cover the whole issue. If you leave something out, say so in the reason.
 - Make each body a plan that a run can build from with no more planning: the goal, the approach, the files to change and the tests to write first. It has to make sense without the original issue or the other tickets, because the run sees neither. Name another ticket by its title: it has no number yet.
 
@@ -37,6 +39,6 @@ A person reads the split, and approving it creates the tickets as issues. You do
 
 When you are done, write {{.ResultFile}} as JSON: {"kind": "plan", "body": "<the plan, in Markdown>"}.
 
-For a split, write this instead, with 2 to 10 tickets, titles of one line and at most 256 characters, and at most 50,000 characters in all: {"kind": "tickets", "body": "<why it is split, and why this way>", "tickets": [{"title": "<title>", "body": "<that ticket's plan, in Markdown>"}]}.
+For a split, write this instead, with 2 to 10 tickets, titles of one line and at most 256 characters, and at most 50,000 characters in all: {"kind": "tickets", "body": "<why it is split, and why this way>", "tickets": [{"title": "<title>", "body": "<that ticket's plan, in Markdown>"}, {"title": "<title>", "body": "<plan>", "blockedBy": [1]}]}. `blockedBy` holds the numbers of earlier tickets in the list, counting from 1. Leave it out when nothing blocks the ticket.
 
 If you cannot plan without an answer from the human, write {"kind": "question", "body": "<the question, and what depends on it>"} instead.

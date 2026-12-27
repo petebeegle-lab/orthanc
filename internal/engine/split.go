@@ -56,7 +56,76 @@ func (e *Engine) splitComment(run *runner.State, r *agentrun.Result) string {
 }
 
 func ticketText(n int, t agentrun.Ticket) string {
-	return fmt.Sprintf("## Ticket %d: %s\n\n%s", n, strings.TrimSpace(t.Title), strings.TrimSpace(t.Body))
+	return fmt.Sprintf("## Ticket %d: %s\n**Blocked by:** %s\n\n%s", n, strings.TrimSpace(t.Title), blockersText(t.BlockedBy), strings.TrimSpace(t.Body))
+}
+
+// blockersText lists tickets for a person to edit. It avoids "#1", which GitHub
+// would link to issue 1.
+func blockersText(by []int) string {
+	if len(by) == 0 {
+		return "nothing"
+	}
+	names := make([]string, len(by))
+	for i, n := range by {
+		names[i] = fmt.Sprintf("ticket %d", n)
+	}
+	return strings.Join(names, ", ")
+}
+
+var (
+	blockedByLine = regexp.MustCompile(`(?i)^(?:\*\*)?blocked by(?:\*\*)?:(?:\*\*)?(.*)$`)
+	blockerName   = regexp.MustCompile(`(?i)^ticket[ \t]+(\d+)$`)
+)
+
+// readBlockers takes the "Blocked by" line off the text below a ticket's heading.
+// Only the line directly below the heading is one, so that a ticket's own text can
+// say "Blocked by:" too. Without the line, nothing blocks the ticket: proposals
+// from before there were blockers don't have it.
+func readBlockers(text string) (by []int, body string, err error) {
+	first, rest, _ := strings.Cut(text, "\n")
+	m := blockedByLine.FindStringSubmatch(strings.TrimSpace(first))
+	if m == nil {
+		return nil, text, nil
+	}
+	list := strings.TrimSpace(m[1])
+	if list == "" || strings.EqualFold(list, "nothing") {
+		return nil, rest, nil
+	}
+	for name := range strings.SplitSeq(list, ",") {
+		m := blockerName.FindStringSubmatch(strings.TrimSpace(name))
+		if m == nil {
+			return nil, "", errBlockersLine
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			return nil, "", errBlockersLine
+		}
+		by = append(by, n)
+	}
+	return agentrun.SortBlockers(by), rest, nil
+}
+
+var errBlockersLine = errors.New("has a `Blocked by:` line that doesn't read like `ticket 1, ticket 2`, or `nothing`")
+
+// checkBlockers names every ticket with a blocker that isn't an earlier ticket of
+// the split. A person who deletes a ticket may have to change several others.
+func checkBlockers(tickets []proposed) error {
+	var problems []string
+	for _, t := range tickets {
+		if err := agentrun.ValidateBlockers(t.N, t.BlockedBy); err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		for _, b := range t.BlockedBy {
+			if !slices.ContainsFunc(tickets, func(o proposed) bool { return o.N == b }) {
+				problems = append(problems, fmt.Sprintf("ticket %d is blocked by ticket %d, which is no longer in the split", t.N, b))
+			}
+		}
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return errors.New(strings.Join(problems, "; "))
 }
 
 // splitText renders a proposal for reading alone: the reason, then each ticket.
@@ -139,7 +208,11 @@ func readSplit(body string, m planMarker) (reason string, tickets []proposed, er
 		if h == nil {
 			return "", nil, fmt.Errorf("ticket %d doesn't start with a heading like `## Ticket %d: its title`", tm.N, tm.N)
 		}
-		t := proposed{N: tm.N, Ticket: agentrun.Ticket{Title: showMarkers(strings.TrimSpace(h[2])), Body: showMarkers(strings.TrimSpace(rest))}}
+		by, rest, err := readBlockers(rest)
+		if err != nil {
+			return "", nil, fmt.Errorf("ticket %d %w", tm.N, err)
+		}
+		t := proposed{N: tm.N, Ticket: agentrun.Ticket{Title: showMarkers(strings.TrimSpace(h[2])), Body: showMarkers(strings.TrimSpace(rest)), BlockedBy: by}}
 		if err := t.Validate(); err != nil {
 			return "", nil, fmt.Errorf("ticket %d can't be used: %w", tm.N, err)
 		}
@@ -164,6 +237,9 @@ func readSplit(body string, m planMarker) (reason string, tickets []proposed, er
 	case n > agentrun.MaxTickets:
 		return "", nil, fmt.Errorf("it has %d tickets, over the limit of %d", n, agentrun.MaxTickets)
 	}
+	if err := checkBlockers(tickets); err != nil {
+		return "", nil, err
+	}
 	return showMarkers(reason), tickets, nil
 }
 
@@ -183,10 +259,23 @@ type created struct {
 	Issue  int    `json:"issue"`
 	ID     string `json:"id"`
 	Placed bool   `json:"placed,omitempty"` // its card has been seen to
+	// By is the tickets that block this one, as approved. Once Linked, the links
+	// are a person's to change. Skipped is the blockers GitHub wouldn't link.
+	By      []int `json:"by,omitempty"`
+	Linked  bool  `json:"linked,omitempty"`
+	Skipped []int `json:"skipped,omitempty"`
 }
 
-func (r splitRecord) has(n int) bool {
-	return slices.ContainsFunc(r.Created, func(c created) bool { return c.N == n })
+func (r splitRecord) has(n int) bool { return r.issue(n) != 0 }
+
+// issue returns the issue created for ticket n, or 0.
+func (r splitRecord) issue(n int) int {
+	for _, c := range r.Created {
+		if c.N == n {
+			return c.Issue
+		}
+	}
+	return 0
 }
 
 // records reads the record of every split approved on an issue. A plan can quote a
@@ -240,6 +329,16 @@ type split struct {
 	listed  map[int]bool // the issues in any split's record here
 }
 
+// blockers returns what blocks ticket n in the proposal as it reads now.
+func (s *split) blockers(n int) []int {
+	for _, t := range s.tickets {
+		if t.N == n {
+			return t.BlockedBy
+		}
+	}
+	return nil
+}
+
 func (s *split) state() SplitState {
 	switch {
 	case s == nil:
@@ -278,8 +377,9 @@ func (e *Engine) currentSplit(ctx context.Context, repo string, n int) (*split, 
 }
 
 // createTickets creates the approved tickets that don't exist yet, in order, and
-// records each. It can stop anywhere and be run again: the record says which
-// ticket was being created, and at most that one is missing from it.
+// records each, then adds the links between them. It can stop anywhere and be run
+// again: the record says which ticket was being created, and at most that one is
+// missing from it.
 func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) error {
 	repo, n := c.Issue.Repo, c.Issue.Number
 	s, err := e.currentSplit(ctx, repo, n)
@@ -304,7 +404,7 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 	} else {
 		if rec.Creating != 0 {
 			if sub, ok := e.unrecorded(parent.SubIssues, s); ok {
-				rec.Created = append(rec.Created, created{N: rec.Creating, Issue: sub.Number, ID: sub.ID})
+				rec.Created = append(rec.Created, created{N: rec.Creating, Issue: sub.Number, ID: sub.ID, By: s.blockers(rec.Creating)})
 				rec.Creating = 0
 				if err := e.saveRecord(ctx, repo, rec, len(s.tickets)); err != nil {
 					return err
@@ -331,7 +431,7 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 		if err != nil {
 			return err
 		}
-		rec.Created = append(rec.Created, created{N: t.N, Issue: number, ID: id})
+		rec.Created = append(rec.Created, created{N: t.N, Issue: number, ID: id, By: t.BlockedBy})
 		rec.Creating = 0
 		for _, next := range s.tickets[i+1:] {
 			if !rec.has(next.N) {
@@ -347,8 +447,68 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 		}
 		e.Log.InfoContext(ctx, "created a ticket from a split", "issue", n, "ticket", number)
 	}
-	rec.Creating, rec.Done = 0, true
+	rec.Creating = 0
+	for i := range rec.Created {
+		t := &rec.Created[i]
+		if t.Linked || len(t.By) == 0 {
+			continue
+		}
+		if err := e.link(ctx, repo, rec.splitRecord, t); err != nil {
+			return err
+		}
+		if err := e.saveRecord(ctx, repo, rec, len(s.tickets)); err != nil {
+			return err
+		}
+	}
+	rec.Done = true
 	return e.saveRecord(ctx, repo, rec, len(s.tickets))
+}
+
+// link adds the "blocked by" links that t lacks on GitHub. It skips one that
+// GitHub refuses, or it would hold the card in Building for good.
+func (e *Engine) link(ctx context.Context, repo string, r splitRecord, t *created) error {
+	links, err := e.links(ctx, repo, t.Issue)
+	if err != nil {
+		return err
+	}
+	var skipped []int
+	for _, n := range t.By {
+		blocker := r.issue(n)
+		if blocker == 0 { // an edit part way through removed the ticket
+			skipped = append(skipped, n)
+			continue
+		}
+		if slices.Contains(links, blocker) {
+			continue
+		}
+		err := e.GitHub.AddBlockedBy(ctx, repo, t.Issue, blocker)
+		if err == nil {
+			continue
+		}
+		if !gh.IsRefused(err) {
+			return err
+		}
+		e.Log.WarnContext(ctx, "GitHub refused a link between tickets", "ticket", t.Issue, "blocker", blocker, "err", err)
+		// GitHub also refuses a link that someone has added since.
+		if links, err = e.links(ctx, repo, t.Issue); err != nil {
+			return err
+		}
+		if !slices.Contains(links, blocker) {
+			skipped = append(skipped, n)
+		}
+	}
+	t.Linked, t.Skipped = true, skipped
+	return nil
+}
+
+// links lists what blocks an issue, which is nothing when GitHub refuses to say:
+// the issue may have been deleted.
+func (e *Engine) links(ctx context.Context, repo string, issue int) ([]int, error) {
+	by, err := e.GitHub.BlockedBy(ctx, repo, issue)
+	if gh.IsRefused(err) {
+		return nil, nil
+	}
+	return by, err
 }
 
 // unrecorded finds the issue that a crash kept out of s's record: a sub-issue
@@ -402,7 +562,28 @@ func recordComment(r splitRecord, total int) string {
 	for _, t := range r.Created {
 		fmt.Fprintf(&b, "- #%d\n", t.Issue)
 	}
+	if r.Done {
+		b.WriteString(skippedLinks(r))
+	}
 	return b.String() + "\nDon't delete this comment: it is how orthanc knows not to create them again.\n\n" + marker.MustEncode("split", r)
+}
+
+// skippedLinks lists the links that GitHub refused, or "" when there are none.
+func skippedLinks(r splitRecord) string {
+	var b strings.Builder
+	for _, t := range r.Created {
+		for _, n := range t.Skipped {
+			blocker := fmt.Sprintf("ticket %d, which wasn't created", n)
+			if issue := r.issue(n); issue != 0 {
+				blocker = fmt.Sprintf("#%d", issue)
+			}
+			fmt.Fprintf(&b, "- #%d blocked by %s\n", t.Issue, blocker)
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "\nThese links couldn't be added, so add any you still want by hand:\n\n" + b.String()
 }
 
 // postUnreadable says why a split can't be created as it is, once for each time
