@@ -15,6 +15,7 @@ func TestResultValidate(t *testing.T) {
 	}{
 		"summary":      {agentrun.Result{Kind: agentrun.Summary, Body: "did it"}, true},
 		"plan":         {agentrun.Result{Kind: agentrun.Plan, Body: "1. do"}, true},
+		"refinement":   {agentrun.Result{Kind: "refinement", Body: "Ready to plan"}, true},
 		"question":     {agentrun.Result{Kind: agentrun.Question, Body: "which?"}, true},
 		"unknown kind": {agentrun.Result{Kind: "essay", Body: "x"}, false},
 		"empty body":   {agentrun.Result{Kind: agentrun.Summary, Body: "  "}, false},

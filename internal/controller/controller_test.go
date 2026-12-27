@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,17 @@ func TestCheckRefusesAnIncompleteBoard(t *testing.T) {
 	err := newController(r, &recorder{}, &log).Check(context.Background())
 	if err == nil || !strings.Contains(err.Error(), "Planning") || !strings.Contains(err.Error(), "orthanc setup") {
 		t.Errorf("err = %v, want the missing lanes and a pointer to orthanc setup", err)
+	}
+}
+
+func TestCheckNamesAMissingRefiningLane(t *testing.T) {
+	status := completeStatus()
+	status.Options = slices.DeleteFunc(status.Options, func(o gh.Option) bool { return o.Name == "Refining" })
+	var log bytes.Buffer
+
+	err := newController(&fakeReader{board: gh.Board{ID: "PVT", Status: status}}, &recorder{}, &log).Check(context.Background())
+	if err == nil || !strings.Contains(err.Error(), `"Refining" is missing`) {
+		t.Errorf("err = %v, want it to name Refining", err)
 	}
 }
 

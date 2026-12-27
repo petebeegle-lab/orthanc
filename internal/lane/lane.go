@@ -8,6 +8,7 @@ type Lane string
 // The default pipeline. See docs/decisions.md and issue #1.
 const (
 	Backlog    Lane = "Backlog"
+	Refining   Lane = "Refining"
 	Ready      Lane = "Ready"
 	Planning   Lane = "Planning"
 	PlanReview Lane = "Plan Review"
@@ -24,10 +25,10 @@ const Retro Lane = "Retro"
 
 // Default returns the default pipeline in board order.
 func Default() []Lane {
-	return []Lane{Backlog, Ready, Planning, PlanReview, Building, PRReview, Blocked, Done}
+	return []Lane{Backlog, Refining, Ready, Planning, PlanReview, Building, PRReview, Blocked, Done}
 }
 
 // IsAgent reports whether an agent works cards in this lane.
 func (l Lane) IsAgent() bool {
-	return l == Planning || l == Building
+	return l == Refining || l == Planning || l == Building
 }

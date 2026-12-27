@@ -15,6 +15,7 @@ import (
 
 var laneLook = map[lane.Lane]struct{ color, description string }{
 	lane.Backlog:    {"GRAY", "Not started"},
+	lane.Refining:   {"PURPLE", "An agent is proposing a fuller description"},
 	lane.Ready:      {"BLUE", "Drag here to start: an agent writes a plan"},
 	lane.Planning:   {"PURPLE", "An agent is writing the plan"},
 	lane.PlanReview: {"YELLOW", "Review the plan; drag to Building to approve"},

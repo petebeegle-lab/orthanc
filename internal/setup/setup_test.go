@@ -81,12 +81,12 @@ func TestRunCreatesABoardWithExactlyTheLanes(t *testing.T) {
 		t.Errorf("result = %+v, want a created board numbered 1", res)
 	}
 	got := optionNames(f.boards[1].Status.Options)
-	want := []string{"Backlog", "Ready", "Planning", "Plan Review", "Building", "PR Review", "Blocked", "Done"}
+	want := []string{"Backlog", "Refining", "Ready", "Planning", "Plan Review", "Building", "PR Review", "Blocked", "Done"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Errorf("options = %v, want %v (GitHub's Todo and In Progress dropped)", got, want)
 	}
-	if f.boards[1].Status.Options[7].ID != "d" {
-		t.Errorf("Done kept ID %q, want the existing option's ID", f.boards[1].Status.Options[7].ID)
+	if f.boards[1].Status.Options[8].ID != "d" {
+		t.Errorf("Done kept ID %q, want the existing option's ID", f.boards[1].Status.Options[8].ID)
 	}
 	for _, w := range f.writes {
 		if strings.HasPrefix(w, "label") {
@@ -126,14 +126,42 @@ func TestRunOnAnExistingBoardKeepsExtraOptions(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	opts := f.boards[5].Status.Options
-	if got := optionNames(opts); got[len(got)-1] != "Someday" || len(got) != 9 {
-		t.Errorf("options = %v, want the eight lanes then Someday", got)
+	if got := optionNames(opts); got[len(got)-1] != "Someday" || len(got) != 10 {
+		t.Errorf("options = %v, want the nine lanes then Someday", got)
 	}
-	if opts[1].ID != "r" || opts[1].Color != "RED" || opts[1].Description != "mine" {
-		t.Errorf("Ready = %+v, want the existing option untouched", opts[1])
+	if opts[2].ID != "r" || opts[2].Color != "RED" || opts[2].Description != "mine" {
+		t.Errorf("Ready = %+v, want the existing option untouched", opts[2])
 	}
 	if len(res.Extras) != 1 || res.Extras[0] != "Someday" {
 		t.Errorf("extras = %v", res.Extras)
+	}
+}
+
+// A board made before Refining existed gains it, and every option on it keeps
+// its ID, so no card loses its lane.
+func TestRunAddsRefiningToAnExistingBoard(t *testing.T) {
+	f := newFakeGitHub()
+	var old []gh.Option
+	for _, name := range []string{"Backlog", "Ready", "Planning", "Plan Review", "Building", "PR Review", "Blocked", "Done"} {
+		old = append(old, gh.Option{ID: "id-" + name, Name: name, Color: "PINK"})
+	}
+	f.boards[5] = &gh.Board{ID: "PVT", Status: gh.StatusField{ID: "F", Options: old}}
+
+	res, err := setup.Run(context.Background(), f, "petebeegle-lab", "orthanc", 5)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(res.AddedLanes) != 1 || res.AddedLanes[0] != "Refining" {
+		t.Errorf("added %v, want only Refining", res.AddedLanes)
+	}
+	opts := f.boards[5].Status.Options
+	if len(opts) != 9 || opts[1].Name != "Refining" || opts[1].Color == "" || opts[1].Description == "" {
+		t.Fatalf("options = %+v, want Refining second, with a color and description", opts)
+	}
+	for _, o := range append(opts[:1:1], opts[2:]...) {
+		if o.ID != "id-"+o.Name || o.Color != "PINK" {
+			t.Errorf("%s = %+v, want it untouched", o.Name, o)
+		}
 	}
 }
 
