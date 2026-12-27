@@ -8,9 +8,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 )
@@ -19,7 +21,8 @@ import (
 // run's ConfigMap for the issue and the diff.
 const MaxBytes = 256 << 10
 
-// ErrOverBudget means the files to deliver are larger than MaxBytes.
+// ErrOverBudget means the files that must be delivered are larger than
+// MaxBytes. Retro pages never cause it: they are left out instead.
 var ErrOverBudget = errors.New("the lab context is over its size budget")
 
 // Source reads a repo from GitHub, always at a commit of its default branch.
@@ -45,6 +48,9 @@ type Loaded struct {
 	SHA   string
 	Files []File // sorted by Path
 	Bytes int
+	// LeftOut are the retro pages that didn't fit, as paths in the context
+	// repo, newest first.
+	LeftOut []string
 }
 
 // Loader reads and caches the context repo. The cache holds only what one
@@ -89,15 +95,11 @@ func (l *Loader) Load(ctx context.Context, target string) (Loaded, error) {
 		l.sha, l.tree, l.content = sha, tree, map[string][]byte{}
 	}
 	_, name, _ := strings.Cut(target, "/")
-	picked := selectFiles(l.tree, name)
-	var total int64
-	for _, p := range picked {
-		total += p.size
+	picked, leftOut, err := fit(selectFiles(l.tree, name))
+	if err != nil {
+		return Loaded{}, err
 	}
-	if total > MaxBytes {
-		return Loaded{}, fmt.Errorf("%w: %d bytes selected, the budget is %d", ErrOverBudget, total, MaxBytes)
-	}
-	out := Loaded{SHA: sha}
+	out := Loaded{SHA: sha, LeftOut: leftOut}
 	for _, p := range picked {
 		data, ok := l.content[p.src]
 		if !ok {
@@ -124,6 +126,54 @@ type pick struct {
 	src, dest   string
 	size        int64
 	exec, skill bool
+	retro       bool // under the target repo's retros/, so it may be left out
+}
+
+// date is the YYYY-MM-DD that starts the file's name, or "" without a valid
+// one, which sorts before every date.
+func (p pick) date() string {
+	name := path.Base(p.src)
+	if len(name) < len(time.DateOnly) {
+		return ""
+	}
+	day := name[:len(time.DateOnly)]
+	if _, err := time.Parse(time.DateOnly, day); err != nil {
+		return ""
+	}
+	return day
+}
+
+// fit applies the budget to picked. Every file must fit except the retro
+// pages, which take what room is left, newest first: a page that doesn't fit is
+// skipped, so a huge one can't push out the rest. It returns the files to
+// deliver, sorted by dest, and the source paths of the pages left out.
+func fit(picked []pick) (keep []pick, leftOut []string, err error) {
+	var retros []pick
+	var total int64
+	for _, p := range picked {
+		if p.retro {
+			retros = append(retros, p)
+			continue
+		}
+		total += p.size
+		keep = append(keep, p)
+	}
+	if total > MaxBytes {
+		return nil, nil, fmt.Errorf("%w: %d bytes must be delivered, the budget is %d", ErrOverBudget, total, MaxBytes)
+	}
+	slices.SortFunc(retros, func(a, b pick) int {
+		return cmp.Or(cmp.Compare(b.date(), a.date()), cmp.Compare(a.src, b.src))
+	})
+	for _, p := range retros {
+		if total+p.size > MaxBytes {
+			leftOut = append(leftOut, p.src)
+			continue
+		}
+		total += p.size
+		keep = append(keep, p)
+	}
+	slices.SortFunc(keep, func(a, b pick) int { return cmp.Compare(a.dest, b.dest) })
+	return keep, leftOut, nil
 }
 
 // selectFiles chooses what a run on the repo called name is given: the root
@@ -142,6 +192,7 @@ func selectFiles(tree []gh.TreeEntry, name string) []pick {
 			p.dest = "lab/" + e.Path
 		case nested && name != "" && strings.EqualFold(first, name):
 			p.dest = "lab/" + name + "/" + rest
+			p.retro = strings.HasPrefix(rest, "retros/")
 		case nested && first == "skills":
 			p.dest, p.skill = e.Path, true
 		default:
@@ -149,6 +200,5 @@ func selectFiles(tree []gh.TreeEntry, name string) []pick {
 		}
 		out = append(out, p)
 	}
-	slices.SortFunc(out, func(a, b pick) int { return cmp.Compare(a.dest, b.dest) })
 	return out
 }

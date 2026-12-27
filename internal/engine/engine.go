@@ -376,6 +376,7 @@ type promptData struct {
 	Number                          int
 	HasPlan, HasLab, HasPR          bool
 	HasQuestion, HasRefinement      bool
+	RetrosLeftOut                   bool
 	Base                            string
 	RepoName                        string
 }
@@ -430,6 +431,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	var prompt bytes.Buffer
 	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, Base: base}
 	labLoaded := labOf(ctx, repo).loaded
+	data.RetrosLeftOut = len(labLoaded.LeftOut) > 0
 	var lab []runner.LabFile
 	for _, f := range labLoaded.Files {
 		lab = append(lab, runner.LabFile{Path: f.Path, Data: f.Data, Exec: f.Exec, Skill: f.Skill})
@@ -1048,8 +1050,9 @@ type labState struct {
 
 // loadLabs reads the lab context once per poll for each repo on the board, so
 // every launch shares one commit's files. A failure holds back launches in the
-// repo (see configBlocks). It is logged once per error: the log carries the
-// repo, commit and counts, never a file's content.
+// repo (see configBlocks), and is logged once per error. Retro pages left out
+// don't, and are logged once per commit. The log carries the repo, commit,
+// counts and paths, never a file's content.
 func (e *Engine) loadLabs(ctx context.Context, views []controller.View) map[string]labState {
 	out := map[string]labState{}
 	if e.Lab == nil {
@@ -1065,6 +1068,9 @@ func (e *Engine) loadLabs(ctx context.Context, views []controller.View) map[stri
 		out[k] = labState{loaded: l, err: err}
 		if err != nil && e.firstTime(k, "lab", err.Error()) {
 			e.Log.ErrorContext(ctx, "read the lab context; no new runs start in this repo until it can be read", "repo", repo, "err", err)
+		}
+		if err == nil && len(l.LeftOut) > 0 && e.firstTime(k, "lab-left-out", l.SHA) {
+			e.Log.WarnContext(ctx, "retro pages left out of the lab context to fit its size budget", "repo", repo, "sha", l.SHA, "count", len(l.LeftOut), "files", l.LeftOut)
 		}
 	}
 	return out
