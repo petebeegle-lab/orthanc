@@ -182,6 +182,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 			Self:        bot.Login,
 			Log:         log,
 			LogsURL:     cfg.LogsURL,
+			LiveURL:     cfg.LiveURL,
 			Namespace:   cfg.Agent.Namespace,
 			Metrics:     recorder,
 			Repos:       repoconfig.NewLoader(c),

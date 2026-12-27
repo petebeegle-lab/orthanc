@@ -2,6 +2,7 @@ package engine_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,10 +46,18 @@ func (w *world) lastID() string {
 	return ""
 }
 
-// lastComment is the newest comment on the issue.
+// lastComment is the newest comment on the issue that doesn't just say a run
+// started.
 func (w *world) lastComment() *gh.Comment {
+	w.t.Helper()
 	cs := w.gh.comments[7]
-	return &cs[len(cs)-1]
+	for i := range slices.Backward(cs) {
+		if !isLaunch(cs[i]) {
+			return &cs[i]
+		}
+	}
+	w.t.Fatal("no comment")
+	return nil
 }
 
 func noQuestion(t *testing.T, r runner.Run) {
@@ -174,7 +183,7 @@ func TestAQuestionThatQuotesMarkersComesBackWhole(t *testing.T) {
 	w.end(r, agentrun.Question, text, lane.Planning)
 	w.gh.moveErr = nil
 	w.poll()
-	if n := len(w.gh.comments[7]); n != 1 {
+	if n := len(w.gh.others(7)); n != 1 {
 		t.Fatalf("the question was posted %d times", n)
 	}
 

@@ -51,7 +51,8 @@ against its time limit. A `preferred` rule falls back to the other nodes.
 | `pollInterval` | `45s` | How often to read the boards. Not below `15s`. |
 | `maxConcurrentRuns` | `2` | The most agent Jobs active at once, across every board. |
 | `usageLimitBackoff` | `30m` | How long a usage-limited run waits when Claude gave no reset time. |
-| `logsURL` | empty | A template for the logs link put in every comment and pull request body. See [Configuration](configuration.md). |
+| `logsURL` | empty | A template for the logs link in pull request bodies and in every comment written once a run has stopped. See [Configuration](configuration.md#logsurl). |
+| `liveURL` | empty | A template for the link in the comment written when a run starts, for following its logs while it works. See [Configuration](configuration.md#liveurl). |
 | `labContext` | empty | The `owner/name` of the lab's shared context repository. Every run is given a read-only copy of its files. Empty turns this off. See [Configuration](configuration.md). |
 | `retro` | off | `retro.enabled` runs a [retro](lanes.md#the-retro) on each finished card, and keeps runs' transcripts for it. It needs `labContext`. See [The retro](#the-retro). |
 | `logLevel` | `info` | The controller's log level: `debug`, `info`, `warn` or `error`. |

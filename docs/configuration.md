@@ -20,7 +20,8 @@ hand. An unknown key is an error, so a misspelt key fails at start.
 | `allowlist` | none (required) | GitHub users whose words and card moves orthanc acts on. At least one. |
 | `boards` | none (required) | The boards to watch. See below. |
 | `agent` | none (required) | How agent Jobs run. See below. |
-| `logsURL` | empty | A template for the link to a run's logs in failure comments. See below. |
+| `logsURL` | empty | A template for the link to a run's logs in pull requests and in the comments written once a run has stopped. See below. |
+| `liveURL` | empty | A template for the link to a run's logs in the comment written when it starts. See below. |
 | `labContext` | empty | A repository, as `owner/name`, whose files every run is given. Empty turns it off. See below. |
 | `retro` | off | A run that looks back over each finished card's runs. See below. |
 
@@ -89,7 +90,8 @@ new ones. A retro already running is still finished.
 
 ## `logsURL`
 
-An optional link template for failure comments. It must start with `http://` or
+An optional template for the link to a run's logs in pull request bodies and in
+every comment written once a run has stopped. It must start with `http://` or
 `https://` and contain `{job}`. Three tokens are filled in:
 
 - `{job}`: the Job's name.
@@ -99,3 +101,23 @@ An optional link template for failure comments. It must start with `http://` or
 Store the template already URL-encoded, apart from those tokens. orthanc
 replaces exactly them and encodes nothing. With no `logsURL`, comments name the
 Job and its namespace instead.
+
+## `liveURL`
+
+An optional template for the link in the [comment written when a run
+starts](lanes.md#when-a-run-starts), for following its logs while it works. The
+rules are those of `logsURL`, but only two tokens are filled in:
+
+- `{job}` (required): the Job's name.
+- `{from}`: the launch time minus a minute, in epoch milliseconds.
+
+`{to}` is refused, because the run hasn't ended. Write the end time in the
+template instead. In Grafana, `now` keeps up with the run, so a Grafana `liveURL`
+can be your `logsURL` with `now` in place of `{to}`.
+
+With no `liveURL`, the comment names the Job and its namespace, even if `logsURL`
+is set. The link may show nothing until the run's pod has started and its first
+logs have been collected.
+
+With Helm, upgrade to a chart that has `liveURL` before you set it. An older one
+rejects the value.

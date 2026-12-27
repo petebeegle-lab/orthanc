@@ -38,6 +38,9 @@ type Config struct {
 	// LogsURL is an optional template for a link to a run's logs, with the
 	// tokens {job}, {from} and {to}. It is stored already URL-encoded.
 	LogsURL string
+	// LiveURL is LogsURL's counterpart for a run that is still working. It has
+	// the tokens {job} and {from}, and its own end time, such as "now".
+	LiveURL string
 	// LabContext is the owner/name of the repo whose files every run is given;
 	// empty turns it off.
 	LabContext string
@@ -93,6 +96,7 @@ type file struct {
 	Boards            []Board   `json:"boards"`
 	Agent             agentFile `json:"agent"`
 	LogsURL           string    `json:"logsURL"`
+	LiveURL           string    `json:"liveURL"`
 	LabContext        string    `json:"labContext"`
 	Retro             retroFile `json:"retro"`
 }
@@ -130,6 +134,7 @@ func Parse(r io.Reader) (Config, error) {
 		Allowlist:         f.Allowlist,
 		Boards:            f.Boards,
 		LogsURL:           f.LogsURL,
+		LiveURL:           f.LiveURL,
 		LabContext:        f.LabContext,
 		Retro:             Retro(f.Retro),
 	}
@@ -191,13 +196,9 @@ func Parse(r io.Reader) (Config, error) {
 			}
 		}
 	}
-	if u := f.LogsURL; u != "" {
-		switch {
-		case !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://"):
-			errs = append(errs, errors.New("logsURL must start with http:// or https://"))
-		case !strings.Contains(u, "{job}"):
-			errs = append(errs, errors.New("logsURL must contain {job}"))
-		}
+	errs = append(errs, checkLink("logsURL", f.LogsURL), checkLink("liveURL", f.LiveURL))
+	if strings.Contains(f.LiveURL, "{to}") {
+		errs = append(errs, errors.New(`liveURL must not contain {to}: write its end time in the template, such as "now"`))
 	}
 	if v := f.LabContext; v != "" {
 		owner, name, ok := strings.Cut(v, "/")
@@ -215,6 +216,19 @@ func Parse(r io.Reader) (Config, error) {
 		return Config{}, err
 	}
 	return c, nil
+}
+
+// checkLink checks the template for a link to a run's logs, when it is set.
+func checkLink(key, u string) error {
+	switch {
+	case u == "":
+		return nil
+	case !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://"):
+		return fmt.Errorf("%s must start with http:// or https://", key)
+	case !strings.Contains(u, "{job}"):
+		return fmt.Errorf("%s must contain {job}", key)
+	}
+	return nil
 }
 
 // parseAgent validates the agent settings. CPU and memory default to 2 CPUs

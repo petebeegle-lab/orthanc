@@ -117,7 +117,10 @@ type Engine struct {
 	Timeouts map[lane.Lane]time.Duration
 	// LogsURL is a template for a link to a run's logs; see logsLink.
 	LogsURL string
-	// Namespace is where Jobs run; it names the logs when LogsURL is unset.
+	// LiveURL is a template for a link that follows a run's logs while it works;
+	// see liveLink.
+	LiveURL string
+	// Namespace is where Jobs run; it names the logs when a link has no template.
 	Namespace string
 	// Metrics receives run telemetry; nil means none.
 	Metrics Metrics
@@ -480,7 +483,20 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if e.Metrics != nil && prior == nil && c.LastMove != nil {
 		e.Metrics.Queued(l, e.now().Sub(c.LastMove.At))
 	}
+	// The run is going, so a comment that fails must not fail the launch: the
+	// poll would count a free slot too many. It isn't tried again.
+	if err := e.postLaunch(ctx, &r); err != nil {
+		e.Log.ErrorContext(ctx, "comment that the run started; it gets no live link", "issue", n, "run", r.ID, "err", err)
+	}
 	return nil
+}
+
+// postLaunch says on the issue that r has just started, and where to watch it.
+func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
+	now := e.now()
+	return e.postOnce(ctx, r.Repo, r.Issue, "launch", r.ID, fmt.Sprintf(
+		"The %s run `%s` started. Its time limit is %s, so it ends by %s.\n\n%s",
+		strings.ToLower(string(r.Lane)), r.ID, formatDuration(r.Deadline), now.Add(r.Deadline).UTC().Format(time.RFC3339), e.liveLink(r, now)))
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
@@ -635,26 +651,26 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostRefinement:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
 			markRefinement(run, body), refinementFooter, e.logsLink(run)))
 	case PostQuestion:
 		body, err := e.markQuestion(ctx, repo, n, run.Lane, body)
 		if err != nil {
 			return err
 		}
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"**The %s run has a question** and stopped until it's answered:\n\n%s\n\nAnswer in a comment, then drag the card back to **%s**.\n\n%s",
 			strings.ToLower(string(run.Lane)), body, run.Lane, e.logsLink(run)))
 	case PostNoChanges:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", escapeMarkers(body), e.logsLink(run)))
 	case PostRetry:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\nRetrying once. %s",
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run)),
 			marker.MustEncode("retry", retryMarker{Run: run.ID, Lane: run.Lane}))
 	case PostFailure:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\n%s\n\nDrag the card back to **%s** to try again.",
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run), run.Lane))
 	case PostTimeout:
@@ -665,7 +681,7 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		case lane.Building:
 			smaller = "comment with what to leave out and drag it to **Planning** for a smaller plan. To run it again as it is, drag it back to **Building**."
 		}
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run timed out after %s. It isn't retried, because another run would get the same time limit.%s\n\nThe card is probably too big for one run. Split it into smaller cards, or %s\n\n%s",
 			strings.ToLower(string(run.Lane)), e.timeLimit(run), prefixed("\n\n", savedWork(c, run)), smaller, e.logsLink(run)))
 	case PostLate:
@@ -681,14 +697,14 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		case run.Outcome.Result.Kind == agentrun.Refinement:
 			what = markRefinement(run, body)
 		}
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
 			strings.ToLower(string(run.Lane)), c.Lane, what, e.logsLink(run)))
 	case PostHeld:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"Hit the Claude usage limit. The run is on hold and will retry at %s.\n\n%s", e.retryAt(run.Outcome).UTC().Format(time.RFC3339), e.logsLink(run)))
 	case PostCancelled:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"Stopped the %s run: the card moved to **%s**.\n\n%s", strings.ToLower(string(run.Lane)), c.Lane, e.logsLink(run)))
 	}
 	return fmt.Errorf("unknown post kind %d", kind)
@@ -758,19 +774,22 @@ type runMarker struct {
 	ID string `json:"id"`
 }
 
-// postOnce comments on issue or PR n unless orthanc already posted for this run.
-func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body string, extra ...string) error {
+// postOnce comments on issue or PR n unless orthanc already posted a comment of
+// this kind for this run. The kind is that of the marker it leaves: "launch" for
+// the comment when a run starts, "run" for the one when it ends. Each has its
+// own, or the first would stop the second.
+func (e *Engine) postOnce(ctx context.Context, repo string, n int, kind, runID, body string, extra ...string) error {
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {
 		return err
 	}
 	for _, c := range comments {
 		var m runMarker
-		if ok, _ := marker.Decode(c.Body, "run", &m); ok && m.ID == runID && e.isSelf(c.Author) {
+		if ok, _ := marker.Decode(c.Body, kind, &m); ok && m.ID == runID && e.isSelf(c.Author) {
 			return nil
 		}
 	}
-	_, err = e.GitHub.CreateComment(ctx, repo, n, strings.Join(append([]string{body, marker.MustEncode("run", runMarker{ID: runID})}, extra...), "\n\n"))
+	_, err = e.GitHub.CreateComment(ctx, repo, n, strings.Join(append([]string{body, marker.MustEncode(kind, runMarker{ID: runID})}, extra...), "\n\n"))
 	return err
 }
 
@@ -808,7 +827,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		if !run.Outcome.Pushed {
 			lead = "The building run made no new commits, so this pull request is unchanged. It said:"
 		}
-		return e.postOnce(ctx, repo, pr.Number, run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
+		return e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
 	}
 	if !run.Outcome.Pushed {
 		// It was open when the lane was decided. The next poll decides again.
@@ -887,16 +906,38 @@ func formatDuration(d time.Duration) string {
 // stored already URL-encoded, so the values (a DNS-safe name and epoch
 // milliseconds) need no escaping and no other brace is touched.
 func (e *Engine) logsLink(run *runner.State) string {
-	job := runner.JobName(run.Issue, run.ID)
 	if e.LogsURL == "" {
-		return fmt.Sprintf("Logs: Job `%s` in namespace `%s`.", job, e.Namespace)
+		return e.logsByName(run.Issue, run.ID)
 	}
 	url := strings.NewReplacer(
-		"{job}", job,
-		"{from}", strconv.FormatInt(run.Created.Add(-time.Minute).UnixMilli(), 10),
+		"{job}", runner.JobName(run.Issue, run.ID),
+		"{from}", logsFrom(run.Created),
 		"{to}", strconv.FormatInt(e.now().UnixMilli(), 10),
 	).Replace(e.LogsURL)
 	return "[Logs](" + url + ")"
+}
+
+// liveLink says where to follow the logs of a run launched at the given time.
+// It fills the LiveURL's {job} and {from} the way logsLink does; the template
+// has its own end time. It doesn't fall back to LogsURL, whose range would end
+// at the launch.
+func (e *Engine) liveLink(r *runner.Run, launched time.Time) string {
+	if e.LiveURL == "" {
+		return e.logsByName(r.Issue, r.ID)
+	}
+	url := strings.NewReplacer("{job}", runner.JobName(r.Issue, r.ID), "{from}", logsFrom(launched)).Replace(e.LiveURL)
+	return "[Live logs](" + url + ")"
+}
+
+// logsByName names a run's Job, for when no link template is set.
+func (e *Engine) logsByName(issue int, id string) string {
+	return fmt.Sprintf("Logs: Job `%s` in namespace `%s`.", runner.JobName(issue, id), e.Namespace)
+}
+
+// logsFrom is where a link's time range starts, in epoch milliseconds: a minute
+// before the run did.
+func logsFrom(start time.Time) string {
+	return strconv.FormatInt(start.Add(-time.Minute).UnixMilli(), 10)
 }
 
 // recordFinished reports a run whose Job has just been deleted. It is called

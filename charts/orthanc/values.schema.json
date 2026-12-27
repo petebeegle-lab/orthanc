@@ -6,6 +6,7 @@
   "properties": {
     "image": { "$ref": "#/definitions/image" },
     "logsURL": { "type": "string" },
+    "liveURL": { "type": "string" },
     "labContext": { "type": "string", "pattern": "^([^/ ]+/[^/ ]+)?$" },
     "retro": {
       "type": "object",

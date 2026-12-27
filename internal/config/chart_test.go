@@ -175,14 +175,15 @@ func TestTheChartPassesTheAgentAffinityThrough(t *testing.T) {
 	}
 }
 
-// TestTheChartPassesLogsURLThroughUnchanged guards the encoding rule: the
+// TestTheChartPassesLogLinksThroughUnchanged guards the encoding rule: a link
 // template is stored already URL-encoded, so Helm must not re-escape its '%'
 // or '{'.
-func TestTheChartPassesLogsURLThroughUnchanged(t *testing.T) {
+func TestTheChartPassesLogLinksThroughUnchanged(t *testing.T) {
 	requireHelm(t)
 	const tmpl = "https://grafana.example.com/explore?schemaVersion=1&panes=%7B%22expr%22:%22%7Bnamespace=%5C%22orthanc%5C%22,%20pod=~%5C%22{job}-.*%5C%22%7D%22,%22from%22:%22{from}%22,%22to%22:%22{to}%22%7D"
+	live := strings.Replace(tmpl, "{to}", "now", 1)
 	vals := filepath.Join(t.TempDir(), "values.yaml")
-	if err := os.WriteFile(vals, []byte("logsURL: '"+tmpl+"'\n"), 0o600); err != nil {
+	if err := os.WriteFile(vals, []byte("logsURL: '"+tmpl+"'\nliveURL: '"+live+"'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command("helm", "template", "orthanc", "../../charts/orthanc",
@@ -203,6 +204,9 @@ func TestTheChartPassesLogsURLThroughUnchanged(t *testing.T) {
 	}
 	if c.LogsURL != tmpl {
 		t.Errorf("LogsURL = %q, want it unchanged", c.LogsURL)
+	}
+	if c.LiveURL != live {
+		t.Errorf("LiveURL = %q, want it unchanged", c.LiveURL)
 	}
 }
 

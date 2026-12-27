@@ -37,8 +37,8 @@ func TestACardIsRefinedAndGoesBackToBacklog(t *testing.T) {
 	w.gh.moveErr = nil
 	w.poll()
 
-	if w.card.Lane != string(lane.Backlog) || len(w.gh.comments[7]) != 1 {
-		t.Fatalf("lane %q, %d comments; want Backlog and the proposal once", w.card.Lane, len(w.gh.comments[7]))
+	if w.card.Lane != string(lane.Backlog) || len(w.gh.others(7)) != 1 {
+		t.Fatalf("lane %q, %d comments; want Backlog and the proposal once", w.card.Lane, len(w.gh.others(7)))
 	}
 	wantAll(t, w.lastComment().Body, "**Verdict: ready to plan**", "drag the card to **Ready**", "drag the card back to **Refining**", "Logs")
 	w.poll()
