@@ -1,5 +1,35 @@
 # Changelog
 
+## [0.6.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.5.0...orthanc-v0.6.0) (2026-12-27)
+
+
+### Features
+
+* add the Refining lane, the refinement result and the reads it needs ([ac30590](https://github.com/petebeegle-lab/orthanc/commit/ac305904845d688588978ab6f30e6c16df5e7daa))
+* create sub-issues and board cards through the GitHub client ([690495c](https://github.com/petebeegle-lab/orthanc/commit/690495ca8024c152e11d90fcad31680641ac3c0f))
+* create the tickets of a split once a person approves it ([c1971e4](https://github.com/petebeegle-lab/orthanc/commit/c1971e474eea351b07a1448e22cc53e665449a12))
+* give a refining run the last proposal and the old plan ([23f7bd7](https://github.com/petebeegle-lab/orthanc/commit/23f7bd796edd400232ee0721ba5fa638c7242729))
+* give a refining run the other open issues and the open milestones ([9d1bacb](https://github.com/petebeegle-lab/orthanc/commit/9d1bacb0434144985dca3d239c4d15ce89a66e94))
+* give Planning the tickets an earlier split created ([8087fed](https://github.com/petebeegle-lab/orthanc/commit/8087fed1cda8a77bf9ae2b96ca23b4a060d4cc37))
+* let a repo set each agent lane's effort, and Refining's settings ([5704123](https://github.com/petebeegle-lab/orthanc/commit/57041233fcdea67a5d03ae21c4af852519d1274b))
+* let a run return a list of tickets ([3960123](https://github.com/petebeegle-lab/orthanc/commit/3960123751c3b516cbc305f947796e64108df67a))
+* let a split's ticket name the tickets that block it ([d6b1b2a](https://github.com/petebeegle-lab/orthanc/commit/d6b1b2a57a257fb057f89a45aa76cbb034090a14))
+* link a split's tickets with "blocked by" ([552d755](https://github.com/petebeegle-lab/orthanc/commit/552d7556912bcb13c57042f37255c3c9a5604275)), refs [#140](https://github.com/petebeegle-lab/orthanc/issues/140)
+* post a link to a run's live logs when it launches ([512f9e9](https://github.com/petebeegle-lab/orthanc/commit/512f9e982fd82c11f311b5d27d87485414d09aac)), refs [#111](https://github.com/petebeegle-lab/orthanc/issues/111)
+* post a refining run's proposal and return the card to Backlog ([9aa9ea8](https://github.com/petebeegle-lab/orthanc/commit/9aa9ea809687532c897aad357fc6d02a00a09503))
+* read a mistyped "Blocked by" line, and allow a split of one ticket ([5f9a356](https://github.com/petebeegle-lab/orthanc/commit/5f9a3560bc20066afef93a7fce6c0b2c10d21abd))
+* read one issue, and tell when it is gone ([92a6563](https://github.com/petebeegle-lab/orthanc/commit/92a65632fcfe3453c527ef4015f14530cdb3e9e5))
+* report active runs and log how each run finished ([29212dc](https://github.com/petebeegle-lab/orthanc/commit/29212dc4303fe3c3d686703988a0bdd6abb6564f))
+* ship a Grafana dashboard to watch runs live ([a4a0303](https://github.com/petebeegle-lab/orthanc/commit/a4a0303c779226d4c12247830d9e001d5c759ef0))
+* tell Planning when and how to split a big issue ([9d23e81](https://github.com/petebeegle-lab/orthanc/commit/9d23e81a14ab71b56bece6852c7491d20a815117))
+
+
+### Bug Fixes
+
+* don't show a successful run's result as an error ([20607bb](https://github.com/petebeegle-lab/orthanc/commit/20607bba7c572aec930cff0e7d8f21e0cea0abd9))
+* give runs the whole plan when it contains a --- line ([8d07abf](https://github.com/petebeegle-lab/orthanc/commit/8d07abf88e3696208bfdc02504cdcbcfa280807f))
+* keep runs starting however many retros a repository has ([cf88e95](https://github.com/petebeegle-lab/orthanc/commit/cf88e95ca8805bc5cf0f2865e2f9a4cb45d48b7c))
+
 ## [0.5.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.4.0...orthanc-v0.5.0) (2026-12-26)
 
 
