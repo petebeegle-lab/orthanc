@@ -66,6 +66,7 @@ type GitHub interface {
 	CreatePR(ctx context.Context, repo string, p gh.NewPR) (gh.PR, error)
 	OpenIssues(ctx context.Context, repo string) ([]gh.Issue, error)
 	OpenMilestones(ctx context.Context, repo string) ([]gh.Milestone, error)
+	Issue(ctx context.Context, repo string, number int) (gh.Issue, error)
 	ParentIssue(ctx context.Context, repo string, number int) (gh.Parent, error)
 	CreateSubIssue(ctx context.Context, p gh.Parent, title, body string) (id string, number int, err error)
 	AddCard(ctx context.Context, projectID, issueID string) (itemID, lane string, err error)
@@ -428,6 +429,7 @@ type promptData struct {
 	Number                          int
 	HasPlan, HasLab, HasPR          bool
 	HasQuestion, HasRefinement      bool
+	HasTickets                      bool
 	RetrosLeftOut                   bool
 	Base                            string
 	RepoName                        string
@@ -473,6 +475,14 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		}
 		files["milestones.md"] = e.milestonesContext(milestones)
 	}
+	var tickets []existing
+	if l == lane.Planning {
+		// Without them the run could propose the same work again, so a failed read
+		// stops the launch, and the next poll tries again.
+		if tickets, err = e.existingTickets(ctx, repo, n, comments); err != nil {
+			return fmt.Errorf("read the tickets of earlier splits: %w", err)
+		}
+	}
 	branch := BranchName(n, c.Issue.Title)
 	var pr *gh.PR
 	if l == lane.Building {
@@ -487,7 +497,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
-	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, Base: base}
+	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, Base: base}
 	labLoaded := labOf(ctx, repo).loaded
 	data.RetrosLeftOut = len(labLoaded.LeftOut) > 0
 	var lab []runner.LabFile
@@ -514,9 +524,12 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		prompt.Reset()
 		prompt.WriteString(trimmed + "\n\n## Repository instructions\n\n" + text)
 	}
-	// The files that can be cut to fit come last. No run has both.
+	// The files that can be cut to fit come last. No run has more than one.
 	if l == lane.Refining {
 		files["issues.md"] = e.issuesContext(others, n, contextRoom(prompt.String(), files, lab))
+	}
+	if len(tickets) > 0 {
+		files["tickets.md"] = e.ticketsContext(tickets, contextRoom(prompt.String(), files, lab))
 	}
 	if pr != nil {
 		if files["pr.diff"], err = e.prDiff(ctx, repo, pr, "For all of it, run: git diff origin/"+base+"...HEAD", contextRoom(prompt.String(), files, lab)); err != nil {

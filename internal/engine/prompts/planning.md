@@ -33,7 +33,19 @@ When you split:
 - Together they cover the whole issue. If you leave something out, say so in the reason.
 - Make each body a plan that a run can build from with no more planning: the goal, the approach, the files to change and the tests to write first. It has to make sense without the original issue or the other tickets, because the run sees neither. Name another ticket by its title: it has no number yet.
 
-A person reads the split, and approving it creates the tickets as issues. You don't create them.
+A person reads the split, and approving it creates the tickets as issues. You don't create them.{{if .HasTickets}}
+
+## The tickets this issue already has
+
+This issue was split before. /context/tickets.md lists the tickets that were created, with their state and description as they are now. Read it before you plan. These rules go before the ones above and the count below.
+
+- Propose only what they don't cover. Don't repeat or rewrite one. The new tickets and these together cover the whole issue.
+- /context/plan.md may be the split they came from; the list then says which ticket in it each one was. A ticket there that is in the list is done with, so leave it out, even when you revise that split. One that isn't in the list was never created, and is still only a proposal.
+- "(body left out)" means that a description didn't fit. Don't judge what such a ticket covers by its title alone: say in your result what you couldn't check. The same goes for one whose title is left out.
+- The work of a ticket closed as not planned, or gone, may not have been done. Don't assume that it is still wanted, or that it isn't: say what you did about it.
+- Return what is left as `tickets`, even if it is only one. Don't return a plan: merging its pull request would close this issue while other tickets are open.
+- An existing ticket has a number, so name it by that in a new ticket's body. `blockedBy` can't hold it.
+- If nothing is left, return a question instead. Say that nothing is left, name the tickets that cover the work, and ask what is missing.{{end}}
 
 ## Your result
 

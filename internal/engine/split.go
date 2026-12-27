@@ -359,21 +359,31 @@ func (e *Engine) currentSplit(ctx context.Context, repo string, n int) (*split, 
 	if !ok || m.Split == 0 {
 		return nil, nil
 	}
-	s := &split{run: m.Run, listed: map[int]bool{}}
+	s := &split{run: m.Run}
 	_, s.tickets, s.problem = readSplit(c.Body, m)
 	records, err := e.records(comments)
 	if err != nil {
 		return nil, err
 	}
+	s.listed = listedIn(records)
 	for _, r := range records {
-		if r.Run == m.Run && s.record == nil {
+		if r.Run == m.Run {
 			s.record = &r
-		}
-		for _, t := range r.Created {
-			s.listed[t.Issue] = true
+			break
 		}
 	}
 	return s, nil
+}
+
+// listedIn is the issues in any of the records.
+func listedIn(records []storedRecord) map[int]bool {
+	listed := map[int]bool{}
+	for _, r := range records {
+		for _, t := range r.Created {
+			listed[t.Issue] = true
+		}
+	}
+	return listed
 }
 
 // createTickets creates the approved tickets that don't exist yet, in order, and
@@ -403,7 +413,7 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 		}
 	} else {
 		if rec.Creating != 0 {
-			if sub, ok := e.unrecorded(parent.SubIssues, s); ok {
+			if sub, ok := e.unrecorded(parent.SubIssues, rec.at, s.listed); ok {
 				rec.Created = append(rec.Created, created{N: rec.Creating, Issue: sub.Number, ID: sub.ID, By: s.blockers(rec.Creating)})
 				rec.Creating = 0
 				if err := e.saveRecord(ctx, repo, rec, len(s.tickets)); err != nil {
@@ -511,12 +521,12 @@ func (e *Engine) links(ctx context.Context, repo string, issue int) ([]int, erro
 	return by, err
 }
 
-// unrecorded finds the issue that a crash kept out of s's record: a sub-issue
-// that orthanc wrote since the record was begun and that no record lists. It
+// unrecorded finds the issue that a crash kept out of the record begun at since:
+// a sub-issue that orthanc wrote after that and that no record lists. It
 // doesn't look at the title or the description, which a person may have changed.
-func (e *Engine) unrecorded(subs []gh.SubIssue, s *split) (gh.SubIssue, bool) {
+func (e *Engine) unrecorded(subs []gh.SubIssue, since time.Time, listed map[int]bool) (gh.SubIssue, bool) {
 	i := slices.IndexFunc(subs, func(sub gh.SubIssue) bool {
-		return sub.ByBot && e.isSelf(sub.Author) && !sub.CreatedAt.Before(s.record.at) && !s.listed[sub.Number]
+		return sub.ByBot && e.isSelf(sub.Author) && !sub.CreatedAt.Before(since) && !listed[sub.Number]
 	})
 	if i < 0 {
 		return gh.SubIssue{}, false

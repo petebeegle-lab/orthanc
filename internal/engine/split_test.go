@@ -20,9 +20,33 @@ type fakeTicket struct {
 	Title, Body, Milestone string
 	Item, Lane             string // the card; Item is "" when there is none
 	Detached, Deleted      bool
+	Closed                 string // GitHub's reason, such as COMPLETED; "" while it is open
+}
+
+// Issue reads a ticket as GitHub does: detached or closed, but not deleted.
+func (f *fakeGitHub) Issue(_ context.Context, repo string, n int) (gh.Issue, error) {
+	f.issueReads = append(f.issueReads, n)
+	if f.issueErr != nil {
+		return gh.Issue{}, f.issueErr
+	}
+	for _, t := range f.tickets {
+		if t.Number != n || t.Deleted {
+			continue
+		}
+		is := gh.Issue{Repo: repo, Number: n, Title: t.Title, Body: t.Body, Author: t.Author, ByBot: t.ByBot, State: "OPEN"}
+		if t.Closed != "" {
+			is.State, is.CloseReason = "CLOSED", t.Closed
+		}
+		return is, nil
+	}
+	return gh.Issue{}, fmt.Errorf("%w: #%d", gh.ErrGone, n)
 }
 
 func (f *fakeGitHub) ParentIssue(_ context.Context, _ string, n int) (gh.Parent, error) {
+	f.parentReads++
+	if f.parentErr != nil {
+		return gh.Parent{}, f.parentErr
+	}
 	p := gh.Parent{ID: fmt.Sprintf("ISSUE_%d", n), RepoID: "REPO", MilestoneID: f.milestone}
 	for _, t := range f.tickets {
 		if !t.Detached && !t.Deleted {
@@ -265,6 +289,9 @@ func TestApprovingAFinishedSplitAgainCreatesNothing(t *testing.T) {
 				tk.Title, tk.Body = "Renamed", "Replaced."
 			}
 		},
+		"a ticket completed":   func(w *world) { w.gh.tickets[1].Closed = "COMPLETED" },
+		"a ticket not planned": func(w *world) { w.gh.tickets[1].Closed = "NOT_PLANNED" },
+		"every ticket closed":  func(w *world) { each(w.gh.tickets, func(tk *fakeTicket) { tk.Closed = "COMPLETED" }) },
 		"a ticket detached":    func(w *world) { w.gh.tickets[1].Detached = true },
 		"every ticket deleted": func(w *world) { each(w.gh.tickets, func(tk *fakeTicket) { tk.Deleted = true }) },
 		"the proposal edited":  func(w *world) { w.editSplit("Write the file", "Another file") },
