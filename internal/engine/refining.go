@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -64,4 +65,123 @@ func (e *Engine) refinement(comments []gh.Comment) (string, bool) {
 	// GitHub's web editor can save a comment with CRLF line endings.
 	text = strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	return fmt.Sprintf("Posted by an earlier Refining run at %s:\n\n%s\n", c.CreatedAt.UTC().Format(time.RFC3339), text), true
+}
+
+const (
+	// maxIssues is the most issues.md may hold. It gets less when the rest of the
+	// context leaves less room under runner.MaxContext.
+	maxIssues = 256 << 10
+	// maxDescription is the most of one issue's or milestone's description a
+	// Refining run gets.
+	maxDescription = 8 << 10
+)
+
+// issuesContext renders the open issues other than number self that trusted
+// people opened, in at most room bytes: an index of all of them, then their
+// descriptions, newest first. What doesn't fit is left out, and the index says so.
+func (e *Engine) issuesContext(issues []gh.Issue, self, room int) string {
+	limit := max(min(room, maxIssues), 0)
+	var shown []gh.Issue
+	hidden := 0
+	for _, is := range issues {
+		switch {
+		case is.Number == self:
+		case e.trusted(is.Author):
+			shown = append(shown, is)
+		default:
+			hidden++
+		}
+	}
+	slices.SortFunc(shown, func(a, b gh.Issue) int { return cmp.Compare(b.Number, a.Number) })
+
+	head := "# Other open issues\n\n"
+	if len(shown) == 0 {
+		head += "There are no other open issues by people on orthanc's allowlist.\n"
+	}
+	head += leftOut(hidden)
+	if len(shown) == 0 {
+		return fit(head, limit)
+	}
+
+	// Start with no descriptions, and add each one that fits.
+	const without = " (body left out)"
+	lines := make([]string, len(shown))
+	sections := make([]string, len(shown))
+	size := len(head)
+	for i, is := range shown {
+		lines[i] = fmt.Sprintf("- #%d: %s", is.Number, is.Title)
+		if body := clip(is.Body); body == "" {
+			lines[i] += " (no description)"
+		} else {
+			sections[i] = fmt.Sprintf("\n# Issue #%d: %s\n\n%s\n", is.Number, is.Title, body)
+			lines[i] += without
+		}
+		size += len(lines[i]) + 1
+	}
+	if size > limit {
+		return cutIndex(head, lines, limit)
+	}
+	var bodies strings.Builder
+	for i, section := range sections {
+		if section == "" || size+len(section)-len(without) > limit {
+			continue
+		}
+		size += len(section) - len(without)
+		lines[i] = strings.TrimSuffix(lines[i], without)
+		bodies.WriteString(section)
+	}
+	return head + strings.Join(lines, "\n") + "\n" + bodies.String()
+}
+
+// cutIndex returns as many of the index's lines as fit in limit bytes, after a
+// notice that says how many those are.
+func cutIndex(head string, lines []string, limit int) string {
+	notice := func(n int) string {
+		return fmt.Sprintf("This list was cut to fit: it has the newest %d of %d issues, without their descriptions.\n\n", n, len(lines))
+	}
+	n, size := 0, len(head)+len(notice(len(lines)))
+	for n < len(lines) && size+len(lines[n])+1 <= limit {
+		size += len(lines[n]) + 1
+		n++
+	}
+	return strings.ToValidUTF8(fit(head+notice(n)+strings.Join(lines[:n], "\n")+"\n", limit), "")
+}
+
+// milestonesContext renders the open milestones that trusted people created.
+func (e *Engine) milestonesContext(milestones []gh.Milestone) string {
+	var b strings.Builder
+	hidden := 0
+	for _, m := range milestones {
+		if !e.trusted(m.Author) {
+			hidden++
+			continue
+		}
+		fmt.Fprintf(&b, "\n## %s\n\n%s\n", m.Title, cmp.Or(clip(m.Description), "(no description)"))
+	}
+	head := "# Open milestones\n\n"
+	if b.Len() == 0 {
+		head += "There are no open milestones by people on orthanc's allowlist.\n"
+	}
+	return head + leftOut(hidden) + b.String()
+}
+
+// leftOut says how many entries were left out because of who wrote them.
+func leftOut(n int) string {
+	verb := "are"
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		verb = "is"
+	}
+	return fmt.Sprintf("(%d more %s left out: only entries by people on orthanc's allowlist are shown.)\n\n", n, verb)
+}
+
+// clip trims a description and cuts it to maxDescription, saying so.
+func clip(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxDescription {
+		return s
+	}
+	return strings.ToValidUTF8(fit(s, maxDescription), "") + "\n\n(This description was cut to fit.)"
 }

@@ -2,11 +2,14 @@ package engine_test
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
@@ -268,4 +271,132 @@ func TestARefiningQuestionReachesTheNextRunUntilAProposalClosesIt(t *testing.T) 
 	w.end(r, agentrun.Refinement, "The proposal.", lane.Backlog)
 
 	noQuestion(t, w.start(lane.Refining))
+}
+
+func other(n int, author, title, body string) gh.Issue {
+	return gh.Issue{Repo: repo, Number: n, Title: title, Body: body, Author: author, State: "OPEN"}
+}
+
+func TestRefiningGetsTheOtherOpenIssuesAndMilestones(t *testing.T) {
+	w := newWorld(t)
+	w.gh.issues = []gh.Issue{
+		other(3, "petebeegle", "The oldest", "Old text."),
+		other(7, "petebeegle", "Add the thing", "Please add the thing."),
+		other(9, "stranger", "BAD title", "BAD body"),
+		other(11, self, "BAD bot title", "BAD bot body"),
+		other(12, "petebeegle", "The newest", "New text."),
+		other(13, "petebeegle", "Bare", ""),
+	}
+	w.gh.milestones = []gh.Milestone{
+		{Title: "v1", Description: "The first release.", Author: "petebeegle"},
+		{Title: "BAD milestone", Description: "BAD description", Author: "stranger"},
+	}
+
+	r := w.start(lane.Refining)
+
+	issues := r.Context["issues.md"]
+	wantAll(t, issues, "- #13: Bare (no description)\n- #12: The newest\n- #3: The oldest\n", "New text.", "Old text.", "2 more are left out")
+	wantNone(t, issues, "BAD", "#7", "#9", "#11", "stranger")
+	if strings.Index(issues, "New text.") > strings.Index(issues, "Old text.") {
+		t.Errorf("the newest issue doesn't come first:\n%s", issues)
+	}
+	milestones := r.Context["milestones.md"]
+	wantAll(t, milestones, "v1", "The first release.", "1 more is left out")
+	wantNone(t, milestones, "BAD", "stranger")
+	wantAll(t, r.Prompt, "/context/issues.md", "/context/milestones.md", "from a title alone")
+}
+
+func TestRefiningSaysSoWhenThereAreNoOtherIssuesOrMilestones(t *testing.T) {
+	r := newWorld(t).start(lane.Refining)
+	wantAll(t, r.Context["issues.md"], "no other open issues")
+	wantAll(t, r.Context["milestones.md"], "no open milestones")
+}
+
+func TestALongIssueBodyIsCutAndSaysSo(t *testing.T) {
+	w := newWorld(t)
+	w.gh.issues = []gh.Issue{other(3, "petebeegle", "Long", strings.Repeat("é", 8<<10)+"END"), other(4, "petebeegle", "Short", "Short text.")}
+	w.gh.milestones = []gh.Milestone{{Title: "v1", Description: strings.Repeat("m", 9<<10), Author: "petebeegle"}}
+	r := w.start(lane.Refining)
+	got := r.Context["issues.md"]
+	wantAll(t, got, "Short text.", "was cut to fit")
+	if n := strings.Count(got, "é"); n < 4000 || n > 4096 || !utf8.ValidString(got) || strings.Contains(got, "END") {
+		t.Errorf("kept %d of the body's characters, valid UTF-8 = %t; want about 8 KiB", n, utf8.ValidString(got))
+	}
+	if n := len(r.Context["milestones.md"]); n > 9<<10 {
+		t.Errorf("milestones.md is %d bytes, want its description cut", n)
+	}
+}
+
+func TestALargeBacklogIsCutToFit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		issues, body, comment int
+		max                   int
+		want                  []string
+		cutIndex              bool
+	}{
+		"many bodies": {issues: 200, body: 4 << 10, max: 256 << 10, want: []string{
+			"- #1200: Issue 1200\n", "- #1001: Issue 1001 (body left out)\n", "\n# Issue #1200: Issue 1200\n"}},
+		"a huge index": {issues: 20_000, body: 10, max: 256 << 10, want: []string{
+			"cut to fit", "of 20000", "- #21000: Issue 21000 (body left out)\n"}, cutIndex: true},
+		"little room left": {issues: 200, body: 4 << 10, comment: runner.MaxContext - 40<<10, max: 40 << 10, want: []string{
+			"- #1200: Issue 1200\n", "- #1001: Issue 1001 (body left out)\n"}},
+		"almost no room left": {issues: 200, body: 4 << 10, comment: runner.MaxContext - 9<<10, max: 9 << 10, want: []string{
+			"# Other open issues"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.refined("KEEP-PROPOSAL")
+			w.gh.human(7, "petebeegle", strings.Repeat("c", tc.comment))
+			for i := range tc.issues {
+				n := 1001 + i
+				w.gh.issues = append(w.gh.issues, other(n, "petebeegle", fmt.Sprintf("Issue %d", n), strings.Repeat("b", tc.body)))
+			}
+
+			r := w.start(lane.Refining)
+
+			got := r.Context["issues.md"]
+			if len(got) > tc.max || contextSize(r) > runner.MaxContext {
+				t.Errorf("issues.md is %d bytes (max %d), the context %d (max %d)", len(got), tc.max, contextSize(r), runner.MaxContext)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(got, want) {
+					t.Errorf("issues.md lacks %q; it starts:\n%s", want, got[:min(len(got), 600)])
+				}
+			}
+			if tc.cutIndex && strings.Contains(got, "- #1001:") {
+				t.Error("the index of 20000 issues was not cut")
+			}
+			wantAll(t, r.Context["refinement.md"], "KEEP-PROPOSAL")
+		})
+	}
+}
+
+func TestRefiningWaitsUntilIssuesAndMilestonesCanBeRead(t *testing.T) {
+	for name, set := range map[string]func(*fakeGitHub, error){
+		"issues":     func(f *fakeGitHub, err error) { f.issuesErr = err },
+		"milestones": func(f *fakeGitHub, err error) { f.milestonesErr = err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			set(w.gh, errors.New("HTTP 502"))
+			w.at(lane.Refining, "petebeegle")
+			w.poll()
+			if len(w.runs.launched) != 0 {
+				t.Fatal("started a run without them")
+			}
+			set(w.gh, nil)
+			w.launch()
+		})
+	}
+}
+
+// Wording may change freely, so this checks key phrases only.
+func TestTheRefiningPromptAsksForTheProposal(t *testing.T) {
+	w, _ := labWorld(t, withAgents())
+	wantAll(t, w.start(lane.Refining).Prompt,
+		`"kind": "refinement"`, `"kind": "question"`, agentrun.ResultFile,
+		"ready to plan", "already done", "covered by another issue", "conflicts with a decision",
+		"**Done when**", "**To settle in the plan**", "**Needs a person**", "**Milestone**",
+		"origin/main", "Cite what you find", "don't split it",
+		"/context/lab/AGENTS.md", "Never quote it")
 }

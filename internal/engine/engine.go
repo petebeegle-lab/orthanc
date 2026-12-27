@@ -63,6 +63,8 @@ type GitHub interface {
 	ReviewComments(ctx context.Context, repo string, number int) ([]gh.ReviewComment, error)
 	PRDiff(ctx context.Context, repo string, number, limit int) (gh.Diff, error)
 	CreatePR(ctx context.Context, repo string, p gh.NewPR) (gh.PR, error)
+	OpenIssues(ctx context.Context, repo string) ([]gh.Issue, error)
+	OpenMilestones(ctx context.Context, repo string) ([]gh.Milestone, error)
 }
 
 // Runs starts and inspects agent runs.
@@ -396,12 +398,21 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if hasQuestion {
 		files["question.md"] = question
 	}
+	var others []gh.Issue
 	hasRefinement := false
 	if l == lane.Refining {
 		var text string
 		if text, hasRefinement = e.refinement(comments); hasRefinement {
 			files["refinement.md"] = text
 		}
+		if others, err = e.GitHub.OpenIssues(ctx, repo); err != nil {
+			return err
+		}
+		milestones, err := e.GitHub.OpenMilestones(ctx, repo)
+		if err != nil {
+			return err
+		}
+		files["milestones.md"] = e.milestonesContext(milestones)
 	}
 	branch := BranchName(n, c.Issue.Title)
 	var pr *gh.PR
@@ -443,7 +454,10 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		prompt.Reset()
 		prompt.WriteString(trimmed + "\n\n## Repository instructions\n\n" + text)
 	}
-	// The diff comes last: it is the one file that can be cut to fit.
+	// The files that can be cut to fit come last. No run has both.
+	if l == lane.Refining {
+		files["issues.md"] = e.issuesContext(others, n, contextRoom(prompt.String(), files, lab))
+	}
 	if pr != nil {
 		if files["pr.diff"], err = e.prDiff(ctx, repo, pr, "For all of it, run: git diff origin/"+base+"...HEAD", contextRoom(prompt.String(), files, lab)); err != nil {
 			return err
