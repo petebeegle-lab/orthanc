@@ -62,6 +62,7 @@ type Issue struct {
 	Title        string
 	Body         string
 	Author       string
+	ByBot        bool   // GitHub says the author is a bot
 	State        string // OPEN or CLOSED
 	CommentCount int
 	LastComment  *CommentRef
@@ -105,7 +106,7 @@ const readBoardQuery = `query ReadBoard($owner: String!, $number: Int!, $after: 
               title
               body
               state
-              author { login }
+              author { __typename login }
               repository { nameWithOwner }
               comments(last: 1) { totalCount nodes { databaseId createdAt author { login } } }
               timelineItems(last: 10, itemTypes: [PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]) {
@@ -125,9 +126,17 @@ const readBoardQuery = `query ReadBoard($owner: String!, $number: Int!, $after: 
   }
 }`
 
+// login is a user as GraphQL or REST gives it. Each names the account's type in
+// its own field, which is empty where it wasn't asked for.
 type login struct {
-	Login string `json:"login"`
+	Login    string `json:"login"`
+	Typename string `json:"__typename"` // GraphQL
+	Type     string `json:"type"`       // REST
 }
+
+// isBot reports whether GitHub says the account is an App's bot. A person can't
+// choose that, unlike a login that looks like the App's name.
+func (l *login) isBot() bool { return l != nil && (l.Typename == "Bot" || l.Type == "Bot") }
 
 type readBoardData struct {
 	Organization struct {
@@ -227,6 +236,7 @@ func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board
 				Title:        ct.Title,
 				Body:         ct.Body,
 				Author:       loginOf(ct.Author),
+				ByBot:        ct.Author.isBot(),
 				State:        ct.State,
 				CommentCount: ct.Comments.TotalCount,
 			}

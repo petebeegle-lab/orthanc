@@ -33,7 +33,7 @@ func (c *Client) OpenIssues(ctx context.Context, repo string) ([]Issue, error) {
 		}
 		for _, p := range page {
 			if p.PR == nil {
-				all = append(all, Issue{Repo: repo, Number: p.Number, Title: p.Title, Body: p.Body, Author: loginOf(p.User), State: strings.ToUpper(p.State)})
+				all = append(all, Issue{Repo: repo, Number: p.Number, Title: p.Title, Body: p.Body, Author: loginOf(p.User), ByBot: p.User.isBot(), State: strings.ToUpper(p.State)})
 			}
 		}
 		url = nextLink(h)

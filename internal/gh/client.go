@@ -41,8 +41,18 @@ type gqlRequest struct {
 }
 
 type gqlError struct {
+	Type    string `json:"type"`
 	Message string `json:"message"`
 }
+
+// GraphQLError is a GraphQL call that GitHub answered with errors.
+type GraphQLError struct {
+	Op       string
+	Message  string
+	NotFound bool // every error says that something the call names isn't there
+}
+
+func (e *GraphQLError) Error() string { return e.Op + ": " + e.Message }
 
 // graphql runs one named operation and decodes its "data" into out.
 func (c *Client) graphql(ctx context.Context, op, query string, vars map[string]any, out any) error {
@@ -76,10 +86,12 @@ func (c *Client) graphql(ctx context.Context, op, query string, vars map[string]
 	}
 	if len(env.Errors) > 0 {
 		msgs := make([]string, len(env.Errors))
+		notFound := true
 		for i, e := range env.Errors {
 			msgs[i] = e.Message
+			notFound = notFound && e.Type == "NOT_FOUND"
 		}
-		return fmt.Errorf("%s: %s", op, strings.Join(msgs, "; "))
+		return &GraphQLError{Op: op, Message: strings.Join(msgs, "; "), NotFound: notFound}
 	}
 	if out == nil {
 		return nil
@@ -152,10 +164,11 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("%s %s: HTTP %d: %s", e.Method, e.URL, e.Status, e.Message)
 }
 
-// IsNotFound reports whether err is a REST 404.
+// IsNotFound reports whether err is a REST 404 or GraphQL's NOT_FOUND.
 func IsNotFound(err error) bool {
 	var he *HTTPError
-	return errors.As(err, &he) && he.Status == http.StatusNotFound
+	var ge *GraphQLError
+	return errors.As(err, &he) && he.Status == http.StatusNotFound || errors.As(err, &ge) && ge.NotFound
 }
 
 // nextLink returns the rel="next" URL of a Link header, or "".
