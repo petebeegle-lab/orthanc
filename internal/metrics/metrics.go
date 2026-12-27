@@ -1,6 +1,6 @@
-// Package metrics is a small Prometheus exporter: counters and histograms with
-// labels, served in the text format (version 0.0.4). It exists so orthanc
-// needs no client library for two kinds of metric.
+// Package metrics is a small Prometheus exporter: counters, gauges and
+// histograms with labels, served in the text format (version 0.0.4). It exists
+// so orthanc needs no client library for three kinds of metric.
 //
 // The values live in memory and start again at zero when the controller
 // restarts, which Prometheus's rate and increase functions allow for. They are
@@ -128,6 +128,23 @@ func (g *Gauge) Set(v float64, labelValues ...string) {
 	g.r.get(g.f, labelValues).value = v
 }
 
+// Sample is one series of a gauge.
+type Sample struct {
+	Value  float64
+	Labels []string // the label values
+}
+
+// Replace makes samples the gauge's only series, so one that has gone is no
+// longer served.
+func (g *Gauge) Replace(samples []Sample) {
+	g.r.mu.Lock()
+	defer g.r.mu.Unlock()
+	clear(g.f.series)
+	for _, s := range samples {
+		g.r.get(g.f, s.Labels).value = s.Value
+	}
+}
+
 // Observe records one observation.
 func (h *Histogram) Observe(v float64, labelValues ...string) {
 	h.r.mu.Lock()
@@ -216,7 +233,22 @@ type Recorder struct {
 	tokens   *Counter
 	cost     *Counter
 	cfgValid *Gauge
+	started  *Gauge
+	deadline *Gauge
 }
+
+// ActiveRun is a run that has not finished.
+type ActiveRun struct {
+	Repo     string // owner/name
+	Issue    int
+	Lane     lane.Lane
+	Job      string // the Job's name
+	Started  time.Time
+	Deadline time.Time // when its time limit ends it; zero if it has none
+}
+
+// The Job's name is job_name because Prometheus uses job for the scrape's own.
+var activeLabels = []string{"repo", "issue", "lane", "job_name"}
 
 // NewRecorder registers orthanc's metrics in a new Registry.
 func NewRecorder() *Recorder {
@@ -231,6 +263,8 @@ func NewRecorder() *Recorder {
 		tokens:   r.Counter("orthanc_run_tokens_total", "Tokens Claude reported for finished runs; kind is input, output, cache_read or cache_creation.", "lane", "model", "kind"),
 		cost:     r.Counter("orthanc_run_cost_usd_total", "Claude Code's estimate of finished runs' cost at API prices, in USD. Not money spent on a subscription.", "lane", "model"),
 		cfgValid: r.Gauge("orthanc_repo_config_valid", "1 if the repo's .github/orthanc.yaml is valid or absent, 0 if it is invalid and new runs wait.", "repo"),
+		started:  r.Gauge("orthanc_run_start_timestamp_seconds", "When each active run started, as a Unix time. The series goes when the run ends.", activeLabels...),
+		deadline: r.Gauge("orthanc_run_deadline_timestamp_seconds", "When each active run reaches its time limit, as a Unix time. The series goes when the run ends.", activeLabels...),
 	}
 }
 
@@ -261,6 +295,20 @@ func (m *Recorder) RepoConfigValid(repo string, valid bool) {
 		v = 1
 	}
 	m.cfgValid.Set(v, repo)
+}
+
+// ActiveRuns records which runs are going now, in place of the ones before.
+func (m *Recorder) ActiveRuns(runs []ActiveRun) {
+	var started, deadline []Sample
+	for _, r := range runs {
+		labels := []string{r.Repo, strconv.Itoa(r.Issue), laneLabel(r.Lane), r.Job}
+		started = append(started, Sample{float64(r.Started.Unix()), labels})
+		if !r.Deadline.IsZero() {
+			deadline = append(deadline, Sample{float64(r.Deadline.Unix()), labels})
+		}
+	}
+	m.started.Replace(started)
+	m.deadline.Replace(deadline)
 }
 
 // Queued records how long a card waited for its first run in a lane.

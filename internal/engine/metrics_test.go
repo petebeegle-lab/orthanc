@@ -9,6 +9,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 )
 
@@ -34,7 +35,10 @@ type fakeMetrics struct {
 	finished []finishedRun
 	queued   []queuedRun
 	valid    []configValid
+	active   [][]metrics.ActiveRun // one report per poll
 }
+
+func (m *fakeMetrics) ActiveRuns(runs []metrics.ActiveRun) { m.active = append(m.active, runs) }
 
 func (m *fakeMetrics) RunFinished(l lane.Lane, outcome, model string, d time.Duration, u *agentrun.Usage) {
 	m.finished = append(m.finished, finishedRun{l, outcome, model, d, u})

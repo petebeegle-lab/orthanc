@@ -105,3 +105,35 @@ func TestRecorderReportsRepoConfigValidity(t *testing.T) {
 		t.Errorf("gauge did not change in:\n%s", got)
 	}
 }
+
+func TestRecorderReportsTheActiveRunsAndDropsTheOnesThatEnded(t *testing.T) {
+	m := metrics.NewRecorder()
+	start := time.Unix(1_800_000_000, 0)
+	planning := metrics.ActiveRun{Repo: "o/r", Issue: 7, Lane: lane.Planning, Job: "orthanc-7-aa", Started: start, Deadline: start.Add(45 * time.Minute)}
+	refining := metrics.ActiveRun{Repo: "o/r", Issue: 9, Lane: lane.Refining, Job: "orthanc-9-bb", Started: start}
+
+	m.ActiveRuns([]metrics.ActiveRun{planning, refining})
+	got, _ := scrape(t, m.Registry)
+	for _, line := range []string{
+		`orthanc_run_start_timestamp_seconds{repo="o/r",issue="7",lane="planning",job_name="orthanc-7-aa"} 1.8e+09`,
+		`orthanc_run_deadline_timestamp_seconds{repo="o/r",issue="7",lane="planning",job_name="orthanc-7-aa"} 1.8000027e+09`,
+		`orthanc_run_start_timestamp_seconds{repo="o/r",issue="9",lane="refining",job_name="orthanc-9-bb"} 1.8e+09`,
+	} {
+		if !strings.Contains(got, line+"\n") {
+			t.Errorf("missing %q in:\n%s", line, got)
+		}
+	}
+	if strings.Contains(got, `orthanc_run_deadline_timestamp_seconds{repo="o/r",issue="9"`) {
+		t.Errorf("a run with no time limit has a deadline:\n%s", got)
+	}
+
+	m.ActiveRuns([]metrics.ActiveRun{refining})
+	if got, _ = scrape(t, m.Registry); strings.Contains(got, "orthanc-7-aa") || !strings.Contains(got, "orthanc-9-bb") {
+		t.Errorf("want only the run that is still going:\n%s", got)
+	}
+
+	m.ActiveRuns(nil)
+	if got, _ = scrape(t, m.Registry); got != "" {
+		t.Errorf("want nothing once every run has ended:\n%s", got)
+	}
+}
