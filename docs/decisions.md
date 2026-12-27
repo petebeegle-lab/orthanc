@@ -245,7 +245,9 @@ comment on each waiting card, which would add GitHub writes on every poll.
 ## A failed run is retried once, then blocked; a timeout is not retried
 
 - A run fails when it crashes, times out, or ends with no result (no outcome
-  line, no result, or an error in the outcome). A question, or a build that
+  line, no result, or an error in the outcome). So does a run whose result is of
+  the wrong kind: `refinement` comes from Refining alone, and Refining returns
+  nothing else but a question. A question, or a build that
   committed nothing, is a result, not a failure, and is never retried. Nor is
   a run held for the usage limit: it waits and relaunches without using up
   the retry.
@@ -325,9 +327,9 @@ timeouts, and a retry counter held in the controller's memory.
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
   deletes the Job and launches again, through the queue. If the card moved
   meanwhile, it just deletes the Job.
-- Default model: Opus 5.6 at medium effort, for both lanes. The repo's
-  `.github/orthanc.yaml` overrides the model, per lane. Effort is passed as
-  `claude --effort` and has no repo setting yet. One model keeps the lanes
+- Default model: Opus 5.6 at medium effort, for every agent lane. The repo's
+  `.github/orthanc.yaml` overrides the model and the effort, per lane. Effort is
+  passed as `claude --effort`. One model keeps the lanes
   alike; medium effort bounds the cost of the subscription. orthanc reads no
   labels, so the order is the repo file, then these defaults.
 
@@ -347,8 +349,9 @@ needs only a different secret.
   reviews and inline review comments, resolved threads included. The PR's
   description is left out, because orthanc wrote it.
 - Only allowlisted authors' text goes into the context, and orthanc's own
-  comments never do, even if the App is on the allowlist. The plan and the
-  last question are the exceptions, and each has its own file. Both are found by
+  comments never do, even if the App is on the allowlist. The plan, the
+  last question and, for Refining only, the last proposal are the exceptions, and
+  each has its own file. All are found by
   the marker on a comment orthanc wrote; a copy in anyone else's comment is
   ignored.
 - The plan comes back whole, whatever it contains. orthanc removes only its own
@@ -361,13 +364,17 @@ needs only a different secret.
   marker records the lane and which run's plan was current, and the question is
   left out once the plan is another run's. Comment times can't show that: a
   revised plan edits the first plan's comment, which keeps its creation time.
-- The agent's question sits between two markers, and any `<!--` in it is
+- A Refining question is also closed by a proposal posted after it.
+- `/context/refinement.md` holds the last proposal, and when it was posted. Only
+  Refining gets it (see "Refining proposes a description in a comment"). If an
+  edit removed its end marker, all that follows is kept.
+- The agent's question, like a proposal, sits between two markers, and any `<!--` in it is
   escaped, so text that quotes a marker can't be read as one.
 - The diff is at most 256 KiB, and less when the rest of the context leaves
   less room under the 900 KiB limit for the whole. A cut diff says so on its
   first line and gives the `git diff` command for all of it, which works in the
   clone without a token. So does the file for a diff GitHub finds too large to
-  serve. Only the diff is ever cut: a discussion that is over the limit by
+  serve. Only the diff, and the lists a Refining run gets, are ever cut: a discussion that is over the limit by
   itself stops the launch with an error in the log. A retro's cut diff only says
   that the rest isn't available, because its clone is of another repository.
 - If GitHub can't return the PR's discussion or diff, the run doesn't start,
@@ -530,7 +537,7 @@ copying or restating them.
 ## Config and prompts come from the default branch
 
 - Each target repo can carry `.github/orthanc.yaml`, which sets the agent
-  lanes' models, timeouts and prompt files, and an `agentImage`. It does not
+  lanes' models, efforts, timeouts and prompt files, and an `agentImage`. It does not
   list lanes: they are built in, and later come from the board (#15). orthanc
   reads it, and the prompts, only from the default branch, at the head commit,
   with conditional requests. Built-in defaults apply when the file or a prompt
@@ -871,7 +878,7 @@ downgrades Docusaurus.
   after its result is handled, and `Launcher.All` skips Jobs already being
   deleted, so a post or move that is retried on a later poll can't count the
   run twice. A delete that fails records nothing; the next poll tries again.
-- `outcome` is `plan`, `summary`, `question`, `no_changes`, `failed`,
+- `outcome` is `plan`, `refinement`, `summary`, `question`, `no_changes`, `failed`,
   `timed_out`, `usage_limit` (a held run, counted when it is relaunched or
   dropped) or `cancelled` (the card moved mid-run; the run ends at the cancel).
   A run's duration is its Job's start to its completion or failure.
@@ -943,6 +950,44 @@ step, and reading the script from the clone: that holds the agent's branch,
 and config comes from the default branch. Also a build cache volume shared between
 runs: it needs storage and care with concurrent runs, and one run's agent could
 plant compiled code that a later run executes.
+
+## Refining proposes a description in a comment
+
+- Refining is a third agent lane, between Backlog and Ready, and it is optional.
+  An agent turns a thin issue into a description Planning can work from. It works
+  on one card, pushes nothing, and doesn't triage the backlog.
+- The proposal is a comment. Neither the agent nor orthanc edits the issue.
+  Planning and Building never see the proposal: a person copies what they want
+  into the description.
+- The card goes back to Backlog and not to a review lane of its own. Reading the
+  proposal is part of deciding whether the card is ready.
+- The result has its own kind, `refinement`. With `summary`, a result in the
+  wrong lane would be misread without anyone noticing.
+- Each run posts a new comment. The next Refining run gets the newest proposal
+  back, and tells feedback on it from older discussion by its time. A comment
+  edited in place, like the plan's, keeps its first creation time.
+- The prompt puts the issue's description above the proposal. A description that
+  has taken up part of a proposal has dropped the rest on purpose; one that is
+  still the thin original hasn't.
+- Refining gets an old plan if there is one, because comments may refer to it. The
+  prompt says it may be out of date and may never have been approved.
+- The agent can't call GitHub, so orthanc gives it the other open issues in
+  `/context/issues.md` and the open milestones in `/context/milestones.md`. They
+  come from the repository and not the board, because an issue may have no card.
+  Only those created by allowlisted people are included; the rest are counted.
+- `issues.md` is an index of every title, then the descriptions, newest first.
+  A description is cut at 8 KiB. The file is at most 256 KiB, and less when the
+  rest of the context leaves less room. A description that doesn't fit is marked in
+  the index, and the prompt says not to call an issue covered from a title alone.
+- If either can't be read, the run doesn't start and the next poll tries again.
+
+**Why.** Only text by an allowlisted person reaches Planning, so the person who
+copies the proposal vouches for it. Planning on a thin issue has to guess the
+scope or ask, and some issues are already done, which nobody notices until a run
+has been spent on them.
+
+**Rules out.** Editing the issue for the person, one proposal comment updated in
+place, and splitting an issue in Refining.
 
 ## Builds report their test evidence in the summary
 

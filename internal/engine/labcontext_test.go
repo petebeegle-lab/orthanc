@@ -147,7 +147,7 @@ func TestNothingIsLoggedWhenNoRetroIsLeftOut(t *testing.T) {
 
 func TestThePromptSaysWhenRetrosWereLeftOut(t *testing.T) {
 	const line = " Some older retro pages were left out of it for size: if a page it links to is missing, carry on without it."
-	for _, l := range []lane.Lane{lane.Planning, lane.Building} {
+	for _, l := range []lane.Lane{lane.Refining, lane.Planning, lane.Building} {
 		t.Run(string(l), func(t *testing.T) {
 			prompt := func(leftOut ...string) string {
 				loaded := withAgents()

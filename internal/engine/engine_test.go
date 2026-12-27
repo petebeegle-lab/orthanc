@@ -75,6 +75,11 @@ type fakeGitHub struct {
 	inline      []gh.ReviewComment
 	diff        string
 	diffRefused bool
+
+	// The repository's open issues and milestones, for Refining.
+	issues                   []gh.Issue
+	milestones               []gh.Milestone
+	issuesErr, milestonesErr error
 }
 
 func newFakeGitHub() *fakeGitHub {
@@ -92,6 +97,14 @@ func (f *fakeGitHub) MoveCard(_ context.Context, _, _, _, option string) error {
 func (f *fakeGitHub) Comments(_ context.Context, _ string, n int) ([]gh.Comment, error) {
 	f.reads++
 	return f.comments[n], nil
+}
+
+func (f *fakeGitHub) OpenIssues(context.Context, string) ([]gh.Issue, error) {
+	return f.issues, f.issuesErr
+}
+
+func (f *fakeGitHub) OpenMilestones(context.Context, string) ([]gh.Milestone, error) {
+	return f.milestones, f.milestonesErr
 }
 
 func (f *fakeGitHub) CreateComment(_ context.Context, _ string, n int, body string) (int64, error) {

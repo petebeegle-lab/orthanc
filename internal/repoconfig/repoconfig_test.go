@@ -26,8 +26,14 @@ func TestParse(t *testing.T) {
 			name: "full",
 			in: `
 lanes:
+  refining:
+    model: haiku
+    effort: low
+    timeout: 10m
+    prompt: .github/orthanc/refining.md
   planning:
     model: opus
+    effort: max
     timeout: 30m
     prompt: .github/orthanc/planning.md
   building:
@@ -37,7 +43,8 @@ lanes:
 agentImage: ` + digest,
 			want: repoconfig.Settings{
 				Lanes: map[lane.Lane]repoconfig.LaneSettings{
-					lane.Planning: {Model: "opus", Timeout: 30 * time.Minute, Prompt: ".github/orthanc/planning.md"},
+					lane.Refining: {Model: "haiku", Effort: "low", Timeout: 10 * time.Minute, Prompt: ".github/orthanc/refining.md"},
+					lane.Planning: {Model: "opus", Effort: "max", Timeout: 30 * time.Minute, Prompt: ".github/orthanc/planning.md"},
 					lane.Building: {Model: "claude-sonnet-5-5", Timeout: 45 * time.Minute, Prompt: ".github/orthanc/building.md"},
 				},
 				AgentImage: digest,
@@ -49,6 +56,10 @@ agentImage: ` + digest,
 			Lanes: map[lane.Lane]repoconfig.LaneSettings{lane.Planning: {Model: "opus[1m]"}}}},
 		{name: "timeout clamped", in: "lanes:\n  building:\n    timeout: 90m\n", want: repoconfig.Settings{
 			Lanes: map[lane.Lane]repoconfig.LaneSettings{lane.Building: {Timeout: runner.MaxDeadline}}}},
+		{name: "effort alone", in: "lanes:\n  building:\n    effort: xhigh\n", want: repoconfig.Settings{
+			Lanes: map[lane.Lane]repoconfig.LaneSettings{lane.Building: {Effort: "xhigh"}}}},
+		{name: "unknown effort", in: "lanes:\n  building:\n    effort: huge\n", wantErr: "lanes.building.effort"},
+		{name: "effort in capitals", in: "lanes:\n  refining:\n    effort: High\n", wantErr: "lanes.refining.effort"},
 		{name: "unknown top-level field", in: "extra: 1\n", wantErr: "extra"},
 		{name: "unknown lane field", in: "lanes:\n  building:\n    mdoel: x\n", wantErr: "mdoel"},
 		{name: "unknown lane", in: "lanes:\n  reviewing:\n    model: x\n", wantErr: "reviewing"},

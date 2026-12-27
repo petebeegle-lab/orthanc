@@ -74,7 +74,7 @@ run starts in that repository until that is fixed, and the cards wait in their
 lane.
 
 When `/context/lab/AGENTS.md` exists, the
-built-in planning and building prompts tell the agent to read it first, and to
+built-in prompts for the agent lanes tell the agent to read it first, and to
 restate what it needs rather than quote it, since the context repository is
 private and the target repository may be public. If retro pages were left out,
 those prompts also say to carry on without a linked page that is missing.

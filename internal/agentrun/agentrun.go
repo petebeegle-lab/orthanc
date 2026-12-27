@@ -61,6 +61,9 @@ const (
 	Summary  Kind = "summary"  // work done; for Building, what changed
 	Plan     Kind = "plan"     // a plan for the human to review
 	Question Kind = "question" // the agent needs an answer to continue
+	// Refinement is a proposed issue description. Only a Refining run returns
+	// one, and it returns nothing else but a question.
+	Refinement Kind = "refinement"
 )
 
 // Result is the file the agent writes at ResultFile.
@@ -72,9 +75,9 @@ type Result struct {
 // Validate reports whether r is a usable result.
 func (r Result) Validate() error {
 	switch r.Kind {
-	case Summary, Plan, Question:
+	case Summary, Plan, Refinement, Question:
 	default:
-		return fmt.Errorf("result kind %q is not summary, plan or question", r.Kind)
+		return fmt.Errorf("result kind %q is not summary, plan, refinement or question", r.Kind)
 	}
 	if strings.TrimSpace(r.Body) == "" {
 		return errors.New("result body is empty")

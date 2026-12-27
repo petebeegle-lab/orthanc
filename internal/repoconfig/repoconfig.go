@@ -1,14 +1,16 @@
 // Package repoconfig reads a target repo's .github/orthanc.yaml: the model,
-// time limit and extra prompt for each agent lane, and an image for the
+// effort, time limit and extra prompt for each agent lane, and an image for the
 // setup and claude steps. See docs/config.md and docs/decisions.md, "Config
 // and prompts come from the default branch".
 package repoconfig
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +26,7 @@ const Path = ".github/orthanc.yaml"
 // LaneSettings are one agent lane's settings. A zero field means unset.
 type LaneSettings struct {
 	Model   string
+	Effort  string        // one of efforts
 	Timeout time.Duration // already clamped to runner.MaxDeadline
 	Prompt  string        // a repo-relative path
 }
@@ -41,6 +44,11 @@ func (s Settings) Model(l lane.Lane, def string) string {
 		return m
 	}
 	return def
+}
+
+// Effort is the effort level for l: the repo's, else def.
+func (s Settings) Effort(l lane.Lane, def string) string {
+	return cmp.Or(s.Lanes[l].Effort, def)
 }
 
 // Deadline is the time limit for l: the repo's, else def, never above
@@ -63,6 +71,7 @@ type fileJSON struct {
 
 type laneJSON struct {
 	Model   string `json:"model"`
+	Effort  string `json:"effort"`
 	Timeout string `json:"timeout"`
 	Prompt  string `json:"prompt"`
 }
@@ -72,8 +81,11 @@ var (
 	imageRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
 )
 
+// efforts are the levels `claude --effort` takes.
+var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
 // laneKeys are the only lanes the file may configure; lanes stay built in.
-var laneKeys = map[string]lane.Lane{"planning": lane.Planning, "building": lane.Building}
+var laneKeys = map[string]lane.Lane{"refining": lane.Refining, "planning": lane.Planning, "building": lane.Building}
 
 // Parse reads the contents of orthanc.yaml. An empty file is the defaults.
 // Unknown fields and invalid values are errors.
@@ -89,11 +101,14 @@ func Parse(data []byte) (Settings, error) {
 	for key, lj := range f.Lanes {
 		l, ok := laneKeys[key]
 		if !ok {
-			return Settings{}, fmt.Errorf("%s: lanes.%s: only planning and building can be configured", Path, key)
+			return Settings{}, fmt.Errorf("%s: lanes.%s: only refining, planning and building can be configured", Path, key)
 		}
-		ls := LaneSettings{Model: lj.Model, Prompt: lj.Prompt}
+		ls := LaneSettings{Model: lj.Model, Effort: lj.Effort, Prompt: lj.Prompt}
 		if lj.Model != "" && !modelRE.MatchString(lj.Model) {
 			return Settings{}, fmt.Errorf("%s: lanes.%s.model %q: use letters, digits and . _ [ ] - only", Path, key, lj.Model)
+		}
+		if lj.Effort != "" && !slices.Contains(efforts, lj.Effort) {
+			return Settings{}, fmt.Errorf("%s: lanes.%s.effort %q: want one of %s", Path, key, lj.Effort, strings.Join(efforts, ", "))
 		}
 		if lj.Timeout != "" {
 			d, err := time.ParseDuration(lj.Timeout)

@@ -13,6 +13,7 @@ func TestDefaultPipelineOrderAndOwners(t *testing.T) {
 		agent bool
 	}{
 		{lane.Backlog, false},
+		{lane.Refining, true},
 		{lane.Ready, false},
 		{lane.Planning, true},
 		{lane.PlanReview, false},

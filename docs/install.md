@@ -80,3 +80,15 @@ needs, and says what is missing if not.
 
 Open an issue in the repository and drag its card to `Ready`. Within a poll
 interval the card moves to `Planning`, and a run starts.
+
+## Upgrading
+
+A new version can add a lane. The controller doesn't start while a board lacks
+one, so add it before you upgrade:
+
+1. Run the new version's `orthanc setup --repo <owner>/<name> --project <number>`
+   for every board. It adds the missing lanes and leaves the rest alone. The
+   running controller ignores a lane it doesn't know.
+2. Upgrade the Helm release.
+
+The version that adds `Refining` needs this.
