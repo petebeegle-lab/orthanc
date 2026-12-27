@@ -53,7 +53,7 @@ boards: []
 # http:// or https:// and contain {job}. Three tokens are filled in:
 #   {job}   the Job name, e.g. orthanc-9-abcd1234
 #   {from}  the Job's creation time minus a minute, in epoch milliseconds
-#   {to}    when the comment is written, in epoch milliseconds
+#   {to}    a minute after the comment is written, in epoch milliseconds
 # Without {from} and {to} the link opens on the last hour, which is empty by
 # the time anyone clicks it.
 #
@@ -66,6 +66,9 @@ boards: []
 #     "datasource":"loki","queries":[{"refId":"A","datasource":{"type":"loki",
 #     "uid":"loki"},"expr":"{namespace=\"orthanc\", pod=~\"{job}-.*\"}"}],
 #     "range":{"from":"{from}","to":"{to}"}}}
+#
+# The chart's package also holds a Grafana dashboard, dashboards/live.json, for
+# watching runs. docs/dashboard.md has the logsURL and liveURL that open it.
 logsURL: ""
 
 # An optional template for the link in the comment orthanc writes when a run

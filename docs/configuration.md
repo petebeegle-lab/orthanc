@@ -109,11 +109,14 @@ every comment written once a run has stopped. It must start with `http://` or
 
 - `{job}`: the Job's name.
 - `{from}`: the Job's creation time minus a minute, in epoch milliseconds.
-- `{to}`: when the comment is written, in epoch milliseconds.
+- `{to}`: a minute after the comment is written, in epoch milliseconds, so that the
+  range includes the line the controller logs once it has handled the run.
 
 Store the template already URL-encoded, apart from those tokens. orthanc
 replaces exactly them and encodes nothing. With no `logsURL`, comments name the
 Job and its namespace instead.
+
+To link to orthanc's own Grafana dashboard, see [Live dashboard](dashboard.md).
 
 ## `liveURL`
 
@@ -126,7 +129,8 @@ rules are those of `logsURL`, but only two tokens are filled in:
 
 `{to}` is refused, because the run hasn't ended. Write the end time in the
 template instead. In Grafana, `now` keeps up with the run, so a Grafana `liveURL`
-can be your `logsURL` with `now` in place of `{to}`.
+can be your `logsURL` with `now` in place of `{to}`. [Live
+dashboard](dashboard.md) has both, for the dashboard orthanc ships.
 
 With no `liveURL`, the comment names the Job and its namespace, even if `logsURL`
 is set. The link may show nothing until the run's pod has started and its first
