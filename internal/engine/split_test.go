@@ -572,5 +572,6 @@ func TestThePlanningPromptSaysWhenAndHowToSplit(t *testing.T) {
 	prompt := w.start(lane.Planning).Prompt
 	wantAll(t, prompt, `{"kind": "tickets"`, `"tickets": [{"title":`, "2 to 10 tickets", "256 characters", "50,000 characters",
 		"end to end", "Don't split", "reviewed and merged on its own", "in the order to build them", "expand", "contract",
-		"the approach, the files to change and the tests", "without the original issue")
+		"the approach, the files to change and the tests", "without the original issue",
+		`"blockedBy": [1]`, "until the earlier one is merged", "only direct blockers", "same file", "/context/plan.md")
 }

@@ -68,6 +68,10 @@ card to `Plan Review`. Nothing is created yet.
 - **To change the split,** edit a ticket's title or text in the comment, or delete
   a ticket. Leave the hidden `orthanc:` markers of the others as they are. For more,
   comment and drag the card back to `Planning`.
+- **To change what blocks a ticket,** edit the `Blocked by:` line directly below its
+  heading. Write `ticket 1, ticket 2`, or `nothing`. Only tickets with a lower number
+  can block one, and the numbers don't change when you delete a ticket. If you delete
+  one that blocks others, take it out of their lines too.
 - **To approve it,** drag the card to `Building`. orthanc creates the tickets as the
   comment then reads: sub-issues of this one, in its milestone if it has one, in
   `Backlog`. No run starts, and it doesn't wait for a slot. The original card goes
@@ -77,7 +81,14 @@ card to `Plan Review`. Nothing is created yet.
   drag it to `Ready` or `Planning`: the plan comment then takes over.
 
 If orthanc can't read the comment after an edit, it creates nothing, says what is
-wrong, and moves the card back to `Plan Review`.
+wrong, and moves the card back to `Plan Review`. That includes a blocker that isn't an
+earlier ticket still in the split.
+
+Once the tickets exist, orthanc adds GitHub's "blocked by" links between them. They
+show you which ticket to start next, but orthanc doesn't enforce them: you can
+still drag a blocked ticket to `Building`. After that the links are yours, and
+orthanc doesn't put back one you remove. If GitHub refuses a link, orthanc skips
+it and names it in the comment that lists the new issues.
 
 Approving the same split again creates nothing new, even if you have since edited,
 closed or deleted its tickets. If orthanc was interrupted part way, it creates only
@@ -131,7 +142,8 @@ plan builds from the issue body alone.
 
 A run fails when it crashes, times out, or ends with no result. A result that
 belongs to another lane, such as a plan from `Refining`, is a failure too, and so
-is a split with an empty ticket or too many. After
+is a split with an empty ticket, too many, or a blocker that isn't an earlier
+ticket. After
 any of these but a timeout, orthanc retries the first failure in a lane at once, and says
 why in a comment. The second failure posts the error and moves the card to
 `Blocked`. Dragging the card back into the lane is a new move, so you get a

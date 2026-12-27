@@ -1089,6 +1089,24 @@ place, and splitting an issue in Refining.
   open or closed, that orthanc's App wrote since the record was begun and that no
   record lists. The search doesn't look at the title or the description, which
   someone may have changed.
+- **A ticket names what blocks it by number,** counting from 1 in the list, because
+  titles can repeat or be edited. Only a lower number is allowed, which rules out
+  cycles. The number in a ticket's heading is its identity, so deleting a ticket
+  doesn't renumber the others. A `Blocked by:` line directly below the heading shows
+  the blockers. Without the line there are none, as in proposals from before it.
+- A blocker that was deleted from the proposal makes it unreadable. Dropping the
+  blocker silently could lose an order the person wanted.
+- **The "blocked by" links are added after every ticket exists.** The record holds
+  each ticket's blockers as they were when it was created. orthanc reads a ticket's
+  links, adds the missing ones and marks the ticket linked, so a restart adds none
+  twice. It never touches a marked ticket's links again, so one that a person
+  removes stays removed.
+- When GitHub answers 403, 404, 410 or 422, orthanc reads the links again, skips the
+  link if it is still missing, and names it in the record comment. Otherwise a link
+  GitHub will never accept would hold the card in Building. Any other error, and a
+  403 or 429 that is a rate limit, is retried on the next poll.
+- **The links aren't enforced.** They tell a person what to start next. That person
+  may know better, and moving the card is their decision.
 - The parent link and the milestone go in the call that creates the issue. A
   card that the board added by itself is used as it is. orthanc sets its lane to
   Backlog only if it has none, because it can't tell a board workflow's choice from
@@ -1107,7 +1125,7 @@ or deleting the one unrecorded ticket after a crash, before the next poll. A new
 split of the same issue is a new proposal, and Planning isn't told what the last one
 created (#141).
 
-**Rules out.** An agent that writes to the tracker, tickets created without
+**Rules out.** Holding back a blocked ticket, an agent that writes to the tracker, tickets created without
 approval, and a record kept in the tickets' own descriptions.
 
 ## Builds report their test evidence in the summary

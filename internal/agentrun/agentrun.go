@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -81,6 +82,58 @@ type Result struct {
 type Ticket struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
+	// BlockedBy is the tickets to merge before this one, by their place in the
+	// split, from 1. Only earlier tickets count, so there can't be a cycle.
+	BlockedBy []int `json:"blockedBy,omitempty"`
+}
+
+// UnmarshalJSON decodes a result. A bad blockedBy gives an error that names its
+// ticket and doesn't quote the value, because it reaches a public comment.
+func (r *Result) UnmarshalJSON(b []byte) error {
+	type plain Result
+	var v struct {
+		plain
+		Tickets []struct {
+			Ticket
+			BlockedBy json.RawMessage `json:"blockedBy"`
+		} `json:"tickets"`
+	}
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	*r = Result(v.plain)
+	for i, t := range v.Tickets {
+		if len(t.BlockedBy) > 0 && json.Unmarshal(t.BlockedBy, &t.Ticket.BlockedBy) != nil {
+			return fmt.Errorf("ticket %d has a blockedBy that isn't a list of ticket numbers", i+1)
+		}
+		t.Ticket.BlockedBy = SortBlockers(t.Ticket.BlockedBy)
+		r.Tickets = append(r.Tickets, t.Ticket)
+	}
+	return nil
+}
+
+// SortBlockers puts ticket numbers in order and drops repeats.
+func SortBlockers(by []int) []int {
+	slices.Sort(by)
+	return slices.Compact(by)
+}
+
+// ValidateBlockers reports whether every blocker of ticket n comes before it.
+func ValidateBlockers(n int, by []int) error {
+	for _, b := range by {
+		if b >= 1 && b < n {
+			continue
+		}
+		before := fmt.Sprintf("only tickets 1 to %d come before it", n-1)
+		switch n {
+		case 1:
+			before = "no ticket comes before it"
+		case 2:
+			before = "only ticket 1 comes before it"
+		}
+		return fmt.Errorf("ticket %d is blocked by ticket %d, but %s", n, b, before)
+	}
+	return nil
 }
 
 // Limits on a split, in characters where they count text.
@@ -138,6 +191,9 @@ func (r Result) validateTickets() error {
 	for i, t := range r.Tickets {
 		if err := t.Validate(); err != nil {
 			return fmt.Errorf("ticket %d is unusable: %w", i+1, err)
+		}
+		if err := ValidateBlockers(i+1, t.BlockedBy); err != nil {
+			return err
 		}
 		size += utf8.RuneCountInString(t.Title) + utf8.RuneCountInString(t.Body)
 	}
