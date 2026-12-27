@@ -28,7 +28,7 @@ when the controller restarts.
 | `orthanc_run_tokens_total` | counter | `lane`, `model`, `kind` |
 | `orthanc_run_cost_usd_total` | counter | `lane`, `model` |
 
-`outcome` is `plan`, `refinement`, `summary`, `question`, `no_changes`, `failed`,
+`outcome` is `plan`, `tickets`, `refinement`, `summary`, `question`, `no_changes`, `failed`,
 `timed_out`, `usage_limit` or `cancelled`. `kind` is `input`, `output`,
 `cache_read` or `cache_creation`. The cost is Claude Code's estimate at API
 prices, not money spent on a subscription.

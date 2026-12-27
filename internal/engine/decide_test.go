@@ -59,6 +59,16 @@ func TestDecide(t *testing.T) {
 		{"human lanes need nothing", engine.Input{Lane: lane.PlanReview, Mover: engine.Human}, nil},
 		{"Backlog needs nothing", engine.Input{Lane: lane.Backlog, Mover: engine.Human}, nil},
 
+		// A split in Building: tickets to create, and nothing to build.
+		{"human approves a split: create it, to Backlog", engine.Input{Lane: lane.Building, Mover: engine.Human, Split: engine.SplitReady},
+			[]engine.Action{{Kind: engine.CreateTickets}, A(engine.Move, lane.Backlog)}},
+		{"orthanc moved a split to Building: nothing", engine.Input{Lane: lane.Building, Mover: engine.Self, Split: engine.SplitReady}, nil},
+		{"stranger moved a split to Building: ignore", engine.Input{Lane: lane.Building, Mover: engine.Stranger, Split: engine.SplitReady}, nil},
+		{"human approves a split that can't be read: say so, to Plan Review", engine.Input{Lane: lane.Building, Mover: engine.Human, Split: engine.SplitUnreadable},
+			[]engine.Action{P(engine.PostUnreadableSplit), A(engine.Move, lane.PlanReview)}},
+		{"closed with a split in Building: to Done", engine.Input{Lane: lane.Building, Closed: true, Mover: engine.Human, Split: engine.SplitReady},
+			[]engine.Action{A(engine.Move, lane.Done)}},
+
 		// While a run is going.
 		{"run going in its lane: wait", engine.Input{Lane: lane.Planning, Mover: engine.Self, Run: running(lane.Planning)}, nil},
 		{"card dragged out mid-run: cancel", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Run: running(lane.Planning)},

@@ -44,7 +44,7 @@ func (e *Engine) lastRefinement(comments []gh.Comment) (gh.Comment, bool) {
 }
 
 func (e *Engine) isRefinement(c gh.Comment) bool {
-	if !e.isSelf(c.Author) || strings.HasPrefix(c.Body[max(strings.LastIndex(c.Body, "<!-- orthanc:"), 0):], planMarkerOpen) {
+	if !e.isSelf(c.Author) || endsWithPlan(c.Body) {
 		return false
 	}
 	ok, _ := marker.Decode(c.Body, "refinement", new(refinementMarker))
@@ -77,7 +77,7 @@ const (
 )
 
 // issuesContext renders the open issues other than number self that trusted
-// people opened, in at most room bytes: an index of all of them, then their
+// people opened, and the tickets orthanc created from their splits, in at most room bytes: an index of all of them, then their
 // descriptions, newest first. What doesn't fit is left out, and the index says so.
 func (e *Engine) issuesContext(issues []gh.Issue, self, room int) string {
 	limit := max(min(room, maxIssues), 0)
@@ -86,7 +86,7 @@ func (e *Engine) issuesContext(issues []gh.Issue, self, room int) string {
 	for _, is := range issues {
 		switch {
 		case is.Number == self:
-		case e.trusted(is.Author):
+		case e.trusted(is.Author) || e.isTicket(is):
 			shown = append(shown, is)
 		default:
 			hidden++
