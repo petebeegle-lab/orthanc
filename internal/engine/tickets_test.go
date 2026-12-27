@@ -299,3 +299,20 @@ func TestWhatIsLeftCanBeOneTicketOrNone(t *testing.T) {
 		t.Errorf("read issues %v, want each ticket once a launch", w.gh.issueReads)
 	}
 }
+
+// Going on without a record could propose its tickets again. Approving any split
+// here stops at the same record.
+func TestPlanningWaitsWhileARecordCannotBeRead(t *testing.T) {
+	w := splitWorld(t)
+	c := w.lastComment()
+	good := c.Body
+	c.Body = strings.Replace(good, `"created":[`, `"created":`, 1)
+	w.at(lane.Planning, "petebeegle")
+	w.poll()
+	if len(w.runs.launched) != 1 || !strings.Contains(w.log.String(), "read the tickets of earlier splits") {
+		t.Fatalf("launched %d runs, want only the first; log:\n%s", len(w.runs.launched), w.log)
+	}
+	w.gh.comments[7][len(w.gh.comments[7])-1].Body = good
+	w.poll()
+	wantAll(t, w.runs.launched[1].Context["tickets.md"], "- #200, open")
+}
