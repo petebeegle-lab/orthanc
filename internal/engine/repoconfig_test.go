@@ -189,3 +189,14 @@ func TestATimeoutNamesTheJobsOwnDeadline(t *testing.T) {
 		t.Errorf("comment = %s", body)
 	}
 }
+
+func TestEachLaneTakesItsEffortFromTheRepo(t *testing.T) {
+	for _, l := range []lane.Lane{lane.Refining, lane.Planning, lane.Building} {
+		w, _, _ := configWorld(t, repoconfig.Loaded{SHA: "s1", Settings: repoconfig.Settings{
+			Lanes: map[lane.Lane]repoconfig.LaneSettings{l: {Effort: "xhigh"}},
+		}})
+		if r := w.start(l); r.Effort != "xhigh" || r.Model != "claude-opus-5-6" {
+			t.Errorf("the %s run has effort %q, model %q", l, r.Effort, r.Model)
+		}
+	}
+}

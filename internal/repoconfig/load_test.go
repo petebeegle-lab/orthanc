@@ -70,6 +70,22 @@ func TestLoaderReadsOncePerSHA(t *testing.T) {
 	}
 }
 
+func TestLoaderReadsEveryAgentLanesPrompt(t *testing.T) {
+	src := &fakeSource{branch: "main", sha: "s1", files: map[string]string{
+		repoconfig.Path: "lanes:\n  refining:\n    prompt: r.md\n  planning:\n    prompt: p.md\n  building:\n    prompt: b.md\n",
+		"r.md":          "Refine.", "p.md": "Plan.", "b.md": "Build.",
+	}}
+	got, err := repoconfig.NewLoader(src).Load(context.Background(), "o/r")
+	if err != nil || got.Err != nil {
+		t.Fatalf("Load = %+v, %v", got, err)
+	}
+	for l, want := range map[lane.Lane]string{lane.Refining: "Refine.", lane.Planning: "Plan.", lane.Building: "Build."} {
+		if got.Prompts[l] != want {
+			t.Errorf("%s prompt = %q, want %q", l, got.Prompts[l], want)
+		}
+	}
+}
+
 func TestLoaderMissingFileIsDefaults(t *testing.T) {
 	src := &fakeSource{branch: "main", sha: "s1"}
 	got, err := repoconfig.NewLoader(src).Load(context.Background(), "o/r")

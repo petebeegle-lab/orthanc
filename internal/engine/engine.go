@@ -464,7 +464,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		}
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
-		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: efforts[l],
+		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: cfg.Settings.Effort(l, efforts[l]),
 		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		LabSHA: labLoaded.SHA, Lab: lab,
