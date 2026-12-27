@@ -47,13 +47,12 @@ func TestATicketsResultIsCheckedTicketByTicket(t *testing.T) {
 		r    agentrun.Result
 		want []string // in the error; none when the result is usable
 	}{
-		"two tickets":    {tickets(2, nil), nil},
+		"one ticket":     {tickets(1, nil), nil},
 		"ten tickets":    {tickets(10, nil), nil},
 		"longest title":  {tickets(2, func(ts []agentrun.Ticket) { ts[0].Title = strings.Repeat("é", 256) }), nil},
 		"most text":      {tickets(2, func(ts []agentrun.Ticket) { ts[0].Body = strings.Repeat("é", 49_000) }), nil},
-		"no tickets":     {tickets(0, nil), []string{"0 tickets", "2 to 10"}},
-		"one ticket":     {tickets(1, nil), []string{"1 ticket", "2 to 10"}},
-		"eleven tickets": {tickets(11, nil), []string{"11 tickets", "2 to 10"}},
+		"no tickets":     {tickets(0, nil), []string{"0 tickets", "1 to 10"}},
+		"eleven tickets": {tickets(11, nil), []string{"11 tickets", "1 to 10"}},
 		"no title":       {tickets(3, func(ts []agentrun.Ticket) { ts[1].Title = " " }), []string{"ticket 2", "title is empty"}},
 		"no body":        {tickets(3, func(ts []agentrun.Ticket) { ts[2].Body = "\n" }), []string{"ticket 3", "body is empty"}},
 		"long title":     {tickets(3, func(ts []agentrun.Ticket) { ts[0].Title = strings.Repeat("x", 257) }), []string{"ticket 1", "257 characters", "256"}},

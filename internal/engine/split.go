@@ -73,21 +73,23 @@ func blockersText(by []int) string {
 }
 
 var (
-	blockedByLine = regexp.MustCompile(`(?i)^(?:\*\*)?blocked by(?:\*\*)?:(?:\*\*)?(.*)$`)
+	// blockedByLine also matches a line with no colon, or with a bullet before it.
+	blockedByLine = regexp.MustCompile(`(?i)^(?:[-+*][ \t]+)?[*_]*blocked[ \t]+by([^a-z0-9].*)?$`)
 	blockerName   = regexp.MustCompile(`(?i)^ticket[ \t]+(\d+)$`)
 )
 
 // readBlockers takes the "Blocked by" line off the text below a ticket's heading.
-// Only the line directly below the heading is one, so that a ticket's own text can
-// say "Blocked by:" too. Without the line, nothing blocks the ticket: proposals
-// from before there were blockers don't have it.
+// Only the first line there that isn't blank can be one, so that a ticket's own text
+// can say "Blocked by:" below it. That line is one if it starts with the words at
+// all: a mistyped one must not lose the blocker silently. Without the line, nothing
+// blocks the ticket: proposals from before there were blockers don't have it.
 func readBlockers(text string) (by []int, body string, err error) {
-	first, rest, _ := strings.Cut(text, "\n")
+	first, rest, _ := strings.Cut(strings.TrimLeft(text, " \t\n"), "\n")
 	m := blockedByLine.FindStringSubmatch(strings.TrimSpace(first))
 	if m == nil {
 		return nil, text, nil
 	}
-	list := strings.TrimSpace(m[1])
+	list := strings.Trim(m[1], "*_: \t")
 	if list == "" || strings.EqualFold(list, "nothing") {
 		return nil, rest, nil
 	}
@@ -105,7 +107,7 @@ func readBlockers(text string) (by []int, body string, err error) {
 	return agentrun.SortBlockers(by), rest, nil
 }
 
-var errBlockersLine = errors.New("has a `Blocked by:` line that doesn't read like `ticket 1, ticket 2`, or `nothing`")
+var errBlockersLine = errors.New("has a `Blocked by:` line that doesn't read like `Blocked by: ticket 1, ticket 2`, or `Blocked by: nothing`")
 
 // checkBlockers names every ticket with a blocker that isn't an earlier ticket of
 // the split. A person who deletes a ticket may have to change several others.

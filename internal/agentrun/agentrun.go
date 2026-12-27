@@ -138,7 +138,9 @@ func ValidateBlockers(n int, by []int) error {
 
 // Limits on a split, in characters where they count text.
 const (
-	MinTickets = 2
+	// MinTickets is 1 for an issue that was split before and has one piece left.
+	// The planning prompt asks for at least 2 the first time.
+	MinTickets = 1
 	MaxTickets = 10
 	// MaxTicketTitle is GitHub's own limit for an issue's title.
 	MaxTicketTitle = 256
@@ -181,11 +183,7 @@ func (r Result) Validate() error {
 
 func (r Result) validateTickets() error {
 	if n := len(r.Tickets); n < MinTickets || n > MaxTickets {
-		s := "s"
-		if n == 1 {
-			s = ""
-		}
-		return fmt.Errorf("the split has %d ticket%s, and needs %d to %d", n, s, MinTickets, MaxTickets)
+		return fmt.Errorf("the split has %d tickets, and needs %d to %d", n, MinTickets, MaxTickets)
 	}
 	size := utf8.RuneCountInString(r.Body)
 	for i, t := range r.Tickets {
