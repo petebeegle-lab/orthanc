@@ -66,6 +66,9 @@ type GitHub interface {
 	CreatePR(ctx context.Context, repo string, p gh.NewPR) (gh.PR, error)
 	OpenIssues(ctx context.Context, repo string) ([]gh.Issue, error)
 	OpenMilestones(ctx context.Context, repo string) ([]gh.Milestone, error)
+	ParentIssue(ctx context.Context, repo string, number int) (gh.Parent, error)
+	CreateSubIssue(ctx context.Context, p gh.Parent, title, body string) (id string, number int, err error)
+	AddCard(ctx context.Context, projectID, issueID string) (itemID, lane string, err error)
 }
 
 // Runs starts and inspects agent runs.
@@ -81,7 +84,7 @@ type Runs interface {
 // are in-memory counters".
 type Metrics interface {
 	// RunFinished reports a run that has ended and whose Job was deleted. The
-	// outcome is plan, refinement, summary, question, no_changes, failed,
+	// outcome is plan, tickets, refinement, summary, question, no_changes, failed,
 	// timed_out, usage_limit or cancelled. usage is nil when Claude reported none.
 	RunFinished(l lane.Lane, outcome, model string, d time.Duration, usage *agentrun.Usage)
 	// Queued reports how long a card waited before its first run in l started.
@@ -286,6 +289,16 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 			}
 			in.OpenPR = pr != nil && pr.State == "open"
 		}
+		// The move to Building approves the current plan, which may be a split.
+		if run == nil && !in.Closed && in.Lane == lane.Building && (in.Mover == Human || in.Mover == Self) {
+			s, err := e.currentSplit(ctx, c.Issue.Repo, c.Issue.Number)
+			if err != nil {
+				e.Log.ErrorContext(ctx, "look for a split; will retry next poll", "issue", c.Issue.Number, "err", err)
+				cardOwed = true
+				continue
+			}
+			in.Split = s.state()
+		}
 		actions := Decide(in)
 		if len(actions) == 0 {
 			continue
@@ -377,6 +390,8 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh
 			err = e.move(ctx, board, c, a.Lane)
 		case Launch:
 			err = e.launch(ctx, c, run, a.Lane)
+		case CreateTickets:
+			err = e.createTickets(ctx, board, c)
 		case Hold:
 			err = e.Runs.Hold(ctx, run.ID, e.retryAt(run.Outcome))
 		case CancelRun, DeleteRun:
@@ -427,7 +442,13 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		return err
 	}
 	files := map[string]string{"issue.md": e.issueContext(c.Issue, comments)}
-	if plan, ok := e.plan(comments); ok {
+	// Only a build takes a ticket's description for its plan. The other lanes'
+	// prompts say plan.md is an earlier run's.
+	planOf := func() (string, bool) { return e.plan(comments) }
+	if l == lane.Building {
+		planOf = func() (string, bool) { return e.planFor(c.Issue, comments) }
+	}
+	if plan, ok := planOf(); ok {
 		files["plan.md"] = plan
 	}
 	question, hasQuestion := e.question(comments, l)
@@ -534,12 +555,12 @@ func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
-// the allowlist, and orthanc's own comments, are left out: its plan, its
+// the allowlist, other than a ticket's own (see isTicket), and orthanc's own comments, are left out: its plan, its
 // last question and its last proposal have files of their own.
 func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (#%d)\n\n", is.Title, is.Number)
-	if e.Trust.Allows(is.Author) {
+	if e.Trust.Allows(is.Author) || e.isTicket(is) {
 		b.WriteString(strings.TrimSpace(is.Body) + "\n")
 	} else {
 		b.WriteString("(The issue's description is left out: its author is not on orthanc's allowlist.)\n")
@@ -560,10 +581,18 @@ func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 
 type planMarker struct {
 	Run string `json:"run"`
+	// Split is how many tickets the run proposed in place of a plan, 0 for a plan.
+	Split int `json:"split,omitempty"`
 }
 
 // planMarkerOpen is how the marker on a plan comment starts.
 const planMarkerOpen = "<!-- orthanc:plan "
+
+// endsWithPlan reports whether body's last marker is a plan's, so that any other
+// marker in it may be the agent's own text.
+func endsWithPlan(body string) bool {
+	return strings.HasPrefix(body[max(strings.LastIndex(body, "<!-- orthanc:"), 0):], planMarkerOpen)
+}
 
 // planComment returns orthanc's current plan comment and its marker. The marker
 // is the comment's last: the plan above it can quote one.
@@ -586,9 +615,16 @@ func (e *Engine) planComment(comments []gh.Comment) (gh.Comment, planMarker, boo
 // put it. Text that a person's edit makes doubtful is kept: an extra line does
 // a run no harm, and a missing one does.
 func (e *Engine) plan(comments []gh.Comment) (string, bool) {
-	c, _, ok := e.planComment(comments)
+	c, m, ok := e.planComment(comments)
 	if !ok {
 		return "", false
+	}
+	if m.Split > 0 {
+		if reason, tickets, err := readSplit(c.Body, m); err == nil {
+			return splitText(reason, tickets), true
+		}
+		// An edit broke it. The run gets the comment as it is.
+		return strings.TrimSpace(c.Body[:strings.LastIndex(c.Body, planMarkerOpen)]), true
 	}
 	i := strings.LastIndex(c.Body, planMarkerOpen)
 	_, below, _ := strings.Cut(c.Body[i:], "-->")
@@ -675,13 +711,20 @@ var planFooterAtEnd = regexp.MustCompile(regexp.QuoteMeta(planFooter) +
 
 func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind PostKind) error {
 	repo, n := c.Issue.Repo, c.Issue.Number
+	if kind == PostUnreadableSplit { // no run is involved
+		return e.postUnreadable(ctx, c)
+	}
 	body := ""
 	if run.Outcome != nil && run.Outcome.Result != nil {
 		body = strings.TrimSpace(run.Outcome.Result.Body)
 	}
 	switch kind {
 	case PostPlan:
-		return e.upsertPlan(ctx, repo, n, run, body)
+		if run.Outcome.Result.Kind == agentrun.Tickets {
+			return e.upsertPlan(ctx, repo, n, e.splitComment(run, run.Outcome.Result))
+		}
+		return e.upsertPlan(ctx, repo, n, fmt.Sprintf("%s\n\n%s\n%s and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n%s\n\n%s",
+			planHeader, body, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID})))
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostRefinement:
@@ -730,6 +773,9 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			}
 		case run.Outcome.Result.Kind == agentrun.Refinement:
 			what = markRefinement(run, body)
+		case run.Outcome.Result.Kind == agentrun.Tickets:
+			what = escapeMarkers(splitText(body, number(run.Outcome.Result.Tickets))) +
+				"\n\nThis split can't be approved. For one that can, drag the card back to **Planning**."
 		}
 		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
@@ -827,9 +873,8 @@ func (e *Engine) postOnce(ctx context.Context, repo string, n int, kind, runID, 
 	return err
 }
 
-func (e *Engine) upsertPlan(ctx context.Context, repo string, n int, run *runner.State, plan string) error {
-	body := fmt.Sprintf("%s\n\n%s\n%s and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n%s\n\n%s",
-		planHeader, plan, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID}))
+// upsertPlan writes body, a plan or a split, as the issue's one plan comment.
+func (e *Engine) upsertPlan(ctx context.Context, repo string, n int, body string) error {
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {
 		return err
@@ -1018,6 +1063,8 @@ func outcomeLabel(r *runner.State) string {
 		return "question"
 	case r.Lane == lane.Refining:
 		return "refinement"
+	case o.Result.Kind == agentrun.Tickets:
+		return "tickets"
 	case r.Lane == lane.Planning:
 		return "plan"
 	case o.Pushed:

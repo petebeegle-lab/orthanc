@@ -28,6 +28,10 @@ If an issue is too thin to plan from, drag its card to `Refining` first. An agen
 proposes a fuller description in a comment, and the card goes back to `Backlog`.
 You copy what you want into the issue.
 
+If an issue is too big for one pull request, the agent may propose smaller tickets
+in place of a plan. When you drag the card to `Building`, orthanc creates them as
+sub-issues in `Backlog`, each with its own plan.
+
 If an agent needs an answer, or a run fails twice, the card moves to
 `Blocked` with a comment that says why. [Lanes](lanes.md) describes every lane.
 
@@ -35,9 +39,11 @@ If an agent needs an answer, or a run fails twice, the card moves to
 
 - An agent edits code, commits, and writes a result. It never holds a GitHub
   token. A separate step pushes the one branch orthanc named.
-- orthanc does every other GitHub write: comments, pull requests, card moves.
+- orthanc does every other GitHub write: comments, pull requests, card moves, and
+  the tickets of a split you approved.
 - Only users on the [allowlist](configuration.md) reach an agent. Text from
   anyone else never enters an agent's context, and their card moves are ignored.
+  The tickets orthanc creates from a split you approved count as yours.
 - Your move wins. If you drag a card while a run is going, the run's result
   becomes a comment and the card stays where you put it.
 

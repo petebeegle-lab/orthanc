@@ -12,6 +12,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Paths inside the agent pod.
@@ -64,23 +65,84 @@ const (
 	// Refinement is a proposed issue description. Only a Refining run returns
 	// one, and it returns nothing else but a question.
 	Refinement Kind = "refinement"
+	// Tickets is a proposal to split a big issue. Only a Planning run returns
+	// one. Its Body says why, and its Tickets are in the order to build them.
+	Tickets Kind = "tickets"
 )
 
 // Result is the file the agent writes at ResultFile.
 type Result struct {
-	Kind Kind   `json:"kind"`
-	Body string `json:"body"`
+	Kind    Kind     `json:"kind"`
+	Body    string   `json:"body"`
+	Tickets []Ticket `json:"tickets,omitempty"` // only for the kind Tickets
+}
+
+// Ticket is one smaller issue of a split. Its Body is the plan to build it from.
+type Ticket struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+}
+
+// Limits on a split, in characters where they count text.
+const (
+	MinTickets = 2
+	MaxTickets = 10
+	// MaxTicketTitle is GitHub's own limit for an issue's title.
+	MaxTicketTitle = 256
+	// maxTicketsText keeps the whole proposal within one comment, which GitHub
+	// limits to 65,536 characters.
+	maxTicketsText = 50_000
+)
+
+// Validate reports whether t can become an issue.
+func (t Ticket) Validate() error {
+	n := utf8.RuneCountInString(t.Title)
+	switch {
+	case strings.TrimSpace(t.Title) == "":
+		return errors.New("its title is empty")
+	case strings.ContainsAny(t.Title, "\r\n"):
+		return errors.New("its title has a line break")
+	case n > MaxTicketTitle:
+		return fmt.Errorf("its title is %d characters, over the limit of %d", n, MaxTicketTitle)
+	case strings.TrimSpace(t.Body) == "":
+		return errors.New("its body is empty")
+	}
+	return nil
 }
 
 // Validate reports whether r is a usable result.
 func (r Result) Validate() error {
 	switch r.Kind {
-	case Summary, Plan, Refinement, Question:
+	case Summary, Plan, Refinement, Question, Tickets:
 	default:
-		return fmt.Errorf("result kind %q is not summary, plan, refinement or question", r.Kind)
+		return fmt.Errorf("result kind %q is not summary, plan, refinement, question or tickets", r.Kind)
 	}
 	if strings.TrimSpace(r.Body) == "" {
 		return errors.New("result body is empty")
+	}
+	if r.Kind == Tickets {
+		return r.validateTickets()
+	}
+	return nil
+}
+
+func (r Result) validateTickets() error {
+	if n := len(r.Tickets); n < MinTickets || n > MaxTickets {
+		s := "s"
+		if n == 1 {
+			s = ""
+		}
+		return fmt.Errorf("the split has %d ticket%s, and needs %d to %d", n, s, MinTickets, MaxTickets)
+	}
+	size := utf8.RuneCountInString(r.Body)
+	for i, t := range r.Tickets {
+		if err := t.Validate(); err != nil {
+			return fmt.Errorf("ticket %d is unusable: %w", i+1, err)
+		}
+		size += utf8.RuneCountInString(t.Title) + utf8.RuneCountInString(t.Body)
+	}
+	if size > maxTicketsText {
+		return errors.New("the split is over the limit of 50,000 characters for its reason and tickets together")
 	}
 	return nil
 }

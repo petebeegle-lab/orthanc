@@ -10,12 +10,12 @@ order.
 
 | Lane | Worked by | Meaning |
 | --- | --- | --- |
-| `Backlog` | nobody | Issues that are not ready to start. A card comes back here from `Refining`, with a proposal to read. |
+| `Backlog` | nobody | Issues that are not ready to start. A card comes back here from `Refining`, with a proposal to read. The tickets of an approved [split](#splitting-a-big-issue) start here too. |
 | `Refining` | an agent | Optional. Drag a thin issue here, and an agent proposes a fuller description in a comment. See [Refining](#refining-a-thin-issue). |
 | `Ready` | you | Drag a card here to start work. orthanc moves it to `Planning`. |
-| `Planning` | an agent | An agent reads the issue and posts a plan comment. |
+| `Planning` | an agent | An agent reads the issue and posts a plan comment. For an issue too big for one pull request, it may propose [smaller tickets](#splitting-a-big-issue) instead. |
 | `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
-| `Building` | an agent | An agent builds the change, and orthanc opens a pull request. |
+| `Building` | an agent | An agent builds the change, and orthanc opens a pull request. If the plan is a split, orthanc creates its tickets instead. |
 | `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's comments, reviews, inline comments and diff. |
 | `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
 | `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
@@ -59,6 +59,35 @@ The agent is given only issues and milestones opened by people on the allowlist.
 In a large backlog, some descriptions are cut or left out to fit, and the agent
 is told which.
 
+## Splitting a big issue
+
+Planning can answer a big issue with 2 to 10 smaller tickets in place of a plan.
+orthanc posts them in the plan comment, in the order to build them, and moves the
+card to `Plan Review`. Nothing is created yet.
+
+- **To change the split,** edit a ticket's title or text in the comment, or delete
+  a ticket. Leave the hidden `orthanc:` markers of the others as they are. For more,
+  comment and drag the card back to `Planning`.
+- **To approve it,** drag the card to `Building`. orthanc creates the tickets as the
+  comment then reads: sub-issues of this one, in its milestone if it has one, in
+  `Backlog`. No run starts, and it doesn't wait for a slot. The original card goes
+  to `Backlog`, still open, with a comment that lists the new issues.
+- **To build a ticket,** drag it to `Building`. Its description is its plan, as it
+  reads then, so you can edit or replace it first. To have it planned again,
+  drag it to `Ready` or `Planning`: the plan comment then takes over.
+
+If orthanc can't read the comment after an edit, it creates nothing, says what is
+wrong, and moves the card back to `Plan Review`.
+
+Approving the same split again creates nothing new, even if you have since edited,
+closed or deleted its tickets. If orthanc was interrupted part way, it creates only
+the missing ones. It knows from its comment that lists the new issues, so don't
+delete that one. For more tickets, drag the card to `Planning`: a new split is a new
+proposal, and may repeat work that a ticket already covers.
+
+If a workflow on your board gives new cards a lane other than `Backlog`, orthanc
+leaves them there.
+
 ## Waiting for a slot
 
 At most `maxConcurrentRuns` runs are active at once, across every board. A card
@@ -101,7 +130,8 @@ plan builds from the issue body alone.
 ## Failed runs and `Blocked`
 
 A run fails when it crashes, times out, or ends with no result. A result that
-belongs to another lane, such as a plan from `Refining`, is a failure too. After
+belongs to another lane, such as a plan from `Refining`, is a failure too, and so
+is a split with an empty ticket or too many. After
 any of these but a timeout, orthanc retries the first failure in a lane at once, and says
 why in a comment. The second failure posts the error and moves the card to
 `Blocked`. Dragging the card back into the lane is a new move, so you get a

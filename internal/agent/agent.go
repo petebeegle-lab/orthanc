@@ -450,8 +450,14 @@ func readResult(path string, secrets []string) (agentrun.Result, error) {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return agentrun.Result{}, fmt.Errorf("the agent's result is not valid JSON: %w", err)
 	}
-	if containsSecret(string(r.Kind), secrets) || containsSecret(r.Body, secrets) {
-		return agentrun.Result{}, errSecretInResult
+	decoded := []string{string(r.Kind), r.Body}
+	for _, t := range r.Tickets {
+		decoded = append(decoded, t.Title, t.Body)
+	}
+	for _, text := range decoded {
+		if containsSecret(text, secrets) {
+			return agentrun.Result{}, errSecretInResult
+		}
 	}
 	if err := r.Validate(); err != nil {
 		return agentrun.Result{}, fmt.Errorf("the agent's result is unusable: %w", err)

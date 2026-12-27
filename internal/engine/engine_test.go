@@ -80,18 +80,32 @@ type fakeGitHub struct {
 	issues                   []gh.Issue
 	milestones               []gh.Milestone
 	issuesErr, milestonesErr error
+
+	tickets []*fakeTicket // the issues orthanc created; see split_test.go
+	// autoLane is the lane of the card the board adds by itself for each new
+	// issue; nil when it adds none.
+	autoLane  *string
+	milestone string // of issue 7
 }
 
 func newFakeGitHub() *fakeGitHub {
 	return &fakeGitHub{comments: map[int][]gh.Comment{}, prs: map[string]*gh.PR{}, nextID: 100}
 }
 
-func (f *fakeGitHub) MoveCard(_ context.Context, _, _, _, option string) error {
+func (f *fakeGitHub) MoveCard(_ context.Context, _, item, _, option string) error {
 	if f.moveErr != nil {
 		return f.moveErr
 	}
-	f.moves = append(f.moves, strings.TrimPrefix(option, "opt-"))
-	return nil
+	return f.faults.do(func() {
+		to := strings.TrimPrefix(option, "opt-")
+		for _, t := range f.tickets {
+			if t.Item == item {
+				t.Lane = to
+				return
+			}
+		}
+		f.moves = append(f.moves, to)
+	})
 }
 
 func (f *fakeGitHub) Comments(_ context.Context, _ string, n int) ([]gh.Comment, error) {
@@ -123,8 +137,7 @@ func (f *fakeGitHub) UpdateComment(_ context.Context, _ string, id int64, body s
 	for n, cs := range f.comments {
 		for i := range cs {
 			if cs[i].ID == id {
-				f.comments[n][i].Body = body
-				return nil
+				return f.faults.do(func() { f.comments[n][i].Body = body })
 			}
 		}
 	}

@@ -22,11 +22,12 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 - **Agents only change code.** The agent edits, commits and writes a result
   file. It never holds a GitHub token. A separate push step pushes the one
   branch the controller named. The controller does all other GitHub writes:
-  comments, pull requests, card moves.
+  comments, pull requests, card moves, and the tickets of an approved split.
 - **The human's move wins.** If a card moved while a run was going, the run's
   result becomes a comment and the card stays where the human put it.
 - **Only allowlisted authors reach an agent.** Text from anyone else never
-  enters an agent's context.
+  enters an agent's context. Issues that orthanc's App created from an approved
+  split count as allowlisted.
 - **Config and prompts come from the default branch** of the target repo,
   never from an agent's branch.
 - **No secret values in the repo.** The chart refers to Secrets by name.

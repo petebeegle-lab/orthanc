@@ -57,6 +57,9 @@ type Input struct {
 	// OpenPR is true when the issue's branch already has an open pull request.
 	// It is looked up only for a build that pushed nothing.
 	OpenPR bool
+	// Split is set when the issue's current plan is a split. It is looked up only
+	// for a card in Building with no run.
+	Split SplitState
 }
 
 // ActionKind is one step the engine takes.
@@ -64,12 +67,13 @@ type ActionKind int
 
 // The steps.
 const (
-	Launch    ActionKind = iota // start a run for Lane
-	Move                        // move the card to Lane
-	Post                        // write a comment or PR; see PostKind
-	CancelRun                   // stop a running Job
-	DeleteRun                   // remove a finished Job once its result is handled
-	Hold                        // record that the run hit the usage limit, and when to retry
+	Launch        ActionKind = iota // start a run for Lane
+	Move                            // move the card to Lane
+	Post                            // write a comment or PR; see PostKind
+	CancelRun                       // stop a running Job
+	DeleteRun                       // remove a finished Job once its result is handled
+	Hold                            // record that the run hit the usage limit, and when to retry
+	CreateTickets                   // create the issues of an approved split
 )
 
 // PostKind is what a Post writes.
@@ -77,17 +81,18 @@ type PostKind int
 
 // The posts.
 const (
-	PostPlan       PostKind = iota // create or update the plan comment
-	PostQuestion                   // the agent's question
-	PostPR                         // open the PR, or comment the summary on the open one
-	PostNoChanges                  // a build that committed nothing, with no open PR
-	PostFailure                    // why the run failed
-	PostLate                       // a result that arrived after the human moved the card
-	PostCancelled                  // a run stopped because the card moved
-	PostHeld                       // a run on hold for the Claude usage limit
-	PostRetry                      // a failed run is being retried once
-	PostTimeout                    // a run that hit its time limit, which is not retried
-	PostRefinement                 // the proposed issue description
+	PostPlan            PostKind = iota // create or update the plan comment
+	PostQuestion                        // the agent's question
+	PostPR                              // open the PR, or comment the summary on the open one
+	PostNoChanges                       // a build that committed nothing, with no open PR
+	PostFailure                         // why the run failed
+	PostLate                            // a result that arrived after the human moved the card
+	PostCancelled                       // a run stopped because the card moved
+	PostHeld                            // a run on hold for the Claude usage limit
+	PostRetry                           // a failed run is being retried once
+	PostTimeout                         // a run that hit its time limit, which is not retried
+	PostRefinement                      // the proposed issue description
+	PostUnreadableSplit                 // why an approved split can't be created
 )
 
 // Action is one step, with its argument.
@@ -109,6 +114,8 @@ func (a Action) String() string {
 		return "hold"
 	case CancelRun:
 		return "cancel"
+	case CreateTickets:
+		return "create tickets"
 	default:
 		return "delete"
 	}
@@ -169,6 +176,15 @@ func Decide(in Input) []Action {
 	}
 
 	switch {
+	case in.Lane == lane.Building && in.Split != NoSplit:
+		// There is nothing to build here. Only a person's move approves a split.
+		switch {
+		case in.Mover != Human:
+			return nil
+		case in.Split == SplitUnreadable:
+			return []Action{{Kind: Post, Post: PostUnreadableSplit}, {Kind: Move, Lane: lane.PlanReview}}
+		}
+		return []Action{{Kind: CreateTickets}, {Kind: Move, Lane: lane.Backlog}}
 	case in.Lane == lane.Ready && in.Mover == Human:
 		return []Action{{Kind: Move, Lane: lane.Planning}, {Kind: Launch, Lane: lane.Planning}}
 	case in.Lane.IsAgent() && (in.Mover == Human || in.Mover == Self):
@@ -187,12 +203,16 @@ func isFailure(r *runner.State) bool {
 
 // wrongKind reports whether a run's result is one its lane can't return: a
 // refinement comes from Refining alone, and Refining returns nothing else but a
-// question. Posting it as something it isn't would hide the mistake.
+// question; tickets come from Planning alone. Posting it as something it isn't
+// would hide the mistake.
 func wrongKind(r *runner.State) bool {
 	if r.Outcome == nil || r.Outcome.Result == nil {
 		return false
 	}
 	kind := r.Outcome.Result.Kind
+	if kind == agentrun.Tickets {
+		return r.Lane != lane.Planning
+	}
 	return kind != agentrun.Question && (kind == agentrun.Refinement) != (r.Lane == lane.Refining)
 }
 

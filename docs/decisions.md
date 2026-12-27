@@ -261,7 +261,9 @@ comment on each waiting card, which would add GitHub writes on every poll.
 - A run fails when it crashes, times out, or ends with no result (no outcome
   line, no result, or an error in the outcome). So does a run whose result is of
   the wrong kind: `refinement` comes from Refining alone, and Refining returns
-  nothing else but a question. A question, or a build that
+  nothing else but a question; `tickets` comes from Planning alone. A list of
+  tickets that breaks a limit is no usable result either, and the reason names the
+  ticket. A question, or a build that
   committed nothing, is a result, not a failure, and is never retried. Nor is
   a run held for the usage limit: it waits and relaunches without using up
   the retry.
@@ -368,6 +370,13 @@ needs only a different secret.
   each has its own file. All are found by
   the marker on a comment orthanc wrote; a copy in anyone else's comment is
   ignored.
+- A build of a ticket that orthanc created from a split gets the ticket's
+  description as `/context/plan.md`, as it reads when the run starts, until the
+  ticket has a plan comment of its own (see "A split is created only once a person
+  approves it"). So does its retro. Planning and Refining don't: their prompts
+  call the plan an earlier run's.
+- A split comes back to Planning in `plan.md`, as the reason and the tickets,
+  without its hidden markers.
 - The plan comes back whole, whatever it contains. orthanc removes only its own
   header, its own marker (the comment's last plan marker) and its footer, and
   the footer only where it ends the comment. A `---` line or a quoted footer
@@ -541,6 +550,14 @@ would make the board untrustworthy.
 
 - Issue bodies, comments and reviews reach an agent only when an allowlisted
   GitHub user wrote them. Card moves by anyone else are ignored.
+- The description of an issue that orthanc's own App created counts too. orthanc
+  creates issues only from a split that an allowlisted person approved. The check
+  is on the issue's author, which no edit changes, and GitHub must say the author is
+  a bot, because a person can have a login like the App's name. A marker or a
+  parent link doesn't count: anyone can copy the first, and removing the second
+  would hide the ticket's text.
+- Edits aren't attributed. Someone with write access can edit an allowlisted
+  person's text, a plan or a ticket, and orthanc doesn't check who did.
 
 **Why.** Text is the only way to steer an agent, so text from strangers is
 prompt injection. The rule holds even if a repo becomes public.
@@ -892,7 +909,7 @@ downgrades Docusaurus.
   after its result is handled, and `Launcher.All` skips Jobs already being
   deleted, so a post or move that is retried on a later poll can't count the
   run twice. A delete that fails records nothing; the next poll tries again.
-- `outcome` is `plan`, `refinement`, `summary`, `question`, `no_changes`, `failed`,
+- `outcome` is `plan`, `tickets`, `refinement`, `summary`, `question`, `no_changes`, `failed`,
   `timed_out`, `usage_limit` (a held run, counted when it is relaunched or
   dropped) or `cancelled` (the card moved mid-run; the run ends at the cancel).
   A run's duration is its Job's start to its completion or failure.
@@ -1034,6 +1051,64 @@ has been spent on them.
 
 **Rules out.** Editing the issue for the person, one proposal comment updated in
 place, and splitting an issue in Refining.
+
+## A split is created only once a person approves it
+
+- A Planning run can answer a big issue with `tickets`: a reason, and 2 to 10
+  smaller tickets in the order to build them. Each has a title of at most 256
+  characters and a body, and all the text together is at most 50,000 characters, so
+  that it fits in one comment. Each body is a plan to build that ticket from.
+- The planning prompt says to split only work that won't fit one run or one
+  reviewable pull request, and not when a piece can't be reviewed and merged on its
+  own. Its rules for a ticket come from the `to-tickets` skill in
+  [mattpocock/skills](https://github.com/mattpocock/skills): each one works end to
+  end. They are in the prompt because that skill talks to a person and writes to a
+  tracker, and a run can do neither.
+- **orthanc creates the issues, not the agent.** The agent never holds a GitHub
+  token, so nothing it reads can make it write to the tracker, and a person sees
+  every ticket before it exists.
+- **The proposal is the plan comment.** It goes where a plan goes, and a new plan or
+  split replaces it. Its marker is a plan's, with the number of tickets. A hidden
+  marker with a number sits above each ticket, and any other marker in the text is
+  escaped, and unescaped when the issue is created.
+- **Moving the card to Building approves it,** as with a plan. orthanc creates what
+  the comment says at that moment, edits included, then moves the original to
+  Backlog, still open. It starts no run, so it needs no slot and doesn't wait for a
+  usage limit. Only a move by an allowlisted person counts, not one by orthanc.
+- If an edit makes the proposal unreadable, nothing is created. A comment says what
+  is wrong, and the card goes back to Plan Review. A ticket that lost its marker is
+  an error, because it would otherwise become the end of the ticket above.
+- **A comment on the original issue records what was created,** one for each approved
+  split. Editing, closing, detaching or deleting a ticket doesn't change it, so
+  approving the same split again creates only what is missing from it, and nothing
+  once it is finished. The author and parent link of an issue aren't enough: they
+  don't say which ticket it is, and they are gone when the ticket is.
+- **Tickets are created one at a time, and the record is written first.** It names
+  the ticket about to be created, then that ticket's issue number and the next. So
+  after a crash at most one issue is missing from the record. It is the sub-issue,
+  open or closed, that orthanc's App wrote since the record was begun and that no
+  record lists. The search doesn't look at the title or the description, which
+  someone may have changed.
+- The parent link and the milestone go in the call that creates the issue. A
+  card that the board added by itself is used as it is. orthanc sets its lane to
+  Backlog only if it has none, because it can't tell a board workflow's choice from
+  a person's.
+- `/context/plan.md` for a ticket's build is its description (see "Every run starts
+  a fresh session"), so a ticket can go straight to Building.
+
+**Why.** A plan for a big issue gives one long diff to review. Planning each piece
+again would cost more than not splitting, so the approved text has to be enough to
+build from. A person approves it because new issues are hard to take back, and
+because orthanc's own issues reach an agent.
+
+**What it doesn't cover.** Deleting the record comment, or its marker, loses the
+record, and approving that split again creates its tickets again. So does detaching
+or deleting the one unrecorded ticket after a crash, before the next poll. A new
+split of the same issue is a new proposal, and Planning isn't told what the last one
+created (#141).
+
+**Rules out.** An agent that writes to the tracker, tickets created without
+approval, and a record kept in the tickets' own descriptions.
 
 ## Builds report their test evidence in the summary
 
