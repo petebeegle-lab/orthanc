@@ -83,6 +83,10 @@ type fakeGitHub struct {
 
 	tickets []*fakeTicket // the issues orthanc created; see split_test.go
 	links   fakeLinks     // see blockers_test.go
+	// Reads of a ticket and of the parent, and what they fail with, if anything.
+	issueReads          []int
+	parentReads         int
+	issueErr, parentErr error
 	// autoLane is the lane of the card the board adds by itself for each new
 	// issue; nil when it adds none.
 	autoLane  *string

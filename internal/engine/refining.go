@@ -103,17 +103,36 @@ func (e *Engine) issuesContext(issues []gh.Issue, self, room int) string {
 		return fit(head, limit)
 	}
 
+	entries := make([]listing, len(shown))
+	for i, is := range shown {
+		entries[i] = issueListing(fmt.Sprintf("- #%d", is.Number), is, clip(is.Body))
+	}
+	return withIndex(head, entries, limit)
+}
+
+// listing is one issue in a list for an agent: its line in the index, and the
+// section that holds its description, "" when there is none.
+type listing struct{ line, section string }
+
+// issueListing is the listing of an issue whose line starts with lead.
+func issueListing(lead string, is gh.Issue, body string) listing {
+	line := lead + ": " + is.Title
+	if body == "" {
+		return listing{line: line + " (no description)"}
+	}
+	return listing{line: line, section: fmt.Sprintf("\n# Issue #%d: %s\n\n%s\n", is.Number, is.Title, body)}
+}
+
+// withIndex renders entries in at most limit bytes: head, every line, then the
+// sections that fit. The line of one that doesn't fit says so.
+func withIndex(head string, entries []listing, limit int) string {
 	// Start with no descriptions, and add each one that fits.
 	const without = " (body left out)"
-	lines := make([]string, len(shown))
-	sections := make([]string, len(shown))
+	lines := make([]string, len(entries))
 	size := len(head)
-	for i, is := range shown {
-		lines[i] = fmt.Sprintf("- #%d: %s", is.Number, is.Title)
-		if body := clip(is.Body); body == "" {
-			lines[i] += " (no description)"
-		} else {
-			sections[i] = fmt.Sprintf("\n# Issue #%d: %s\n\n%s\n", is.Number, is.Title, body)
+	for i, en := range entries {
+		lines[i] = en.line
+		if en.section != "" {
 			lines[i] += without
 		}
 		size += len(lines[i]) + 1
@@ -122,13 +141,13 @@ func (e *Engine) issuesContext(issues []gh.Issue, self, room int) string {
 		return cutIndex(head, lines, limit)
 	}
 	var bodies strings.Builder
-	for i, section := range sections {
-		if section == "" || size+len(section)-len(without) > limit {
+	for i, en := range entries {
+		if en.section == "" || size+len(en.section)-len(without) > limit {
 			continue
 		}
-		size += len(section) - len(without)
-		lines[i] = strings.TrimSuffix(lines[i], without)
-		bodies.WriteString(section)
+		size += len(en.section) - len(without)
+		lines[i] = en.line
+		bodies.WriteString(en.section)
 	}
 	return head + strings.Join(lines, "\n") + "\n" + bodies.String()
 }

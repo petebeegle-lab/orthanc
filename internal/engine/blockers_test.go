@@ -127,7 +127,10 @@ func TestApprovingASplitLinksItsTickets(t *testing.T) {
 		"without bold": {func(w *world) { w.editSplit("**Blocked by:** ticket 1, ticket 2", "Blocked by: ticket 1") }, []string{"202<-200"}},
 		"CRLF":         {func(w *world) { c := w.planComment(); c.Body = strings.ReplaceAll(c.Body, "\n", "\r\n") }, []string{"202<-200", "202<-201"}},
 		"no lines":     {func(w *world) { w.editSplit("**Blocked by:** ticket 1, ticket 2\n", "") }, nil},
-		"in the text":  {func(w *world) { w.editSplit("Read it.", "**Blocked by:** ticket 9") }, []string{"202<-200", "202<-201"}},
+		"text like it below the line": {func(w *world) {
+			w.editSplit("**Blocked by:** nothing\n\n## Approach", "**Blocked by:** nothing\nBlocked by: a decision.\n\n- Blocked by ticket 9")
+		}, []string{"202<-200", "202<-201"}},
+		"in the text": {func(w *world) { w.editSplit("Read it.", "**Blocked by:** ticket 9") }, []string{"202<-200", "202<-201"}},
 		"first deleted": {func(w *world) {
 			w.editSplit("ticket 1, ticket 2", "ticket 2")
 			w.cutTicket("<!-- orthanc:ticket {\"n\":1} -->\n")
@@ -198,6 +201,47 @@ func TestALinkIsMadeFromTheBlockersThatWereApproved(t *testing.T) {
 	w.wantLinks("202<-200", "202<-201")
 }
 
+func TestAMistypedBlockersLineIsNotDroppedSilently(t *testing.T) {
+	const line = "**Blocked by:** ticket 1, ticket 2"
+	for name, tc := range map[string]struct {
+		to   string
+		want []string // the links; none when it can't be read
+	}{
+		"no colon":               {"Blocked by ticket 1", []string{"202<-200"}},
+		"no colon, bold":         {"**Blocked by** ticket 1, ticket 2", []string{"202<-200", "202<-201"}},
+		"all of it bold":         {"**Blocked by: ticket 1**", []string{"202<-200"}},
+		"a bullet":               {"- Blocked by: ticket 1", []string{"202<-200"}},
+		"a bullet, bold":         {"* **Blocked by:** ticket 2", []string{"202<-201"}},
+		"a blank line above":     {"\n" + line, []string{"202<-200", "202<-201"}},
+		"all three":              {"\n \n- blocked by ticket 2", []string{"202<-201"}},
+		"no colon, no such name": {"Blocked by ticket 1 and ticket 2", nil},
+		"a bullet and an issue":  {"- Blocked by: #1", nil},
+		"a blank line and words": {"\nBlocked by: the first", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.proposeSplit(chained())
+			w.editSplit(line, tc.to)
+			w.approve()
+			w.wantLinks(tc.want...)
+			if tc.want == nil {
+				if len(w.gh.tickets) != 0 || w.card.Lane != string(lane.PlanReview) {
+					t.Errorf("created %q, lane %q; want nothing created and Plan Review", w.gh.titles(), w.card.Lane)
+				}
+				wantAll(t, w.lastComment().Body, "No tickets were created", "ticket 3 has a `Blocked by:` line")
+				return
+			}
+			w.wantCreated("Read the file", "Show the file", "Write the file")
+			if t.Failed() {
+				return
+			}
+			if got := w.gh.tickets[2].Body; got != "Write it." {
+				t.Errorf("the ticket's description = %q, want it without the line", got)
+			}
+		})
+	}
+}
+
 // Reordering the proposal can put a blocked ticket before its blocker, which can
 // then be deleted before it exists.
 func TestABlockerThatWasNeverCreatedIsReported(t *testing.T) {
@@ -228,6 +272,32 @@ func TestALinkRemovedByHandStaysRemoved(t *testing.T) {
 	w.wantLinks("202<-200", "202<-201")
 	if w.card.Lane != string(lane.Backlog) {
 		t.Errorf("lane = %q, want Backlog", w.card.Lane)
+	}
+}
+
+// A ticket that is marked linked is a person's, even while others still need links.
+func TestALinkRemovedByHandDuringTheLinkPassStaysRemoved(t *testing.T) {
+	ts := chained()
+	ts[1].BlockedBy = []int{1}
+	w := newWorld(t)
+	w.proposeSplit(ts)
+	w.gh.links.refuse = func(number, _ int) error {
+		if number == 202 {
+			return errFault
+		}
+		return nil
+	}
+	w.approve()
+	w.wantLinks("201<-200")
+	wantAll(t, w.lastComment().Body, `"linked":true`)
+
+	w.gh.links.by[201] = nil
+	w.gh.links.refuse = nil
+	w.poll()
+
+	w.wantLinks("201<-200", "202<-200", "202<-201") // #201's isn't added again
+	if by := w.gh.links.by[201]; len(by) != 0 || w.card.Lane != string(lane.Backlog) {
+		t.Errorf("#201 is blocked by %v, lane %q; want no link, and Backlog", by, w.card.Lane)
 	}
 }
 

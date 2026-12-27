@@ -377,6 +377,12 @@ needs only a different secret.
   call the plan an earlier run's.
 - A split comes back to Planning in `plan.md`, as the reason and the tickets,
   without its hidden markers.
+- `/context/tickets.md` holds the tickets that earlier splits of the issue created, as
+  they are when the run starts. Only Planning gets it, and only once there are some.
+  It is an index of number, state and title, then the descriptions, newest first. Text
+  by an author who isn't allowlisted, and isn't orthanc's App, is left out.
+  The file is at most 256 KiB, or less if the rest leaves less room. A
+  description that doesn't fit is left out whole, and the index says so.
 - The plan comes back whole, whatever it contains. orthanc removes only its own
   header, its own marker (the comment's last plan marker) and its footer, and
   the footer only where it ends the comment. A `---` line or a quoted footer
@@ -397,11 +403,12 @@ needs only a different secret.
   less room under the 900 KiB limit for the whole. A cut diff says so on its
   first line and gives the `git diff` command for all of it, which works in the
   clone without a token. So does the file for a diff GitHub finds too large to
-  serve. Only the diff, and the lists a Refining run gets, are ever cut: a discussion that is over the limit by
+  serve. Only the diff, the lists a Refining run gets and `tickets.md` are ever cut: a discussion that is over the limit by
   itself stops the launch with an error in the log. A retro's cut diff only says
   that the rest isn't available, because its clone is of another repository.
-- If GitHub can't return the PR's discussion or diff, the run doesn't start,
-  and the next poll tries again.
+- If GitHub can't return the PR's discussion or diff, or a ticket of an earlier split,
+  the run doesn't start, and the next poll tries again. A ticket that was deleted or
+  transferred is listed as gone instead.
 
 **Why.** It keeps GitHub as the only memory. Context stays bounded instead of
 growing with every round. A run that starts without the review finds nothing
@@ -1054,8 +1061,10 @@ place, and splitting an issue in Refining.
 
 ## A split is created only once a person approves it
 
-- A Planning run can answer a big issue with `tickets`: a reason, and 2 to 10
-  smaller tickets in the order to build them. Each has a title of at most 256
+- A Planning run can answer a big issue with `tickets`: a reason, and up to 10
+  smaller tickets in the order to build them. The prompt asks for at least 2, but one
+  is valid, for an issue that was split before and has one piece left. As a plan, that
+  piece's pull request would close the original issue while other tickets are open. Each has a title of at most 256
   characters and a body, and all the text together is at most 50,000 characters, so
   that it fits in one comment. Each body is a plan to build that ticket from.
 - The planning prompt says to split only work that won't fit one run or one
@@ -1094,6 +1103,10 @@ place, and splitting an issue in Refining.
   cycles. The number in a ticket's heading is its identity, so deleting a ticket
   doesn't renumber the others. A `Blocked by:` line directly below the heading shows
   the blockers. Without the line there are none, as in proposals from before it.
+- The first text below the heading is that line if it starts with "Blocked by", even
+  with no colon, or after a bullet or a blank line. It is read, or it makes the proposal
+  unreadable. Taking a mistyped line for the ticket's own text would lose the blocker
+  silently. Anything below that first line is the ticket's own.
 - A blocker that was deleted from the proposal makes it unreadable. Dropping the
   blocker silently could lose an order the person wanted.
 - **The "blocked by" links are added after every ticket exists.** The record holds
@@ -1111,6 +1124,15 @@ place, and splitting an issue in Refining.
   card that the board added by itself is used as it is. orthanc sets its lane to
   Backlog only if it has none, because it can't tell a board workflow's choice from
   a person's.
+- **Planning a split issue again gives the run its tickets,** in `/context/tickets.md`,
+  and the prompt says to propose only what they don't cover. The numbers come from
+  the records, so a second split adds to the first. GitHub's list of sub-issues would
+  miss a detached ticket and include ones that people added. A ticket that a crash kept
+  out of its record is looked up as above, but the launch doesn't write the record. A
+  record that an edit broke stops the launch, as it stops an approval.
+- **"Nothing is left" is a question.** It takes the card to Blocked with the reason. As a
+  plan it would replace the earlier proposal and wait in Plan Review, where approving it
+  starts a build with nothing to do.
 - `/context/plan.md` for a ticket's build is its description (see "Every run starts
   a fresh session"), so a ticket can go straight to Building.
 
@@ -1121,9 +1143,10 @@ because orthanc's own issues reach an agent.
 
 **What it doesn't cover.** Deleting the record comment, or its marker, loses the
 record, and approving that split again creates its tickets again. So does detaching
-or deleting the one unrecorded ticket after a crash, before the next poll. A new
-split of the same issue is a new proposal, and Planning isn't told what the last one
-created (#141).
+or deleting the one unrecorded ticket after a crash, before the next poll. Planning
+isn't given the tickets of a lost record either. orthanc doesn't check a new split for
+work that an earlier ticket covers: comparing titles would miss a rewording and could
+block work the person wants. Comments on the tickets aren't given to the run.
 
 **Rules out.** Holding back a blocked ticket, an agent that writes to the tracker, tickets created without
 approval, and a record kept in the tickets' own descriptions.

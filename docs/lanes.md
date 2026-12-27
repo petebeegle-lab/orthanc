@@ -69,8 +69,9 @@ card to `Plan Review`. Nothing is created yet.
   a ticket. Leave the hidden `orthanc:` markers of the others as they are. For more,
   comment and drag the card back to `Planning`.
 - **To change what blocks a ticket,** edit the `Blocked by:` line directly below its
-  heading. Write `ticket 1, ticket 2`, or `nothing`. Only tickets with a lower number
-  can block one, and the numbers don't change when you delete a ticket. If you delete
+  heading. Write `ticket 1, ticket 2`, or `nothing`. The first text below the heading
+  counts as this line if it starts with "Blocked by", even with no colon or with a
+  bullet before it. Only tickets with a lower number can block one, and the numbers don't change when you delete a ticket. If you delete
   one that blocks others, take it out of their lines too.
 - **To approve it,** drag the card to `Building`. orthanc creates the tickets as the
   comment then reads: sub-issues of this one, in its milestone if it has one, in
@@ -81,8 +82,8 @@ card to `Plan Review`. Nothing is created yet.
   drag it to `Ready` or `Planning`: the plan comment then takes over.
 
 If orthanc can't read the comment after an edit, it creates nothing, says what is
-wrong, and moves the card back to `Plan Review`. That includes a blocker that isn't an
-earlier ticket still in the split.
+wrong, and moves the card back to `Plan Review`. That includes a `Blocked by` line it
+can't read, and a blocker that isn't an earlier ticket still in the split.
 
 Once the tickets exist, orthanc adds GitHub's "blocked by" links between them. They
 show you which ticket to start next, but orthanc doesn't enforce them: you can
@@ -93,8 +94,29 @@ it and names it in the comment that lists the new issues.
 Approving the same split again creates nothing new, even if you have since edited,
 closed or deleted its tickets. If orthanc was interrupted part way, it creates only
 the missing ones. It knows from its comment that lists the new issues, so don't
-delete that one. For more tickets, drag the card to `Planning`: a new split is a new
-proposal, and may repeat work that a ticket already covers.
+delete that one.
+
+### Planning a split issue again
+
+For more tickets, drag the original card to `Ready` or `Planning` again. The run is
+given every ticket that orthanc created from the issue's splits, as it is now: its
+number, its title, its description, and whether it is open, closed as completed or
+closed as not planned. A ticket that was deleted or moved to another repository is
+listed as gone. The agent is told to propose only what those tickets don't cover.
+
+- **If work is left,** it proposes a new split, which may have a single ticket. Approving
+  it creates only the new tickets. The earlier ones aren't changed.
+- **If nothing is left,** it asks a question that says so and names the tickets that
+  cover the work. The card goes to `Blocked`, and the earlier split's comment stays.
+  Comment with what is missing and drag the card back to `Planning`, or close the issue.
+
+Read the new split against the earlier tickets before you approve it: orthanc doesn't
+check for repeats itself. The agent sees the tickets' descriptions but not their
+comments. If you narrowed a ticket in a comment, say so on the original issue. A long
+description may be left out to fit, and the agent is told which.
+
+If a ticket can't be read, or an edit broke a comment that lists the new issues, no run
+starts. The log says why, and orthanc tries again on each poll.
 
 If a workflow on your board gives new cards a lane other than `Backlog`, orthanc
 leaves them there.

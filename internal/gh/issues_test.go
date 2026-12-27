@@ -2,6 +2,7 @@ package gh_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"testing"
@@ -79,5 +80,78 @@ func TestIssueAndMilestoneErrorsAreReturned(t *testing.T) {
 	}
 	if _, err := c.OpenMilestones(context.Background(), "o/r"); err == nil || !contains(err.Error(), "502") {
 		t.Errorf("OpenMilestones err = %v", err)
+	}
+}
+
+func TestIssueReadsOneIssueAsItIsNow(t *testing.T) {
+	const here = "https://api.github.com/repos/O/R" // GitHub's spelling can differ from the caller's
+	for name, tc := range map[string]struct {
+		answer obj
+		want   gh.Issue
+	}{
+		"open": {
+			obj{"number": 12, "title": "A", "body": "Do it.", "state": "open", "state_reason": nil, "repository_url": here, "user": obj{"login": "petebeegle", "type": "User"}},
+			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Body: "Do it.", Author: "petebeegle", State: "OPEN"},
+		},
+		"closed as completed, by a bot": {
+			obj{"number": 12, "title": "A", "body": nil, "state": "closed", "state_reason": "completed", "repository_url": here, "user": obj{"login": "orthanc[bot]", "type": "Bot"}},
+			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Author: "orthanc[bot]", ByBot: true, State: "CLOSED", CloseReason: "COMPLETED"},
+		},
+		"closed as not planned, author deleted": {
+			obj{"number": 12, "title": "A", "body": "x", "state": "closed", "state_reason": "not_planned", "repository_url": here, "user": nil},
+			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Body: "x", State: "CLOSED", CloseReason: "NOT_PLANNED"},
+		},
+		"reopened": {
+			obj{"number": 12, "title": "A", "body": "x", "state": "open", "state_reason": "reopened", "repository_url": here, "user": nil},
+			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Body: "x", State: "OPEN"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.route("GET /repos/o/r/issues/12", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, tc.answer) })
+			got, err := gh.NewClient(f.srv.Client(), f.srv.URL).Issue(context.Background(), "o/r", 12)
+			if err != nil || got != tc.want {
+				t.Errorf("Issue = %+v, %v; want %+v", got, err, tc.want)
+			}
+		})
+	}
+}
+
+// GitHub answers 410 for a deleted issue, and redirects a transferred one to its
+// new repository, which the App may not be able to see.
+func TestAnIssueThatLeftTheRepositoryIsGone(t *testing.T) {
+	status := func(code int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(code)
+			writeJSON(w, obj{"message": "no"})
+		}
+	}
+	moved := func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/repositories/99/issues/3", http.StatusMovedPermanently)
+	}
+	for name, tc := range map[string]struct {
+		first, second http.HandlerFunc
+		gone          bool
+	}{
+		"deleted":   {status(410), nil, true},
+		"not found": {status(404), nil, true},
+		"transferred": {moved, func(w http.ResponseWriter, _ *http.Request) {
+			writeJSON(w, obj{"number": 3, "title": "Elsewhere", "state": "open", "repository_url": "https://api.github.com/repos/o/other"})
+		}, true},
+		"transferred out of sight": {moved, status(404), true},
+		"no permission":            {status(403), nil, false},
+		"a server error":           {status(502), nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			f.route("GET /repos/o/r/issues/12", tc.first)
+			if tc.second != nil {
+				f.route("GET /repositories/99/issues/3", tc.second)
+			}
+			got, err := gh.NewClient(f.srv.Client(), f.srv.URL).Issue(context.Background(), "o/r", 12)
+			if err == nil || errors.Is(err, gh.ErrGone) != tc.gone {
+				t.Errorf("Issue = %+v, %v; want an error, gone = %v", got, err, tc.gone)
+			}
+		})
 	}
 }

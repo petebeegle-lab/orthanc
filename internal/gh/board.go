@@ -64,6 +64,7 @@ type Issue struct {
 	Author       string
 	ByBot        bool   // GitHub says the author is a bot
 	State        string // OPEN or CLOSED
+	CloseReason  string // GitHub's, such as COMPLETED or NOT_PLANNED; only Client.Issue sets it
 	CommentCount int
 	LastComment  *CommentRef
 }
