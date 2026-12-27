@@ -213,6 +213,41 @@ func TestLogsURLRejects(t *testing.T) {
 	}
 }
 
+func withLiveURL(u string) string {
+	return strings.Replace(valid, `"pollInterval"`, `"liveURL": "`+strings.ReplaceAll(u, `\`, `\\`)+`", "pollInterval"`, 1)
+}
+
+func TestLiveURLIsOptionalAndKeptAsWritten(t *testing.T) {
+	if c, err := config.Parse(strings.NewReader(valid)); err != nil || c.LiveURL != "" {
+		t.Fatalf("without liveURL: Parse = %q, %v", c.LiveURL, err)
+	}
+	const tmpl = "https://grafana.example.com/explore?panes=%7B%22expr%22:%22%7Bpod=~%5C%22{job}-.*%5C%22%7D%22,%22from%22:%22{from}%22,%22to%22:%22now%22%7D"
+	c, err := config.Parse(strings.NewReader(withLiveURL(tmpl)))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if c.LiveURL != tmpl {
+		t.Errorf("LiveURL = %q, want it unchanged", c.LiveURL)
+	}
+}
+
+func TestLiveURLRejects(t *testing.T) {
+	cases := map[string]string{
+		"no scheme":         "grafana.example.com/explore?pod={job}",
+		"bad scheme":        "ftp://grafana.example.com/{job}",
+		"no {job}":          "https://grafana.example.com/explore?from={from}",
+		"a copy of logsURL": "https://grafana.example.com/explore?pod={job}&from={from}&to={to}",
+	}
+	for name, u := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := config.Parse(strings.NewReader(withLiveURL(u)))
+			if err == nil || !strings.Contains(err.Error(), "liveURL must") {
+				t.Errorf("Parse error = %v, want it to say what liveURL must be", err)
+			}
+		})
+	}
+}
+
 func TestLabContext(t *testing.T) {
 	with := func(v string) string {
 		return strings.Replace(valid, `"pollInterval"`, `"labContext": "`+v+`", "pollInterval"`, 1)

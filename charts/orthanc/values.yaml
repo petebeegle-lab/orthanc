@@ -47,8 +47,8 @@ allowlist: []
 #     repos: [orthanc]
 boards: []
 
-# An optional template for the link to a run's logs, put in every comment and
-# PR body orthanc writes (it is where the Grafana base URL goes). When
+# An optional template for the link to a run's logs, put in PR bodies and in
+# every comment orthanc writes once a run has stopped (it is where the Grafana base URL goes). When
 # empty, comments name the Job and its namespace instead. It must start with
 # http:// or https:// and contain {job}. Three tokens are filled in:
 #   {job}   the Job name, e.g. orthanc-9-abcd1234
@@ -67,6 +67,17 @@ boards: []
 #     "uid":"loki"},"expr":"{namespace=\"orthanc\", pod=~\"{job}-.*\"}"}],
 #     "range":{"from":"{from}","to":"{to}"}}}
 logsURL: ""
+
+# An optional template for the link in the comment orthanc writes when a run
+# starts, for following its logs while it works. When empty, that comment names
+# the Job and its namespace, even if logsURL is set. The rules are logsURL's,
+# except for the tokens:
+#   {job}   the Job name, e.g. orthanc-9-abcd1234
+#   {from}  the launch time minus a minute, in epoch milliseconds
+# {to} is refused. Write the end time in the template instead: in Grafana, "now"
+# keeps up with the run. So a Grafana Explore link is the logsURL one with
+#     "range":{"from":"{from}","to":"now"}
+liveURL: ""
 
 # The repository (owner/name) whose files every run is given, read-only, from its
 # default branch: the root Markdown files and the run's repo directory under

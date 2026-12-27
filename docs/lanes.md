@@ -24,6 +24,15 @@ Only `Refining`, `Planning` and `Building` are agent lanes. A run starts when a 
 enters one of them, whoever moved it there, as long as the person who moved it
 is on the allowlist.
 
+## When a run starts
+
+orthanc comments on the issue each time a run starts in an agent lane, retries
+included. The comment gives the lane, the run's ID, its time limit, about when it
+will end at the latest, and a link to its logs. With
+[`liveURL`](configuration.md#liveurl) set, the link follows the run while it
+works. Without it, the comment names the Job and its namespace. If the comment
+can't be posted, the run goes on without it.
+
 ## Refining a thin issue
 
 Drag a card from `Backlog` into `Refining` when its issue says too little to plan
@@ -67,7 +76,7 @@ should know. The card stays in `Done`.
 - It starts when no card is waiting for a slot, and one runs at a time. Expect it
   minutes or hours after the merge, not at once. It takes a slot for up to 45
   minutes, so a card that arrives meanwhile may wait.
-- When it ends, orthanc comments on the issue: a link to the pull request, or that
+- Nothing is posted when it starts. When it ends, orthanc comments on the issue: a link to the pull request, or that
   it found nothing to record, failed or timed out. It isn't retried. Its findings
   are only in the pull request, because the issue may be public.
 - Read the pull request before you merge it: once merged, it is given to later

@@ -43,9 +43,10 @@ valid or absent, 0 when it is invalid and new runs wait.
 
 Per-repo settings are in `.github/orthanc.yaml`; see [docs/config.md](docs/config.md).
 
-Every comment and pull request body orthanc writes links to the run's logs
-when the Helm value `logsURL` is set, and names the Job and namespace when it
-is not.
+When a run starts, orthanc comments with a link to follow its logs, from the
+Helm value `liveURL`. Pull request bodies and the comments written once a run
+has stopped link to its logs with `logsURL`. Without the value, each names the
+Job and namespace instead.
 
 ## Setup step
 

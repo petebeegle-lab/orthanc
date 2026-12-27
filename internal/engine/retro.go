@@ -126,7 +126,7 @@ func (e *Engine) endRetro(ctx context.Context, st *runner.State) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if err := e.postOnce(ctx, run.Repo, run.Issue, run.ID, said+"\n\n"+e.logsLink(&run),
+		if err := e.postOnce(ctx, run.Repo, run.Issue, "run", run.ID, said+"\n\n"+e.logsLink(&run),
 			marker.MustEncode("retro", retroMarker{Run: run.ID})); err != nil {
 			return false, fmt.Errorf("comment on the issue: %w", err)
 		}

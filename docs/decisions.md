@@ -32,6 +32,20 @@ these come from is in issue #1.
   its run in Grafana. The link is a template from the Helm values, URL-encoded
   already, whose `{job}`, `{from}` and `{to}` tokens orthanc fills with the
   Job name and the run's time range, and nothing else.
+- When a run launches in an agent lane, orthanc comments with its lane, ID, time
+  limit and a link to its logs, so that someone can watch it work.
+  - The link has its own template, `liveURL`, with `{job}` and `{from}`. The
+    template holds the end time, such as Grafana's `now`. `logsURL` promises
+    `{to}` in epoch milliseconds, so filling it with `now` could break links that
+    aren't Grafana's. With only `logsURL` set, the comment names the Job: that
+    link's range would end at the launch.
+  - The comment has its own marker, `launch`. With the `run` marker that ending
+    comments carry, it would count as the run's one comment, and the result, the
+    failure and the `retry` marker would never be posted.
+  - It is tried once. A failure is logged and the launch still counts, because
+    otherwise the same poll could start a run over the limit. Trying again would
+    mean reading every active card's comments on every poll.
+  - A retro gets none. Its card is finished, and it comments only when it ends.
 
 **Why.** Reviews already happen in GitHub, so the tickets live next to the code
 they produce. With no store of its own, there is nothing to back up or migrate, and

@@ -318,7 +318,7 @@ func TestASecondPlanEditsTheFirst(t *testing.T) {
 	w.poll()
 	w.runs.finish("run1", outcome(agentrun.Plan, "First plan.", false))
 	w.poll()
-	before := len(w.gh.comments[7])
+	before := len(w.gh.others(7))
 
 	w.gh.human(7, "petebeegle", "Also handle errors.")
 	w.at(lane.Planning, "petebeegle")
@@ -338,8 +338,8 @@ func TestASecondPlanEditsTheFirst(t *testing.T) {
 	if len(plans) != 1 || !strings.Contains(plans[0], "Second plan.") {
 		t.Errorf("plan comments = %q, want one, edited", plans)
 	}
-	if len(w.gh.comments[7]) != before+1 {
-		t.Errorf("comments went from %d to %d; only the human's should be new", before, len(w.gh.comments[7]))
+	if len(w.gh.others(7)) != before+1 {
+		t.Errorf("comments went from %d to %d; only the human's should be new", before, len(w.gh.others(7)))
 	}
 }
 
@@ -519,7 +519,7 @@ func TestARebuildWithNothingToAddReturnsToPRReview(t *testing.T) {
 			if len(w.gh.created) != 0 {
 				t.Error("opened a PR for a build that pushed nothing")
 			}
-			cs := w.gh.comments[tc.on]
+			cs := w.gh.others(tc.on)
 			if len(cs) != 1 || !strings.Contains(cs[0].Body, tc.want) || !strings.Contains(cs[0].Body, "Already done.") || strings.Contains(cs[0].Body, "Pushed new commits") {
 				t.Errorf("comments on #%d = %+v", tc.on, cs)
 			}
@@ -965,8 +965,8 @@ func TestACrashAfterThePostRetriesWithoutPostingTwice(t *testing.T) {
 	// The controller posted the retry comment, then died before the delete.
 	w.eng.Runs = &failingDelete{fakeRuns: w.runs, broken: true}
 	w.poll()
-	if len(w.gh.comments[7]) != 1 || len(w.runs.launched) != 1 {
-		t.Fatalf("setup: comments %d, launched %d", len(w.gh.comments[7]), len(w.runs.launched))
+	if len(w.gh.others(7)) != 1 || len(w.runs.launched) != 1 {
+		t.Fatalf("setup: comments %d, launched %d", len(w.gh.others(7)), len(w.runs.launched))
 	}
 	w.eng.Runs = w.runs
 
@@ -1117,10 +1117,11 @@ func TestATimeoutBlocksTheCardWithoutARetry(t *testing.T) {
 			if w.card.Lane != string(lane.Blocked) {
 				t.Errorf("lane = %q, want Blocked", w.card.Lane)
 			}
-			if len(w.gh.comments[7]) != 1 {
-				t.Fatalf("comments = %d, want 1:\n%s", len(w.gh.comments[7]), w.gh.bodies(7))
+			cs := w.gh.others(7)
+			if len(cs) != 1 {
+				t.Fatalf("comments = %d, want 1 besides the launch:\n%s", len(cs), w.gh.bodies(7))
 			}
-			body := w.gh.comments[7][0].Body
+			body := cs[0].Body
 			for _, s := range append(want, "orthanc-7-run1") {
 				if !strings.Contains(body, s) {
 					t.Errorf("comment lacks %q:\n%s", s, body)
@@ -1207,10 +1208,11 @@ func TestABuildingTimeoutSaysWhatWasSaved(t *testing.T) {
 	for name, tc := range cases {
 		check := func(t *testing.T, w *world) {
 			t.Helper()
-			if len(w.gh.comments[7]) != 1 {
-				t.Fatalf("comments = %d, want 1:\n%s", len(w.gh.comments[7]), w.gh.bodies(7))
+			cs := w.gh.others(7)
+			if len(cs) != 1 {
+				t.Fatalf("comments = %d, want 1 besides the launch:\n%s", len(cs), w.gh.bodies(7))
 			}
-			body := w.gh.comments[7][0].Body
+			body := cs[0].Body
 			for _, s := range append([]string{"timed out after 45m"}, tc.want...) {
 				if !strings.Contains(body, s) {
 					t.Errorf("comment lacks %q:\n%s", s, body)

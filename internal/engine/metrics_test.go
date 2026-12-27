@@ -233,7 +233,7 @@ func TestEveryPostLinksToTheRunsLogs(t *testing.T) {
 		check func(w *world) string // the text that must hold the link
 	}
 	lastComment := func(w *world) string {
-		cs := w.gh.comments[7]
+		cs := w.gh.others(7)
 		return cs[len(cs)-1].Body
 	}
 	building := func(w *world) { w.at(lane.Building, "petebeegle"); w.poll() }
