@@ -41,6 +41,11 @@ network policy.
 `orthanc_repo_config_valid{repo}` is a gauge: 1 when the repo's settings file is
 valid or absent, 0 when it is invalid and new runs wait.
 
+`orthanc_run_start_timestamp_seconds{repo,issue,lane,job_name}` and
+`orthanc_run_deadline_timestamp_seconds`, with the same labels, are gauges with
+one series for each run that hasn't finished. The Grafana dashboard for watching
+runs, [docs/dashboard.md](docs/dashboard.md), reads them.
+
 Per-repo settings are in `.github/orthanc.yaml`; see [docs/config.md](docs/config.md).
 
 When a run starts, orthanc comments with a link to follow its logs, from the

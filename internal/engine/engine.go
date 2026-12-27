@@ -23,6 +23,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/labcontext"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
+	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/repoconfig"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
@@ -85,6 +86,9 @@ type Metrics interface {
 	RunFinished(l lane.Lane, outcome, model string, d time.Duration, usage *agentrun.Usage)
 	// Queued reports how long a card waited before its first run in l started.
 	Queued(l lane.Lane, wait time.Duration)
+	// ActiveRuns reports every run that has not finished, once per poll. A run
+	// missing from it has ended since the last report.
+	ActiveRuns(runs []metrics.ActiveRun)
 	// RepoConfigValid reports whether repo's .github/orthanc.yaml lets runs
 	// launch: true when it is valid or absent, false when it is invalid.
 	RepoConfigValid(repo string, valid bool)
@@ -216,6 +220,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 			latest[k] = st
 		}
 	}
+	e.reportActive(slices.Concat(runs, retros))
 	active := 0
 	var holdUntil time.Time
 	for _, st := range slices.Concat(runs, retros) {
@@ -323,6 +328,33 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 	if len(retros) == 0 && !cardOwed && !holdUntil.After(now) && active < limit {
 		e.startRetro(ctx, views, saver, latest)
 	}
+}
+
+// reportActive reports the unfinished runs among runs, for the dashboard.
+func (e *Engine) reportActive(runs []runner.State) {
+	if e.Metrics == nil {
+		return
+	}
+	var active []metrics.ActiveRun
+	for _, st := range runs {
+		if st.Done() {
+			continue
+		}
+		a := metrics.ActiveRun{Repo: st.Repo, Issue: st.Issue, Lane: st.Lane, Job: runner.JobName(st.Issue, st.ID), Started: startOf(&st)}
+		if st.Deadline > 0 {
+			a.Deadline = a.Started.Add(st.Deadline)
+		}
+		active = append(active, a)
+	}
+	e.Metrics.ActiveRuns(active)
+}
+
+// startOf is when run's Job started, or was created if it hasn't yet.
+func startOf(run *runner.State) time.Time {
+	if run.Started.IsZero() {
+		return run.Created
+	}
+	return run.Started
 }
 
 // act runs one card's actions and reports whether they all succeeded.
@@ -906,7 +938,9 @@ func formatDuration(d time.Duration) string {
 // logsLink says where to read a run's logs. With a LogsURL it fills the
 // template's {job}, {from} and {to} tokens and nothing else: the template is
 // stored already URL-encoded, so the values (a DNS-safe name and epoch
-// milliseconds) need no escaping and no other brace is touched.
+// milliseconds) need no escaping and no other brace is touched. {to} is a minute
+// from now: the link is written before the Job is deleted, and the line that
+// says how the run finished is logged after.
 func (e *Engine) logsLink(run *runner.State) string {
 	if e.LogsURL == "" {
 		return e.logsByName(run.Issue, run.ID)
@@ -914,7 +948,7 @@ func (e *Engine) logsLink(run *runner.State) string {
 	url := strings.NewReplacer(
 		"{job}", runner.JobName(run.Issue, run.ID),
 		"{from}", logsFrom(run.Created),
-		"{to}", strconv.FormatInt(e.now().UnixMilli(), 10),
+		"{to}", strconv.FormatInt(e.now().Add(time.Minute).UnixMilli(), 10),
 	).Replace(e.LogsURL)
 	return "[Logs](" + url + ")"
 }
@@ -944,19 +978,21 @@ func logsFrom(start time.Time) string {
 
 // recordFinished reports a run whose Job has just been deleted. It is called
 // only after the delete succeeded, and a Job is deleted once, so each run is
-// counted once however many polls its handling took.
+// counted once however many polls its handling took. The line it logs is read by
+// charts/orthanc/dashboards/live.json, and holds nothing the agent wrote.
 func (e *Engine) recordFinished(run *runner.State, cancelled bool) {
-	if e.Metrics == nil || run == nil {
+	if run == nil {
 		return
 	}
 	outcome := "cancelled"
 	if !cancelled {
 		outcome = outcomeLabel(run)
 	}
-	start := run.Started
-	if start.IsZero() {
-		start = run.Created
+	e.Log.Info("run finished", "job_name", runner.JobName(run.Issue, run.ID), "lane", strings.ToLower(string(run.Lane)), "outcome", outcome)
+	if e.Metrics == nil {
+		return
 	}
+	start := startOf(run)
 	end := run.Finished
 	if cancelled || end.IsZero() {
 		end = e.now()
@@ -968,7 +1004,7 @@ func (e *Engine) recordFinished(run *runner.State, cancelled bool) {
 	e.Metrics.RunFinished(run.Lane, outcome, run.Model, max(end.Sub(start), 0), usage)
 }
 
-// outcomeLabel names how a finished run ended, for the metrics.
+// outcomeLabel names how a finished run ended, for the metrics and the log.
 func outcomeLabel(r *runner.State) string {
 	o := r.Outcome
 	switch {

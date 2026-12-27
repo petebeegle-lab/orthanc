@@ -10,8 +10,15 @@ LDFLAGS := -s -w -X github.com/petebeegle-lab/orthanc/internal/version.Version=$
 # another path, add it here, or `make check` will skip builds it should run.
 SITE := docs website
 
+# The dashboard's queries are tested with the oldest Loki that docs/dashboard.md
+# promises, which only a person raises, and with the newest.
+LOGCLI_MIN_VERSION := v3.5.3
+# renovate: datasource=github-releases depName=grafana/loki
+LOGCLI_VERSION := v3.7.11
+LOGCLIS := bin/logcli-$(LOGCLI_MIN_VERSION) bin/logcli-$(LOGCLI_VERSION)
+
 .DEFAULT_GOAL := help
-.PHONY: help test lint build image agent-image agent-image-check chart check check-scripts docs docs-build
+.PHONY: help test lint build image agent-image agent-image-check chart dashboard check check-scripts docs docs-build
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -53,6 +60,21 @@ chart: ## Lint and render the Helm chart with the CI values
 	helm lint charts/orthanc --values charts/orthanc/ci/test-values.yaml
 	helm template orthanc charts/orthanc --namespace orthanc --values charts/orthanc/ci/test-values.yaml > /dev/null
 
+dashboard: $(LOGCLIS) ## Run the Grafana dashboard's Loki queries over sample events, with logcli
+	LOGCLI="$(CURDIR)/bin/logcli-$(LOGCLI_MIN_VERSION):$(CURDIR)/bin/logcli-$(LOGCLI_VERSION)" go test -count=1 ./internal/dashboard
+
+# The checksums come from the same release, as in build/agent/Dockerfile.
+# python3 unpacks the zip because the agent image has no unzip.
+bin/logcli-%:
+	@set -eu; tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	name="logcli-$$(go env GOOS)-$$(go env GOARCH)"; \
+	base="https://github.com/grafana/loki/releases/download/$*"; \
+	echo "downloading $$name $*"; \
+	curl -fsSL --retry 3 -o "$$tmp/$$name.zip" "$$base/$$name.zip" -o "$$tmp/SHA256SUMS" "$$base/SHA256SUMS"; \
+	(cd "$$tmp" && grep "  $$name.zip$$" SHA256SUMS | sha256sum --check -); \
+	python3 -I -m zipfile -e "$$tmp/$$name.zip" "$$tmp/out"; \
+	chmod +x "$$tmp/out/$$name"; mkdir -p bin; mv "$$tmp/out/$$name" "$@"
+
 # CI runs these in parallel jobs, gated by its check job; a test in
 # internal/docscheck fails if CI gains one that is missing here. The image
 # builds stay out: agent-image needs Docker, and image pulls its base from a
@@ -61,7 +83,15 @@ chart: ## Lint and render the Helm chart with the CI values
 # The docs build is slow, so it is skipped when nothing in SITE has changed since
 # the branch left origin/main, counting changes that aren't committed. If any git
 # command fails, we can't tell, so it builds.
+#
+# The dashboard's tests need logcli from GitHub, until it is in bin/.
 check: test chart lint ## Run what CI's jobs run, minus the image builds
+	@if { [ -e bin/logcli-$(LOGCLI_MIN_VERSION) ] && [ -e bin/logcli-$(LOGCLI_VERSION) ]; } || \
+	    curl -fsS -m 5 -o /dev/null https://github.com/; then \
+	  $(MAKE) dashboard; \
+	else \
+	  echo "make check: SKIPPED dashboard: GitHub is unreachable from here, and logcli isn't in bin/."; \
+	fi
 	@if base=$$(git merge-base HEAD origin/main 2>/dev/null) && \
 	    git diff --quiet "$$base" -- $(SITE) && \
 	    new=$$(git ls-files --others --exclude-standard -- $(SITE)) && [ -z "$$new" ]; then \

@@ -25,12 +25,22 @@
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "ko-build/ko"
+    },
+    {
+      "customType": "regex",
+      "description": "The newest logcli in the Makefile. Loki's repository also releases its Helm chart and operator, so only plain versions count",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\nLOGCLI_VERSION := (?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "^(?<version>v\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
     }
   ],
   "packageRules": [
     {
-      "description": "The docs site and Actions ship in nothing, so they don't make a release",
-      "matchFileNames": ["website/**", ".github/workflows/**"],
+      "description": "The docs site, Actions and the Makefile's tools ship in nothing, so they don't make a release",
+      "matchFileNames": ["website/**", ".github/workflows/**", "Makefile"],
       "semanticCommitType": "chore"
     },
     {

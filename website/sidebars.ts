@@ -8,6 +8,7 @@ const sidebars: SidebarsConfig = {
     'lanes',
     'configuration',
     'helm',
+    'dashboard',
     'cli',
     'decisions',
   ],

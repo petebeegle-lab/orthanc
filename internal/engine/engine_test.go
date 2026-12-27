@@ -1308,7 +1308,7 @@ func TestTheLogLinkFillsOnlyTheThreeTokens(t *testing.T) {
 	want := strings.NewReplacer(
 		"{job}", "orthanc-7-run1",
 		"{from}", fmt.Sprint(created.Add(-time.Minute).UnixMilli()),
-		"{to}", fmt.Sprint(now.UnixMilli()),
+		"{to}", fmt.Sprint(now.Add(time.Minute).UnixMilli()),
 	).Replace(logsTemplate)
 	if body := w.gh.bodies(7); !strings.Contains(body, want) {
 		t.Errorf("comment lacks the exact link\nwant %s\ngot  %s", want, body)

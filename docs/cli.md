@@ -1,7 +1,7 @@
 ---
 id: cli
 title: Commands
-sidebar_position: 7
+sidebar_position: 8
 ---
 
 The `orthanc` binary has four commands. The Helm chart runs `orthanc run` for

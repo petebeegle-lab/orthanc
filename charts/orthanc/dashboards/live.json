@@ -1,0 +1,381 @@
+{
+  "id": null,
+  "uid": "orthanc-live",
+  "title": "Orthanc - Live",
+  "description": "The runs orthanc has going, and what the agent in one of them is doing.",
+  "tags": [
+    "orthanc"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": true,
+  "graphTooltip": 0,
+  "refresh": "10s",
+  "timezone": "",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "timepicker": {},
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "prometheus",
+        "label": "Prometheus",
+        "query": "prometheus",
+        "regex": "",
+        "refresh": 1,
+        "hide": 0,
+        "multi": false,
+        "includeAll": false,
+        "skipUrlSync": false,
+        "current": {},
+        "options": []
+      },
+      {
+        "type": "datasource",
+        "name": "loki",
+        "label": "Loki",
+        "query": "loki",
+        "regex": "",
+        "refresh": 1,
+        "hide": 0,
+        "multi": false,
+        "includeAll": false,
+        "skipUrlSync": false,
+        "current": {},
+        "options": []
+      },
+      {
+        "type": "textbox",
+        "name": "namespace",
+        "label": "Namespace",
+        "description": "Where orthanc and its Jobs run.",
+        "query": "orthanc",
+        "hide": 0,
+        "skipUrlSync": false,
+        "current": {
+          "text": "orthanc",
+          "value": "orthanc"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "orthanc",
+            "value": "orthanc"
+          }
+        ]
+      },
+      {
+        "type": "textbox",
+        "name": "job",
+        "label": "Job",
+        "description": "The run to show, by its Job's name. Click a row in the table to set it.",
+        "query": "",
+        "hide": 0,
+        "skipUrlSync": false,
+        "current": {
+          "text": "",
+          "value": ""
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "",
+            "value": ""
+          }
+        ]
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "table",
+      "title": "Active runs",
+      "description": "Click a row to follow that run. A run appears or leaves within one poll and one scrape.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${prometheus}"
+      },
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "editorMode": "code",
+          "expr": "max by (card, lane, job_name) (label_join(orthanc_run_start_timestamp_seconds, \"card\", \"#\", \"repo\", \"issue\")) * 1000",
+          "format": "table",
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${prometheus}"
+          },
+          "editorMode": "code",
+          "expr": "max by (card, lane, job_name) (label_join(orthanc_run_deadline_timestamp_seconds, \"card\", \"#\", \"repo\", \"issue\")) - time()",
+          "format": "table",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "card": 0,
+              "lane": 1,
+              "job_name": 2,
+              "Value #A": 3,
+              "Value #B": 4
+            },
+            "renameByName": {}
+          }
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "-",
+          "custom": {
+            "align": "left"
+          },
+          "links": [
+            {
+              "title": "Follow this run",
+              "url": "/d/orthanc-live/live?${prometheus:queryparam}&${loki:queryparam}&${namespace:queryparam}&${__url_time_range}&var-job=${__data.fields.job_name}",
+              "targetBlank": false
+            }
+          ]
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "card"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Card"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lane"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Lane"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "job_name"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Job"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #A"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Started"
+              },
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Value #B"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "Time left"
+              },
+              {
+                "id": "unit",
+                "value": "s"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "sortBy": [
+          {
+            "displayName": "Started",
+            "desc": true
+          }
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "logs",
+      "title": "Outcome: ${job}",
+      "description": "How orthanc counted the run, from the controller's log. Empty until the run has been handled.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "editorMode": "code",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1,
+          "expr": "{namespace=\"${namespace}\", container=\"controller\"} |= `run finished` |= `${job}`\n| json ev_msg=\"msg\", ev_job=\"job_name\", ev_lane=\"lane\", ev_outcome=\"outcome\"\n| ev_msg = `run finished`\n| ev_job = `${job}`\n| line_format `{{ .ev_outcome }} ({{ .ev_lane }})`"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "showLabels": false,
+        "showCommonLabels": false
+      }
+    },
+    {
+      "id": 3,
+      "type": "logs",
+      "title": "Result: ${job}",
+      "description": "What Claude reported when it last stopped. A run that timed out may have none.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 4,
+        "w": 16,
+        "x": 8,
+        "y": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "editorMode": "code",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 1,
+          "expr": "{namespace=\"${namespace}\", container=\"claude\", pod=~\"${job}-.+\"} |= `\"result\"`\n| json ev_type=\"type\", ev_subtype=\"subtype\", ev_reason=\"terminal_reason\", ev_turns=\"num_turns\", ev_ms=\"duration_ms\", ev_cost=\"total_cost_usd\", ev_in=\"usage.input_tokens\", ev_out=\"usage.output_tokens\", ev_read=\"usage.cache_read_input_tokens\", ev_write=\"usage.cache_creation_input_tokens\"\n| ev_type = `result`\n| line_format `{{ .ev_subtype }}{{ if .ev_reason }} ({{ .ev_reason }}){{ end }} | {{ .ev_turns }} turns in {{ div (int .ev_ms) 60000 }}m{{ mod (div (int .ev_ms) 1000) 60 }}s | {{ printf \"%.2f\" (float64 .ev_cost) }} USD | tokens: {{ .ev_in }} in, {{ .ev_out }} out, {{ .ev_read }} cache read, {{ .ev_write }} cache write`\n| drop detected_level"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "showLabels": false,
+        "showCommonLabels": false
+      }
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Live feed: ${job}",
+      "description": "The agent's text and tool calls, newest first. A subagent's are indented.",
+      "datasource": {
+        "type": "loki",
+        "uid": "${loki}"
+      },
+      "gridPos": {
+        "h": 22,
+        "w": 24,
+        "x": 0,
+        "y": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "${loki}"
+          },
+          "editorMode": "code",
+          "queryType": "range",
+          "direction": "backward",
+          "maxLines": 500,
+          "expr": "{namespace=\"${namespace}\", container=\"claude\", pod=~\"${job}-.+\"} |= `\"assistant\"`\n| json ev_type=\"type\", ev_sub=\"parent_tool_use_id\", ev_kind=\"message.content[0].type\", ev_text=\"message.content[0].text\", ev_tool=\"message.content[0].name\", ev_description=\"message.content[0].input.description\", ev_file=\"message.content[0].input.file_path\", ev_notebook=\"message.content[0].input.notebook_path\", ev_pattern=\"message.content[0].input.pattern\", ev_command=\"message.content[0].input.command\"\n| ev_type = `assistant`\n| ev_kind =~ `text|tool_use`\n| line_format `{{ if eq .ev_kind \"text\" }}{{ .ev_text }}{{ else }}→ {{ .ev_tool }}{{ with or .ev_description .ev_file .ev_notebook .ev_pattern (.ev_command | trunc 120 | replace \"\\n\" \" \") }}: {{ . }}{{ end }}{{ end }}`\n| line_format `{{ if .ev_sub }}{{ __line__ | indent 4 }}{{ else }}{{ __line__ }}{{ end }}`\n| drop detected_level"
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "sortOrder": "Descending",
+        "wrapLogMessage": true,
+        "prettifyLogMessage": false,
+        "enableLogDetails": true,
+        "dedupStrategy": "none",
+        "showLabels": false,
+        "showCommonLabels": false
+      }
+    }
+  ]
+}

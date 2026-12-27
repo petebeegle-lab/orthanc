@@ -1,7 +1,7 @@
 ---
 id: decisions
 title: Decisions
-sidebar_position: 8
+sidebar_position: 9
 ---
 
 # Decisions
@@ -905,8 +905,21 @@ downgrades Docusaurus.
   the outcome line on every path, so metrics never need the transcript.
   The cost is Claude Code's estimate at API prices, not money spent on a
   subscription; tokens are the better signal.
+- Two gauges, `orthanc_run_start_timestamp_seconds` and
+  `orthanc_run_deadline_timestamp_seconds`, list the runs that haven't finished,
+  retros included, for the live dashboard's table. Each poll replaces the whole
+  set. They have a label for each Job, which the counters must never have: here
+  there are only as many series as runs going, and each goes when its run ends.
+  kube-state-metrics could give the times, but exports the lane label only if the
+  cluster opts in.
+- When a run is counted, the controller also logs `run finished` with the Job's
+  name, lane and the same `outcome`, even with metrics off. The dashboard reads
+  the outcome from there and not from the `finish` step's logs, which are often
+  missing from Loki. The line holds nothing the agent wrote. `{to}` in `logsURL`
+  is a minute after the comment, because the line follows the delete, which
+  follows the comment.
 - The exposition format is written by `internal/metrics` with the standard
-  library: two kinds of metric don't need `client_golang` and its dependencies.
+  library: three kinds of metric don't need `client_golang` and its dependencies.
 - The counters live in memory and start at zero on a restart. Prometheus's
   `rate` and `increase` allow for that. They are telemetry, not state, so
   "GitHub is the only state" still holds: nothing reads them back.
@@ -915,7 +928,26 @@ downgrades Docusaurus.
 time. Recording at the delete gives each run exactly one count without storing
 anything.
 
-**Rules out.** Persisting metrics, and a metrics library for two metric types.
+**Rules out.** Persisting metrics, and a metrics library for three metric types.
+
+## The live dashboard ships as a file
+
+- `charts/orthanc/dashboards/live.json` is a Grafana dashboard that follows a run
+  from its logs. It is in the chart's package, but no template renders it:
+  clusters load dashboards in different ways. Its data sources are variables.
+- The feed selects the events it shows, text and tool calls, and doesn't list what
+  to hide. A new kind of noise stays out by itself.
+- `make dashboard` runs its Loki queries over sample events with the real `logcli`,
+  on the oldest Loki the docs promise and on the newest. Renovate raises only the
+  newest. Plain `go test` skips these tests, so it stays offline, and `make check`
+  skips them, and says so, if it needs to download `logcli` and can't reach GitHub.
+- The samples in `internal/dashboard/testdata` copy the shapes of real events, with
+  made-up contents. If Claude Code changes its events, update them.
+
+**Why.** The transcript is already in Loki, so watching a run needs no service of
+orthanc's own, and GitHub stays the only state.
+
+**Rules out.** Rendering a ConfigMap or `GrafanaDashboard` in the chart.
 
 ## A setup step downloads dependencies
 

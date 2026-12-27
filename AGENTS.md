@@ -35,10 +35,13 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 
 - One change, one branch, one pull request. `main` changes only by merge.
 - `make help` lists the commands. Run `make check` before finishing: it runs
-  the tests, the chart checks, golangci-lint and the docs build. It needs a C
+  the tests, the chart checks, golangci-lint, the dashboard's query tests
+  (`make dashboard`) and the docs build. It needs a C
   compiler (for `go test -race`) and `helm`; the chart tests fail without
   `helm`. It skips the docs build, and says so, when the branch changes nothing
-  in `docs/` or `website/`, or when the npm registry can't be reached.
+  in `docs/` or `website/`, or when the npm registry can't be reached. It skips
+  the dashboard's tests, and says so, when `logcli` isn't in `bin/` and GitHub
+  can't be reached.
 - CI runs the same checks as parallel jobs, plus both image builds
   (`make image` and `make agent-image`), which `make check` leaves out. Its
   `check` job, the required check on `main`, passes only if every other job
