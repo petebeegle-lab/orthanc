@@ -31,6 +31,7 @@ import (
 // DefaultModels are the Claude models for the agent lanes and the retro (docs/decisions.md,
 // "Claude Code headless, on a subscription token").
 var DefaultModels = map[lane.Lane]string{
+	lane.Refining: "claude-opus-5-6",
 	lane.Planning: "claude-opus-5-6",
 	lane.Building: "claude-opus-5-6",
 	lane.Retro:    "claude-opus-5-6",
@@ -38,6 +39,7 @@ var DefaultModels = map[lane.Lane]string{
 
 // DefaultEfforts are the Claude Code effort levels for the agent lanes and the retro.
 var DefaultEfforts = map[lane.Lane]string{
+	lane.Refining: "medium",
 	lane.Planning: "medium",
 	lane.Building: "medium",
 	lane.Retro:    "medium",
@@ -76,8 +78,8 @@ type Runs interface {
 // are in-memory counters".
 type Metrics interface {
 	// RunFinished reports a run that has ended and whose Job was deleted. The
-	// outcome is plan, summary, question, no_changes, failed, timed_out,
-	// usage_limit or cancelled. usage is nil when Claude reported none.
+	// outcome is plan, refinement, summary, question, no_changes, failed,
+	// timed_out, usage_limit or cancelled. usage is nil when Claude reported none.
 	RunFinished(l lane.Lane, outcome, model string, d time.Duration, usage *agentrun.Usage)
 	// Queued reports how long a card waited before its first run in l started.
 	Queued(l lane.Lane, wait time.Duration)
@@ -607,6 +609,9 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		return e.upsertPlan(ctx, repo, n, run, body)
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
+	case PostRefinement:
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
+			markRefinement(run, body), refinementFooter, e.logsLink(run)))
 	case PostQuestion:
 		body, err := e.markQuestion(ctx, repo, n, run.Lane, body)
 		if err != nil {
@@ -629,7 +634,10 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run), run.Lane))
 	case PostTimeout:
 		smaller := "comment with what to leave out and drag it back to **Planning**."
-		if run.Lane == lane.Building {
+		switch run.Lane {
+		case lane.Refining:
+			smaller = "comment with what to leave out and drag it back to **Refining**. To have it planned as it is, drag it to **Ready**."
+		case lane.Building:
 			smaller = "comment with what to leave out and drag it to **Planning** for a smaller plan. To run it again as it is, drag it back to **Building**."
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
@@ -638,13 +646,15 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	case PostLate:
 		what := escapeMarkers(body)
 		switch {
-		case what == "":
+		case what == "" || wrongKind(run):
 			what = "It failed: " + e.failureReason(run) + prefixed(" ", savedWork(c, run))
 		case run.Outcome.Result.Kind == agentrun.Question:
 			var err error
 			if what, err = e.markQuestion(ctx, repo, n, run.Lane, body); err != nil {
 				return err
 			}
+		case run.Outcome.Result.Kind == agentrun.Refinement:
+			what = markRefinement(run, body)
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
@@ -670,7 +680,7 @@ func (e *Engine) failureReason(run *runner.State) string {
 func escapeMarkers(s string) string { return strings.ReplaceAll(s, "<!--", "&lt;!--") }
 
 // savedWork says, for a comment, what became of a timed-out Building run's
-// work. It is empty for any other run: Planning never pushes. Like
+// work. It is empty for any other run: only Building pushes. Like
 // failureReason, it can carry text the agent wrote, so that is escaped.
 func savedWork(c gh.Card, run *runner.State) string {
 	if !run.TimedOut || run.Lane != lane.Building {
@@ -712,6 +722,8 @@ func (e *Engine) rawFailureReason(run *runner.State) string {
 		return run.Outcome.Error
 	case run.Reason != "":
 		return run.Reason
+	case wrongKind(run):
+		return fmt.Sprintf("it returned a result of the wrong kind for its lane, %q", run.Outcome.Result.Kind)
 	default:
 		return "it ended without reporting a result"
 	}
@@ -900,6 +912,8 @@ func outcomeLabel(r *runner.State) string {
 		return "failed"
 	case o.Result.Kind == agentrun.Question:
 		return "question"
+	case r.Lane == lane.Refining:
+		return "refinement"
 	case r.Lane == lane.Planning:
 		return "plan"
 	case o.Pushed:
