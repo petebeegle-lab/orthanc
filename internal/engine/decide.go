@@ -187,12 +187,16 @@ func isFailure(r *runner.State) bool {
 
 // wrongKind reports whether a run's result is one its lane can't return: a
 // refinement comes from Refining alone, and Refining returns nothing else but a
-// question. Posting it as something it isn't would hide the mistake.
+// question; tickets come from Planning alone. Posting it as something it isn't
+// would hide the mistake.
 func wrongKind(r *runner.State) bool {
 	if r.Outcome == nil || r.Outcome.Result == nil {
 		return false
 	}
 	kind := r.Outcome.Result.Kind
+	if kind == agentrun.Tickets {
+		return r.Lane != lane.Planning
+	}
 	return kind != agentrun.Question && (kind == agentrun.Refinement) != (r.Lane == lane.Refining)
 }
 

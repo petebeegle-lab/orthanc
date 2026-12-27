@@ -143,6 +143,10 @@ func TestDecide(t *testing.T) {
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Planning)}},
 		{"building returned a refinement: retry", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: finished(lane.Building, result(agentrun.Refinement, true))},
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
+		{"building returned tickets: retry", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: finished(lane.Building, result(agentrun.Tickets, true))},
+			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
+		{"refining returned tickets: retry", engine.Input{Lane: lane.Refining, Mover: engine.Human, Run: finished(lane.Refining, result(agentrun.Tickets, false))},
+			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Refining)}},
 
 		// Usage limit: a hold, never a failure.
 		{"usage limit, first seen: say so and record the hold", engine.Input{Lane: lane.Building, Mover: engine.Human, Now: t0, Run: held(lane.Building, nil)},
