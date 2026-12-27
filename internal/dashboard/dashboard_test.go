@@ -344,3 +344,14 @@ func TestTheOutcomeIsTheChosenRunsOnly(t *testing.T) {
 		}
 	})
 }
+
+// Loki guesses a line's level from the raw event, where "is_error":false is
+// enough to call it an error, and Grafana shows the guess beside the line.
+func TestTheRunsOwnPanelsDropLokisGuessAtALevel(t *testing.T) {
+	b := load(t)
+	for _, title := range []string{"Result", "Live feed"} {
+		if q := b.query(t, title, "orthanc-7-aa"); !strings.HasSuffix(q, "\n| drop detected_level") {
+			t.Errorf("%s doesn't drop detected_level:\n%s", title, q)
+		}
+	}
+}

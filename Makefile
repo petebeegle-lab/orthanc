@@ -18,7 +18,7 @@ LOGCLI_VERSION := v3.7.11
 LOGCLIS := bin/logcli-$(LOGCLI_MIN_VERSION) bin/logcli-$(LOGCLI_VERSION)
 
 .DEFAULT_GOAL := help
-.PHONY: help test lint build image agent-image agent-image-check chart dashboard checkcheck-scripts docs docs-build
+.PHONY: help test lint build image agent-image agent-image-check chart dashboard check check-scripts docs docs-build
 
 help: ## List the targets
 	@awk 'BEGIN {FS = ":.*## "} /^[a-z-]+:.*## / {printf "  %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
