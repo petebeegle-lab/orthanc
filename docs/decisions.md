@@ -462,6 +462,8 @@ but it changes every Job and could leave one stuck.
 - **A person merging is the control on what later runs are told.** The allowlist
   can't filter a transcript, which holds web pages and command output, so a retro
   can be misled. Nothing it writes reaches another run until a person merges it.
+- **A merged page isn't given to runs forever.** Once a repository's pages no longer
+  fit, the oldest are left out (see "Runs get the lab's shared context").
 - **GitHub doesn't enforce that.** `main` in a private repository can't be
   protected on the organization's free plan. That only the named branch is pushed
   is a rule in orthanc's code: the push step alone holds the token, and pushes
@@ -566,11 +568,20 @@ its own instructions in its own pull request.
   script writes to `~/.claude` is there when Claude starts, but it gets neither
   the files nor the skills. `prepare` and `finish` get none of it. No token
   goes into the pod.
-- The tree is read once per commit, and the total is checked against a
-  256 KiB budget from the tree's sizes before any file is fetched. If the
-  repository can't be read or is over budget, launches in that repo wait, as
-  they do for an invalid repo config, and the next poll tries again. The error
+- The tree is read once per commit, and the 256 KiB budget is applied from the
+  tree's sizes before any file is fetched. If the repository can't be read, or
+  the files other than retro pages are over budget, launches in that repo wait,
+  as they do for an invalid repo config, and the next poll tries again. The error
   is logged once. Logs never carry file contents.
+- **Retro pages are left out when they don't fit.** Everything under
+  `<repo>/retros/` takes the room the other files leave, newest first by the date
+  that starts the file name. Pages with the same date go in path order, and
+  files without a valid date count as oldest. A page that doesn't fit is skipped
+  and the next is tried, so one huge page can't push out the rest. The controller
+  logs a warning with the paths left out, once per repository and commit, and the
+  built-in prompts tell the agent to carry on without a linked page that is
+  missing. The pages stay in the context repository. A lesson that every run must
+  get belongs in `<repo>/` outside `retros/`.
 - The commit the files were read at is the Job's `orthanc.dev/context-sha`
   annotation.
 - When `lab/AGENTS.md` exists, the built-in prompts tell the agent to read it
@@ -585,10 +596,15 @@ start to. Only `claude` gets them because nothing else needs them, and
 repos may be public, so the prompts ask the agent to keep what it learns out
 of anything that lands in them. The budget keeps room under the ConfigMap's
 1 MiB limit for the issue and the diff, and a missing context fails loudly
-instead of starting a run without it unnoticed.
+instead of starting a run without it unnoticed. Retro pages are the exception
+because each retro can add one and nothing removes them, so in time they alone
+would stop every run in the repository. A retro that pruned old pages would make
+runs depend on a person merging it in time. Giving runs only the pages that
+`AGENTS.md` links to needs a limit too, because each retro can suggest a link. A
+smaller limit just for retros would drop pages while there is still room.
 
-**Rules out.** Fetching the context inside the pod, and reading it from an
-agent's branch.
+**Rules out.** Fetching the context inside the pod, reading it from an agent's
+branch, and deleting retro pages to make room.
 
 ## The shared skills are Matt Pocock's, not Superpowers
 

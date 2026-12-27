@@ -43,9 +43,12 @@ should know. The card stays in `Done`.
 - When it ends, orthanc comments on the issue: a link to the pull request, or that
   it found nothing to record, failed or timed out. It isn't retried. Its findings
   are only in the pull request, because the issue may be public.
-- Read the pull request before you merge it: once merged, it is given to every
-  later run in the repository. Its description suggests any lines for the root
-  `AGENTS.md`, which a retro can't change, for you to add.
+- Read the pull request before you merge it: once merged, it is given to later
+  runs in the repository. When the pages there no longer fit in a run, the
+  [oldest are left out](configuration.md#labcontext), but stay in the `labContext`
+  repository. To keep giving a lesson to every run, move it to a page in `<repo>/`
+  outside `retros/`. The pull request's description suggests any lines for the
+  root `AGENTS.md`, which a retro can't change, for you to add.
 - A card closed without a merged pull request gets no retro. Nor does one whose
   runs' transcripts weren't saved, such as a card that finished before you turned
   the value on.

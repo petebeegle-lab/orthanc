@@ -58,13 +58,26 @@ read it, and gives the run a read-only copy:
 - `skills/` goes to `~/.claude/skills`, where Claude Code loads user skills.
 
 Other repositories' directories are left out. Only the `claude` step sees the
-files. They are at most 256 KiB in all; over that, or if the repository cannot
-be read, no run starts in that repository until it can, and the cards wait in
-their lane. The commit the files were read at is the Job's
-`orthanc.dev/context-sha` annotation. When `/context/lab/AGENTS.md` exists, the
+files. The commit they were read at is the Job's `orthanc.dev/context-sha`
+annotation.
+
+The files are at most 256 KiB in all. Pages in `<repo>/retros/`, where
+[retros](lanes.md#the-retro) write, take the room the other files leave, newest
+first by the date that starts the file name (`2026-12-21-7.md`). Files without a
+date count as oldest. The pages that don't fit are left out of the run but stay in
+the context repository, and the controller logs `retro pages left out` with their
+paths, once per commit. To give a lesson to every run for good, move it to a page
+in `<repo>/` outside `retros/`.
+
+If the other files alone are over 256 KiB, or the repository cannot be read, no
+run starts in that repository until that is fixed, and the cards wait in their
+lane.
+
+When `/context/lab/AGENTS.md` exists, the
 built-in planning and building prompts tell the agent to read it first, and to
 restate what it needs rather than quote it, since the context repository is
-private and the target repository may be public.
+private and the target repository may be public. If retro pages were left out,
+those prompts also say to carry on without a linked page that is missing.
 
 The built-in prompts say when to use three skills by name, `tdd`,
 `codebase-design` and `diagnosing-bugs`, and work without them.
