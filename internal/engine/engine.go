@@ -31,6 +31,7 @@ import (
 // DefaultModels are the Claude models for the agent lanes and the retro (docs/decisions.md,
 // "Claude Code headless, on a subscription token").
 var DefaultModels = map[lane.Lane]string{
+	lane.Refining: "claude-opus-5-6",
 	lane.Planning: "claude-opus-5-6",
 	lane.Building: "claude-opus-5-6",
 	lane.Retro:    "claude-opus-5-6",
@@ -38,6 +39,7 @@ var DefaultModels = map[lane.Lane]string{
 
 // DefaultEfforts are the Claude Code effort levels for the agent lanes and the retro.
 var DefaultEfforts = map[lane.Lane]string{
+	lane.Refining: "medium",
 	lane.Planning: "medium",
 	lane.Building: "medium",
 	lane.Retro:    "medium",
@@ -61,6 +63,8 @@ type GitHub interface {
 	ReviewComments(ctx context.Context, repo string, number int) ([]gh.ReviewComment, error)
 	PRDiff(ctx context.Context, repo string, number, limit int) (gh.Diff, error)
 	CreatePR(ctx context.Context, repo string, p gh.NewPR) (gh.PR, error)
+	OpenIssues(ctx context.Context, repo string) ([]gh.Issue, error)
+	OpenMilestones(ctx context.Context, repo string) ([]gh.Milestone, error)
 }
 
 // Runs starts and inspects agent runs.
@@ -76,8 +80,8 @@ type Runs interface {
 // are in-memory counters".
 type Metrics interface {
 	// RunFinished reports a run that has ended and whose Job was deleted. The
-	// outcome is plan, summary, question, no_changes, failed, timed_out,
-	// usage_limit or cancelled. usage is nil when Claude reported none.
+	// outcome is plan, refinement, summary, question, no_changes, failed,
+	// timed_out, usage_limit or cancelled. usage is nil when Claude reported none.
 	RunFinished(l lane.Lane, outcome, model string, d time.Duration, usage *agentrun.Usage)
 	// Queued reports how long a card waited before its first run in l started.
 	Queued(l lane.Lane, wait time.Duration)
@@ -371,7 +375,8 @@ type promptData struct {
 	Repo, Title, Branch, ResultFile string
 	Number                          int
 	HasPlan, HasLab, HasPR          bool
-	HasQuestion                     bool
+	HasQuestion, HasRefinement      bool
+	Base                            string
 	RepoName                        string
 }
 
@@ -393,6 +398,22 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if hasQuestion {
 		files["question.md"] = question
 	}
+	var others []gh.Issue
+	hasRefinement := false
+	if l == lane.Refining {
+		var text string
+		if text, hasRefinement = e.refinement(comments); hasRefinement {
+			files["refinement.md"] = text
+		}
+		if others, err = e.GitHub.OpenIssues(ctx, repo); err != nil {
+			return err
+		}
+		milestones, err := e.GitHub.OpenMilestones(ctx, repo)
+		if err != nil {
+			return err
+		}
+		files["milestones.md"] = e.milestonesContext(milestones)
+	}
 	branch := BranchName(n, c.Issue.Title)
 	var pr *gh.PR
 	if l == lane.Building {
@@ -407,7 +428,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
-	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion}
+	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, Base: base}
 	labLoaded := labOf(ctx, repo).loaded
 	var lab []runner.LabFile
 	for _, f := range labLoaded.Files {
@@ -433,14 +454,17 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		prompt.Reset()
 		prompt.WriteString(trimmed + "\n\n## Repository instructions\n\n" + text)
 	}
-	// The diff comes last: it is the one file that can be cut to fit.
+	// The files that can be cut to fit come last. No run has both.
+	if l == lane.Refining {
+		files["issues.md"] = e.issuesContext(others, n, contextRoom(prompt.String(), files, lab))
+	}
 	if pr != nil {
 		if files["pr.diff"], err = e.prDiff(ctx, repo, pr, "For all of it, run: git diff origin/"+base+"...HEAD", contextRoom(prompt.String(), files, lab)); err != nil {
 			return err
 		}
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
-		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: efforts[l],
+		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: cfg.Settings.Effort(l, efforts[l]),
 		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		LabSHA: labLoaded.SHA, Lab: lab,
@@ -460,8 +484,8 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
-// the allowlist, and orthanc's own comments, are left out: its plan and its
-// last question have files of their own.
+// the allowlist, and orthanc's own comments, are left out: its plan, its
+// last question and its last proposal have files of their own.
 func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (#%d)\n\n", is.Title, is.Number)
@@ -550,11 +574,14 @@ func (e *Engine) markQuestion(ctx context.Context, repo string, n int, l lane.La
 
 // question renders the question orthanc last posted for a run in l, with the
 // time it was asked. There is none once a newer plan has replaced the one that
-// was current then.
+// was current then, or, for Refining, once a proposal has followed it.
 func (e *Engine) question(comments []gh.Comment, l lane.Lane) (string, bool) {
 	for _, c := range slices.Backward(comments) {
 		if !e.isSelf(c.Author) {
 			continue
+		}
+		if l == lane.Refining && e.isRefinement(c) {
+			return "", false
 		}
 		var m questionMarker
 		if ok, _ := marker.Decode(c.Body, "question", &m); !ok || m.Lane != l {
@@ -607,6 +634,9 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		return e.upsertPlan(ctx, repo, n, run, body)
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
+	case PostRefinement:
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
+			markRefinement(run, body), refinementFooter, e.logsLink(run)))
 	case PostQuestion:
 		body, err := e.markQuestion(ctx, repo, n, run.Lane, body)
 		if err != nil {
@@ -629,7 +659,10 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run), run.Lane))
 	case PostTimeout:
 		smaller := "comment with what to leave out and drag it back to **Planning**."
-		if run.Lane == lane.Building {
+		switch run.Lane {
+		case lane.Refining:
+			smaller = "comment with what to leave out and drag it back to **Refining**. To have it planned as it is, drag it to **Ready**."
+		case lane.Building:
 			smaller = "comment with what to leave out and drag it to **Planning** for a smaller plan. To run it again as it is, drag it back to **Building**."
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
@@ -638,13 +671,15 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	case PostLate:
 		what := escapeMarkers(body)
 		switch {
-		case what == "":
+		case what == "" || wrongKind(run):
 			what = "It failed: " + e.failureReason(run) + prefixed(" ", savedWork(c, run))
 		case run.Outcome.Result.Kind == agentrun.Question:
 			var err error
 			if what, err = e.markQuestion(ctx, repo, n, run.Lane, body); err != nil {
 				return err
 			}
+		case run.Outcome.Result.Kind == agentrun.Refinement:
+			what = markRefinement(run, body)
 		}
 		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
@@ -670,7 +705,7 @@ func (e *Engine) failureReason(run *runner.State) string {
 func escapeMarkers(s string) string { return strings.ReplaceAll(s, "<!--", "&lt;!--") }
 
 // savedWork says, for a comment, what became of a timed-out Building run's
-// work. It is empty for any other run: Planning never pushes. Like
+// work. It is empty for any other run: only Building pushes. Like
 // failureReason, it can carry text the agent wrote, so that is escaped.
 func savedWork(c gh.Card, run *runner.State) string {
 	if !run.TimedOut || run.Lane != lane.Building {
@@ -712,6 +747,8 @@ func (e *Engine) rawFailureReason(run *runner.State) string {
 		return run.Outcome.Error
 	case run.Reason != "":
 		return run.Reason
+	case wrongKind(run):
+		return fmt.Sprintf("it returned a result of the wrong kind for its lane, %q", run.Outcome.Result.Kind)
 	default:
 		return "it ended without reporting a result"
 	}
@@ -900,6 +937,8 @@ func outcomeLabel(r *runner.State) string {
 		return "failed"
 	case o.Result.Kind == agentrun.Question:
 		return "question"
+	case r.Lane == lane.Refining:
+		return "refinement"
 	case r.Lane == lane.Planning:
 		return "plan"
 	case o.Pushed:

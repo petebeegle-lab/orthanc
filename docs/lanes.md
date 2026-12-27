@@ -10,7 +10,8 @@ order.
 
 | Lane | Worked by | Meaning |
 | --- | --- | --- |
-| `Backlog` | nobody | Issues that are not ready to start. |
+| `Backlog` | nobody | Issues that are not ready to start. A card comes back here from `Refining`, with a proposal to read. |
+| `Refining` | an agent | Optional. Drag a thin issue here, and an agent proposes a fuller description in a comment. See [Refining](#refining-a-thin-issue). |
 | `Ready` | you | Drag a card here to start work. orthanc moves it to `Planning`. |
 | `Planning` | an agent | An agent reads the issue and posts a plan comment. |
 | `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
@@ -19,9 +20,35 @@ order.
 | `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
 | `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
 
-Only `Planning` and `Building` are agent lanes. A run starts when a card
+Only `Refining`, `Planning` and `Building` are agent lanes. A run starts when a card
 enters one of them, whoever moved it there, as long as the person who moved it
 is on the allowlist.
+
+## Refining a thin issue
+
+Drag a card from `Backlog` into `Refining` when its issue says too little to plan
+from. An agent reads the issue, the code, the repository's other open issues and
+its open milestones. orthanc posts what it proposes as a comment and moves the
+card back to `Backlog`. Nothing is pushed, and the issue itself isn't changed.
+
+The proposal starts with a verdict: ready to plan, already done, covered by
+another issue, or in conflict with a recorded decision. Then come the problem, a
+**Done when** checklist, what to settle in the plan, what needs a person, and
+perhaps a milestone.
+
+- **To use it,** copy what you want into the issue's description and drag the
+  card to `Ready`. `Planning` doesn't see the proposal, only what you copied.
+- **To change it,** comment and drag the card back to `Refining`. The next run
+  gets the last proposal and your comments, and posts a whole new one. Where the
+  description and the proposal differ, the agent goes by the description. If you
+  copied only part of the proposal, it treats the rest as dropped.
+
+If the card was planned before, the agent gets the old plan too, and is told that
+it may be out of date.
+
+The agent is given only issues and milestones opened by people on the allowlist.
+In a large backlog, some descriptions are cut or left out to fit, and the agent
+is told which.
 
 ## Waiting for a slot
 
@@ -61,8 +88,9 @@ plan builds from the issue body alone.
 
 ## Failed runs and `Blocked`
 
-A run fails when it crashes, times out, or ends with no result. After a crash or
-a missing result, orthanc retries the first failure in a lane at once, and says
+A run fails when it crashes, times out, or ends with no result. A result that
+belongs to another lane, such as a plan from `Refining`, is a failure too. After
+any of these but a timeout, orthanc retries the first failure in a lane at once, and says
 why in a comment. The second failure posts the error and moves the card to
 `Blocked`. Dragging the card back into the lane is a new move, so you get a
 fresh retry.
@@ -73,7 +101,8 @@ Claude token or the push token. orthanc drops the result and pushes nothing.
 A run that times out isn't retried, because another run would get the same time
 limit. orthanc moves the card to `Blocked` and says so in a comment. The card is
 probably too big for one run, so split it into smaller cards. Or comment with
-what to leave out and drag it to `Planning` for a smaller plan. To run it again
+what to leave out and drag it to `Planning` for a smaller plan, or back to
+`Refining` if it timed out there. To run it again
 as it is, drag it back into the lane it timed out in.
 
 Claude is stopped a few minutes before the time limit, so that a `Building` run
@@ -88,7 +117,7 @@ not a failure. It moves the card to `Blocked` without a retry.
 To answer a question, comment on the issue and drag the card back to the lane
 that asked. The next run there gets the question along with your answer, so you
 don't need to quote it. Only the lane's last question is given, and only until a
-new or revised plan is posted.
+new or revised plan is posted. In `Refining`, a proposal closes it too.
 
 ## The Claude usage limit
 

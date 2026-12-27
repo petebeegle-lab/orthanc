@@ -138,6 +138,7 @@ func TestEachKindOfEndHasItsOutcomeLabel(t *testing.T) {
 		outcome string
 	}{
 		"summary":                        {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "done", true)) }, "summary"},
+		"refinement":                     {lane.Refining, func(w *world) { w.runs.finish("run1", outcome(agentrun.Refinement, "proposal", false)) }, "refinement"},
 		"no changes":                     {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "nothing", false)) }, "no_changes"},
 		"question":                       {lane.Building, func(w *world) { w.runs.finish("run1", outcome(agentrun.Question, "which?", false)) }, "question"},
 		"timeout":                        {lane.Building, func(w *world) { w.runs.timeOut("run1") }, "timed_out"},

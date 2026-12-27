@@ -117,6 +117,33 @@ func TestDecide(t *testing.T) {
 		{"timed out after the human moved the card: comment only", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Run: timedOut(lane.Building)},
 			[]engine.Action{P(engine.PostLate), del}},
 
+		// Refining: a proposal, and back to Backlog.
+		{"human drags to Refining: refine", engine.Input{Lane: lane.Refining, Mover: engine.Human},
+			[]engine.Action{A(engine.Launch, lane.Refining)}},
+		{"stranger drags to Refining: ignore", engine.Input{Lane: lane.Refining, Mover: engine.Stranger}, nil},
+		{"refinement done: post it, to Backlog", engine.Input{Lane: lane.Refining, Mover: engine.Human, Run: finished(lane.Refining, result(agentrun.Refinement, false))},
+			[]engine.Action{P(engine.PostRefinement), A(engine.Move, lane.Backlog), del}},
+		{"refining asked a question: block", engine.Input{Lane: lane.Refining, Mover: engine.Human, Run: finished(lane.Refining, result(agentrun.Question, false))},
+			[]engine.Action{P(engine.PostQuestion), A(engine.Move, lane.Blocked), del}},
+		{"refining failed: retry", engine.Input{Lane: lane.Refining, Mover: engine.Human, Run: failed(lane.Refining, "Error")},
+			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Refining)}},
+		{"refining failed again: block", engine.Input{Lane: lane.Refining, Mover: engine.Human, Retried: true, Run: failed(lane.Refining, "Error")},
+			[]engine.Action{P(engine.PostFailure), A(engine.Move, lane.Blocked), del}},
+		{"refining timed out: block at once", engine.Input{Lane: lane.Refining, Mover: engine.Human, Run: timedOut(lane.Refining)},
+			[]engine.Action{P(engine.PostTimeout), A(engine.Move, lane.Blocked), del}},
+		{"card dragged out of Refining mid-run: cancel", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Run: running(lane.Refining)},
+			[]engine.Action{cancel, P(engine.PostCancelled)}},
+
+		// A result of the wrong kind for the lane is a failure.
+		{"refining returned a plan: retry", engine.Input{Lane: lane.Refining, Mover: engine.Human, Run: finished(lane.Refining, result(agentrun.Plan, false))},
+			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Refining)}},
+		{"refining returned a summary again: block", engine.Input{Lane: lane.Refining, Mover: engine.Human, Retried: true, Run: finished(lane.Refining, result(agentrun.Summary, false))},
+			[]engine.Action{P(engine.PostFailure), A(engine.Move, lane.Blocked), del}},
+		{"planning returned a refinement: retry", engine.Input{Lane: lane.Planning, Mover: engine.Self, Run: finished(lane.Planning, result(agentrun.Refinement, false))},
+			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Planning)}},
+		{"building returned a refinement: retry", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: finished(lane.Building, result(agentrun.Refinement, true))},
+			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
+
 		// Usage limit: a hold, never a failure.
 		{"usage limit, first seen: say so and record the hold", engine.Input{Lane: lane.Building, Mover: engine.Human, Now: t0, Run: held(lane.Building, nil)},
 			[]engine.Action{P(engine.PostHeld), hold}},

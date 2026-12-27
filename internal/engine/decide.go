@@ -77,16 +77,17 @@ type PostKind int
 
 // The posts.
 const (
-	PostPlan      PostKind = iota // create or update the plan comment
-	PostQuestion                  // the agent's question
-	PostPR                        // open the PR, or comment the summary on the open one
-	PostNoChanges                 // a build that committed nothing, with no open PR
-	PostFailure                   // why the run failed
-	PostLate                      // a result that arrived after the human moved the card
-	PostCancelled                 // a run stopped because the card moved
-	PostHeld                      // a run on hold for the Claude usage limit
-	PostRetry                     // a failed run is being retried once
-	PostTimeout                   // a run that hit its time limit, which is not retried
+	PostPlan       PostKind = iota // create or update the plan comment
+	PostQuestion                   // the agent's question
+	PostPR                         // open the PR, or comment the summary on the open one
+	PostNoChanges                  // a build that committed nothing, with no open PR
+	PostFailure                    // why the run failed
+	PostLate                       // a result that arrived after the human moved the card
+	PostCancelled                  // a run stopped because the card moved
+	PostHeld                       // a run on hold for the Claude usage limit
+	PostRetry                      // a failed run is being retried once
+	PostTimeout                    // a run that hit its time limit, which is not retried
+	PostRefinement                 // the proposed issue description
 )
 
 // Action is one step, with its argument.
@@ -176,11 +177,23 @@ func Decide(in Input) []Action {
 	return nil
 }
 
-// isFailure reports whether a finished run crashed, timed out or produced no
-// result. A question, or a build that committed nothing, is not a failure.
+// isFailure reports whether a finished run crashed, timed out, or produced no
+// result or one of the wrong kind. A question, or a build that committed
+// nothing, is not a failure.
 func isFailure(r *runner.State) bool {
 	o := r.Outcome
-	return r.Phase == runner.Failed || o == nil || o.Result == nil || o.Error != ""
+	return r.Phase == runner.Failed || o == nil || o.Result == nil || o.Error != "" || wrongKind(r)
+}
+
+// wrongKind reports whether a run's result is one its lane can't return: a
+// refinement comes from Refining alone, and Refining returns nothing else but a
+// question. Posting it as something it isn't would hide the mistake.
+func wrongKind(r *runner.State) bool {
+	if r.Outcome == nil || r.Outcome.Result == nil {
+		return false
+	}
+	kind := r.Outcome.Result.Kind
+	return kind != agentrun.Question && (kind == agentrun.Refinement) != (r.Lane == lane.Refining)
 }
 
 // builtNothing reports whether a Building run finished with a summary but
@@ -200,6 +213,9 @@ func resultOf(r *runner.State, openPR bool) (PostKind, lane.Lane) {
 	}
 	if o.Result.Kind == agentrun.Question {
 		return PostQuestion, lane.Blocked
+	}
+	if r.Lane == lane.Refining {
+		return PostRefinement, lane.Backlog
 	}
 	if r.Lane == lane.Planning {
 		return PostPlan, lane.PlanReview

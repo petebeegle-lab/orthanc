@@ -93,7 +93,7 @@ func (l *Loader) read(ctx context.Context, repo, sha string) (Loaded, error) {
 		return out, nil
 	}
 	out.Settings = s
-	for _, ln := range []lane.Lane{lane.Planning, lane.Building} {
+	for _, ln := range []lane.Lane{lane.Refining, lane.Planning, lane.Building} {
 		p := s.Lanes[ln].Prompt
 		if p == "" {
 			continue
