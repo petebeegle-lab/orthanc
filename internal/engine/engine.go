@@ -373,7 +373,8 @@ type promptData struct {
 	Repo, Title, Branch, ResultFile string
 	Number                          int
 	HasPlan, HasLab, HasPR          bool
-	HasQuestion                     bool
+	HasQuestion, HasRefinement      bool
+	Base                            string
 	RepoName                        string
 }
 
@@ -395,6 +396,13 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if hasQuestion {
 		files["question.md"] = question
 	}
+	hasRefinement := false
+	if l == lane.Refining {
+		var text string
+		if text, hasRefinement = e.refinement(comments); hasRefinement {
+			files["refinement.md"] = text
+		}
+	}
 	branch := BranchName(n, c.Issue.Title)
 	var pr *gh.PR
 	if l == lane.Building {
@@ -409,7 +417,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
-	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion}
+	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, Base: base}
 	labLoaded := labOf(ctx, repo).loaded
 	var lab []runner.LabFile
 	for _, f := range labLoaded.Files {
@@ -462,8 +470,8 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
-// the allowlist, and orthanc's own comments, are left out: its plan and its
-// last question have files of their own.
+// the allowlist, and orthanc's own comments, are left out: its plan, its
+// last question and its last proposal have files of their own.
 func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (#%d)\n\n", is.Title, is.Number)
@@ -552,11 +560,14 @@ func (e *Engine) markQuestion(ctx context.Context, repo string, n int, l lane.La
 
 // question renders the question orthanc last posted for a run in l, with the
 // time it was asked. There is none once a newer plan has replaced the one that
-// was current then.
+// was current then, or, for Refining, once a proposal has followed it.
 func (e *Engine) question(comments []gh.Comment, l lane.Lane) (string, bool) {
 	for _, c := range slices.Backward(comments) {
 		if !e.isSelf(c.Author) {
 			continue
+		}
+		if l == lane.Refining && e.isRefinement(c) {
+			return "", false
 		}
 		var m questionMarker
 		if ok, _ := marker.Decode(c.Body, "question", &m); !ok || m.Lane != l {
