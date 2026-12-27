@@ -62,7 +62,7 @@ files. They are at most 256 KiB in all; over that, or if the repository cannot
 be read, no run starts in that repository until it can, and the cards wait in
 their lane. The commit the files were read at is the Job's
 `orthanc.dev/context-sha` annotation. When `/context/lab/AGENTS.md` exists, the
-built-in planning and building prompts tell the agent to read it first, and to
+built-in prompts for the agent lanes tell the agent to read it first, and to
 restate what it needs rather than quote it, since the context repository is
 private and the target repository may be public.
 

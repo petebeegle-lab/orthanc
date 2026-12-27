@@ -24,6 +24,10 @@ has no database, so a restart loses nothing.
    closes the issue, and the card moves to `PR Review`.
 5. You review and merge the pull request, and the card ends in `Done`.
 
+If an issue is too thin to plan from, drag its card to `Refining` first. An agent
+proposes a fuller description in a comment, and the card goes back to `Backlog`.
+You copy what you want into the issue.
+
 If an agent needs an answer, or a run fails twice, the card moves to
 `Blocked` with a comment that says why. [Lanes](lanes.md) describes every lane.
 
