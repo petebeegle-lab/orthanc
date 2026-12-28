@@ -219,6 +219,8 @@ account.
     doesn't matter. Hooks, signing and background maintenance are off. A merge that
     was under way is concluded with both parents, conflict markers included.
     Ignored files stay out, even one that was staged with `git add -f`.
+    A git repository nested in the clone goes in as a pointer to its commit, so its
+    files are not saved.
   - If the commit can't be made, the changes are lost and the reason goes to the
     step's log. The run's own commits are still pushed.
   - If the push is refused with that commit on top, the push step tries once more
