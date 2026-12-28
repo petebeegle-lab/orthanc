@@ -115,12 +115,12 @@ const readBoardQuery = `query ReadBoard($owner: String!, $number: Int!, $after: 
               state
               author { __typename login }
               repository { nameWithOwner }
-              comments(last: 1) { totalCount nodes { databaseId createdAt author { login } } }
+              comments(last: 1) { totalCount nodes { databaseId createdAt author { __typename login } } }
               timelineItems(last: 10, itemTypes: [PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]) {
                 nodes {
                   ... on ProjectV2ItemStatusChangedEvent {
                     createdAt previousStatus status wasAutomated
-                    actor { login }
+                    actor { __typename login }
                     project { id }
                   }
                 }

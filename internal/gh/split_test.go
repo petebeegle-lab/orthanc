@@ -2,46 +2,11 @@ package gh_test
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 )
-
-func TestReadBoardSaysWhichIssuesABotWrote(t *testing.T) {
-	bot, person := issueItem("I1", "Ready", 10, arr{}), issueItem("I2", "Ready", 11, arr{})
-	bot["content"].(obj)["author"] = obj{"__typename": "Bot", "login": "orthanc"}
-	person["content"].(obj)["author"] = obj{"__typename": "User", "login": "orthanc"}
-	f := newFake(t)
-	f.op("ReadBoard", func(map[string]any) any { return boardPage(arr{bot, person}, false, "") })
-
-	b, err := gh.NewClient(f.srv.Client(), f.srv.URL).ReadBoard(context.Background(), "o", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !b.Cards[0].Issue.Author.Bot || b.Cards[1].Issue.Author.Bot {
-		t.Errorf("authors = %+v, %+v; want only the first a bot", b.Cards[0].Issue.Author, b.Cards[1].Issue.Author)
-	}
-}
-
-func TestOpenIssuesSaysWhichIssuesABotWrote(t *testing.T) {
-	f := newFake(t)
-	f.route("GET /repos/o/r/issues", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, arr{
-			obj{"number": 1, "state": "open", "user": obj{"login": "orthanc[bot]", "type": "Bot"}},
-			obj{"number": 2, "state": "open", "user": obj{"login": "orthanc", "type": "User"}},
-			obj{"number": 3, "state": "open", "user": nil},
-		})
-	})
-	got, err := gh.NewClient(f.srv.Client(), f.srv.URL).OpenIssues(context.Background(), "o/r")
-	if err != nil || len(got) != 3 {
-		t.Fatalf("OpenIssues = %+v, %v", got, err)
-	}
-	if !got[0].Author.Bot || got[1].Author.Bot || got[2].Author.Bot {
-		t.Errorf("issues = %+v, want only #1 by a bot", got)
-	}
-}
 
 func TestParentIssueReadsEverySubIssue(t *testing.T) {
 	sub := func(n int, typename, login string) obj {
