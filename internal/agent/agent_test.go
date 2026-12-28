@@ -526,6 +526,7 @@ func TestRunClaudeIgnoresLimitTalkInsideAnAssistantMessage(t *testing.T) {
 	}
 }
 
+// Without SaveUnfinished, which only a Building run has.
 func TestFinishReportsAHeldRunWithoutPushing(t *testing.T) {
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {

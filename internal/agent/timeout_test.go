@@ -130,11 +130,14 @@ func TestFinishPushesNothingForATimedOutPlanningRun(t *testing.T) {
 }
 
 func TestFinishHoldsARunThatHitBothLimits(t *testing.T) {
-	w := timedOutWorld(t, agentrun.ClaudeStatus{UsageLimit: true, Uncommitted: true})
-	agentCommits(t, w, "a.txt", "partial\n", "feat: partial")
+	for _, save := range []bool{false, true} {
+		w := timedOutWorld(t, agentrun.ClaudeStatus{UsageLimit: true, Uncommitted: true})
+		w.cfg.SaveUnfinished = save
+		agentCommits(t, w, "a.txt", "partial\n", "feat: partial")
 
-	if out := finishOutcome(t, w, false); !out.UsageLimit || out.TimedOut || out.Uncommitted || out.Pushed {
-		t.Errorf("outcome = %+v, want only a usage-limit hold", out)
+		if out := finishOutcome(t, w, false); !out.UsageLimit || out.TimedOut || out.Uncommitted != save || out.Pushed != save {
+			t.Errorf("saving %v: outcome = %+v, want a usage-limit hold, not a timeout", save, out)
+		}
 	}
 }
 
