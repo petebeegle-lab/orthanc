@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -51,6 +52,10 @@ type Config struct {
 	Secrets    []string      // values that must never be pushed or reported
 	StopAt     time.Time     // when RunClaude stops Claude; zero means never
 	StopGrace  time.Duration // how long a stopped Claude gets to exit; 0 means 10 seconds
+	// SaveUnfinished keeps the work of a run stopped at either limit: RunClaude
+	// commits what is left, and Finish pushes at the usage limit too.
+	SaveUnfinished bool
+	SaveTimeout    time.Duration // the most that commit may take; 0 means 30 seconds
 }
 
 // ConfigFromEnv reads the Config the controller set on the pod.
@@ -67,6 +72,8 @@ func ConfigFromEnv(getenv func(string) string) (Config, error) {
 		GitName:    getenv(agentrun.EnvGitName),
 		GitEmail:   getenv(agentrun.EnvGitEmail),
 		Push:       getenv(agentrun.EnvPush) == "true",
+
+		SaveUnfinished: getenv(agentrun.EnvSaveUnfinished) == "true",
 	}
 	if v := getenv(agentrun.EnvStopAt); v != "" {
 		at, err := time.Parse(time.RFC3339, v)
@@ -153,10 +160,26 @@ func (g gitRunner) stream(ctx context.Context, dir string, stdin io.Reader, stdo
 	cmd.Env = g.env
 	var stderr bytes.Buffer
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, &stderr
+	// A command git started, such as a filter, can outlive it and hold its output
+	// open. Don't wait for that.
+	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("git %s: %w: %s", subcommand(args), err, strings.TrimSpace(stderr.String()))
 	}
 	return nil
+}
+
+// subcommand is the first of args that isn't one of git's own options.
+func subcommand(args []string) string {
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "-c":
+			i++ // its value
+		case !strings.HasPrefix(args[i], "-"):
+			return args[i]
+		}
+	}
+	return ""
 }
 
 // remoteHas reports whether the remote has branch.
@@ -218,13 +241,11 @@ func ClaudeArgs(prompt, model, effort string) []string {
 // defaultStopGrace is how long Claude gets to exit after it is told to stop.
 const defaultStopGrace = 10 * time.Second
 
-// statusTimeout bounds the check for uncommitted changes, which must not use
-// up the time finish needs.
-const statusTimeout = 30 * time.Second
-
 // RunClaude runs Claude Code in the clone with the prompt from promptFile.
 // Its stream-json transcript goes to stdout, and so to the pod's logs. At
-// cfg.StopAt it stops Claude, records the timeout for finish, and succeeds.
+// cfg.StopAt it stops Claude, records the timeout for finish, and succeeds. With
+// cfg.SaveUnfinished it then commits what Claude left uncommitted, and does the
+// same at the usage limit.
 func RunClaude(ctx context.Context, cfg Config, promptFile, model, effort string, stdout, stderr io.Writer) error {
 	prompt, err := os.ReadFile(promptFile)
 	if err != nil {
@@ -257,8 +278,18 @@ func RunClaude(ctx context.Context, cfg Config, promptFile, model, effort string
 		runErr = nil // Claude itself succeeded; only a command it left behind did not end
 	}
 	switch {
+	case cfg.SaveUnfinished && watch.Status.UsageLimit:
+		saveUnfinished(ctx, cfg, &watch.Status, "the Claude usage limit", stderr)
+	case cfg.SaveUnfinished && timedOut:
+		saveUnfinished(ctx, cfg, &watch.Status, "its time limit", stderr)
 	case timedOut:
-		watch.Status.Uncommitted = uncommitted(ctx, cfg.RepoDir, stderr)
+		checkCtx, cancel := context.WithTimeout(ctx, cmp.Or(cfg.SaveTimeout, saveTimeout))
+		defer cancel()
+		dirty, err := uncommitted(checkCtx, cfg.RepoDir)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "check for uncommitted changes: %v\n", err)
+		}
+		watch.Status.Uncommitted = dirty
 	case cmd.Process == nil && ctx.Err() == nil && errors.Is(runErr, context.DeadlineExceeded):
 		timedOut = true // the time had passed before Claude could start
 	}
@@ -279,28 +310,10 @@ func RunClaude(ctx context.Context, cfg Config, promptFile, model, effort string
 	return runErr
 }
 
-// uncommitted reports whether the clone at dir holds changes that are not
-// committed. git status runs commands named in the clone's config, which the
-// agent can write, so only the claude step may call this: finish holds the push
-// token. When git can't tell, it logs why and reports false.
-func uncommitted(ctx context.Context, dir string, log io.Writer) bool {
-	ctx, cancel := context.WithTimeout(ctx, statusTimeout)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "--no-optional-locks", "status", "--porcelain")
-	cmd.Dir = dir
-	cmd.Env = gitEnv("")
-	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
-	if err != nil {
-		_, _ = fmt.Fprintf(log, "check for uncommitted changes: %v\n", err)
-		return false
-	}
-	return len(out) > 0
-}
-
 // Finish reads the agent's result, pushes its commits when the lane pushes,
 // and prints the Outcome line. A run stopped at its time limit has no result,
-// but its commits are pushed all the same. It returns an error when there is
+// but its commits are pushed all the same, and so are those of a run at the usage
+// limit when cfg.SaveUnfinished is set. It returns an error when there is
 // no usable result or the push failed; the outcome line is printed either way.
 func Finish(ctx context.Context, cfg Config, out io.Writer) error {
 	o, err := finish(ctx, cfg)
@@ -323,8 +336,12 @@ func finishRun(ctx context.Context, cfg Config, st agentrun.ClaudeStatus) (agent
 	var o agentrun.Outcome
 	switch {
 	case st.UsageLimit:
-		// On hold: no result to read, and partial work is not pushed.
-		return agentrun.Outcome{UsageLimit: true, ResetsAt: st.ResetsAt}, nil
+		// On hold, whatever becomes of the push: no result to read.
+		o.UsageLimit, o.ResetsAt = true, st.ResetsAt
+		if !cfg.SaveUnfinished {
+			return o, nil
+		}
+		o.Uncommitted = st.Uncommitted
 	case st.TimedOut:
 		// Claude was cut off: any result file is not its last word, so only
 		// the commits count.
@@ -343,54 +360,126 @@ func finishRun(ctx context.Context, cfg Config, st agentrun.ClaudeStatus) (agent
 	if !cfg.Push {
 		return o, nil
 	}
-	head, err := push(ctx, cfg)
-	o.Pushed, o.Head = head != "", head
+	saved := ""
+	if o.Result == nil {
+		saved = st.Saved
+	}
+	p, err := newPusher(ctx, cfg)
+	if err == nil {
+		defer p.close()
+		err = p.pushAll(ctx, &o, saved)
+	}
+	if saved != "" && !o.Saved {
+		o.Uncommitted = true // what that commit held didn't reach the remote
+	}
+	if err == nil && o.Result != nil && !o.Pushed {
+		o.Ahead, err = p.ahead(ctx)
+	}
 	return o, err
 }
 
-// push pushes the commits at the clone's HEAD to cfg.Branch and returns the
-// pushed commit, or "" when there was nothing new to push.
-func push(ctx context.Context, cfg Config) (string, error) {
+// pusher pushes to cfg.Branch from a bare repository of its own, whose config
+// and hooks are ours and not the agent's.
+type pusher struct {
+	cfg    Config
+	token  string
+	g      gitRunner
+	repo   string
+	exists bool   // whether the remote has cfg.Branch
+	oldSHA string // the remote's tip: cfg.Branch's, or cfg.Base's if there is none
+	newSHA string // the clone's HEAD
+}
+
+// newPusher fetches the remote's tip and the clone's HEAD. Call close when done.
+func newPusher(ctx context.Context, cfg Config) (*pusher, error) {
 	token, err := cfg.token()
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	g := gitRunner{env: gitEnv(token)}
-	// A fresh bare repository: its config and hooks are ours, not the agent's.
-	repo, err := os.MkdirTemp(mkdirAll(cfg.ScratchDir), "push-*.git")
-	if err != nil {
-		return "", err
+	p := &pusher{cfg: cfg, token: token, g: gitRunner{env: gitEnv(token)}}
+	if p.repo, err = os.MkdirTemp(mkdirAll(cfg.ScratchDir), "push-*.git"); err != nil {
+		return nil, err
 	}
-	defer func() { _ = os.RemoveAll(repo) }()
-	if _, err := g.run(ctx, repo, "init", "--quiet", "--bare"); err != nil {
-		return "", err
+	if err := p.fetch(ctx); err != nil {
+		p.close()
+		return nil, err
 	}
+	return p, nil
+}
 
+func (p *pusher) close() { _ = os.RemoveAll(p.repo) }
+
+func (p *pusher) fetch(ctx context.Context) error {
+	if _, err := p.g.run(ctx, p.repo, "init", "--quiet", "--bare"); err != nil {
+		return err
+	}
 	// What the remote has now, fetched by us rather than taken from the workspace.
-	exists, err := g.remoteHas(ctx, repo, cfg.Remote, cfg.Branch)
-	if err != nil {
-		return "", err
+	var err error
+	if p.exists, err = p.g.remoteHas(ctx, p.repo, p.cfg.Remote, p.cfg.Branch); err != nil {
+		return err
 	}
-	from := cfg.Base
-	if exists {
-		from = cfg.Branch
+	from := p.cfg.Base
+	if p.exists {
+		from = p.cfg.Branch
 	}
-	if _, err := g.run(ctx, repo, "fetch", "--quiet", "--no-tags", cfg.Remote, "+refs/heads/"+from+":refs/orthanc/old"); err != nil {
-		return "", err
+	if p.oldSHA, err = p.get(ctx, p.cfg.Remote, "refs/heads/"+from, "refs/orthanc/old"); err != nil {
+		return err
 	}
 	// The agent's work: only the objects reachable from its HEAD.
-	if _, err := g.run(ctx, repo, "fetch", "--quiet", "--no-tags", "file://"+cfg.RepoDir, "+HEAD:refs/orthanc/new"); err != nil {
+	p.newSHA, err = p.get(ctx, "file://"+p.cfg.RepoDir, "HEAD", "refs/orthanc/new")
+	return err
+}
+
+// get fetches ref from a repository into the ref as, and returns its commit.
+func (p *pusher) get(ctx context.Context, from, ref, as string) (string, error) {
+	if _, err := p.g.run(ctx, p.repo, "fetch", "--quiet", "--no-tags", from, "+"+ref+":"+as); err != nil {
 		return "", err
 	}
-	oldSHA, err := g.run(ctx, repo, "rev-parse", "refs/orthanc/old")
+	return p.g.run(ctx, p.repo, "rev-parse", as)
+}
+
+// pushAll pushes the clone's HEAD and records in o what was pushed. saved is the
+// commit the claude step made of a stopped run's changes, or "". If that is on
+// top and the push is refused, it tries again without it: a stray file must not
+// cost the run the commits it made itself.
+func (p *pusher) pushAll(ctx context.Context, o *agentrun.Outcome, saved string) error {
+	head, err := p.push(ctx, p.newSHA)
+	if saved != "" && saved == p.newSHA {
+		if err == nil {
+			o.Saved = head == saved
+		} else {
+			refused := err
+			parent, perr := p.g.run(ctx, p.repo, "rev-parse", "--verify", saved+"^1")
+			if perr != nil {
+				return refused
+			}
+			if head, err = p.push(ctx, parent); err == nil {
+				o.SaveError = refused.Error()
+			}
+		}
+	}
+	o.Pushed, o.Head = head != "", head
+	return err
+}
+
+// ahead reports whether the remote's branch has commits that its base doesn't.
+func (p *pusher) ahead(ctx context.Context) (bool, error) {
+	if !p.exists {
+		return false, nil
+	}
+	base, err := p.get(ctx, p.cfg.Remote, "refs/heads/"+p.cfg.Base, "refs/orthanc/base")
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	newSHA, err := g.run(ctx, repo, "rev-parse", "refs/orthanc/new")
-	if err != nil {
-		return "", err
-	}
-	if exists {
+	n, err := p.g.run(ctx, p.repo, "rev-list", "--count", base+".."+p.oldSHA)
+	return err == nil && n != "0", err
+}
+
+// push checks the commits up to newSHA and pushes them to cfg.Branch. It returns
+// newSHA, or "" when there was nothing new to push.
+func (p *pusher) push(ctx context.Context, newSHA string) (string, error) {
+	g, repo, oldSHA, cfg := p.g, p.repo, p.oldSHA, p.cfg
+	if p.exists {
 		if oldSHA == newSHA {
 			return "", nil // no commits
 		}
@@ -403,7 +492,7 @@ func push(ctx context.Context, cfg Config) (string, error) {
 		// moved since the clone. HEAD already on main's tip means no commits.
 		return "", nil
 	}
-	if err := scanForSecrets(ctx, g, repo, oldSHA, newSHA, append(cfg.Secrets, token)); err != nil {
+	if err := scanForSecrets(ctx, g, repo, oldSHA, newSHA, append(slices.Clone(cfg.Secrets), p.token)); err != nil {
 		return "", err
 	}
 	// After the scan, because its error names a path, which could hold a secret.

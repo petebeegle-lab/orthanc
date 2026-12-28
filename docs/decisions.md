@@ -208,10 +208,33 @@ account.
 - At that time the claude step sends Claude SIGTERM, kills it 10 seconds later
   if it is still running, records the timeout and exits 0, so that the push step
   runs. The push step then ignores any result file and pushes the commits under
-  the same checks as ever. Changes that aren't committed are dropped.
-- The claude step looks for those changes with `git status`. The push step must
-  not: `git status` runs commands named in the clone's git config, which the
-  agent can write.
+  the same checks as ever.
+- A Building run stopped at its time limit or at the Claude usage limit keeps its
+  uncommitted changes too (`runner.Run.SaveUnfinished`). The claude step commits
+  them on top of the run's own commits as `chore: save unfinished work`, a type
+  that release-please leaves out of the changelog. The body names the limit and
+  says that the code may not build. Finding and committing the changes gets
+  30 seconds at most.
+  - The claude step does this, and the push step must not: git runs commands named
+    in the clone's git config, which the agent can write, and only the push step
+    holds the push token.
+  - Git uses an index of its own for it, so a lock left by a killed git command
+    doesn't matter. Hooks, signing and background maintenance are off. A merge that
+    was under way is concluded with both parents, conflict markers included.
+    Ignored files stay out, even one that was staged with `git add -f`.
+    A git repository nested in the clone goes in as a pointer to its commit, so its
+    files are not saved.
+  - If the commit can't be made, the changes are lost and the reason goes to the
+    step's log. The run's own commits are still pushed.
+  - If the push is refused with that commit on top, the push step tries once more
+    from its first parent, with every check again. A stray file that holds a
+    credential, or an edit under `.github/workflows`, must not cost the commits the
+    agent made itself.
+  - Other runs make no such commit, and push nothing at the usage limit. Planning
+    pushes nothing at all. A retro that pushed there could be relaunched, add
+    nothing new, and be reported as having found nothing.
+  - A repo's own image with an older claude step makes no such commit. Its commits
+    are still pushed.
 - Which nodes a run may use is the installer's choice, through `agent.affinity`,
   which orthanc passes to the pod unchanged. The scheduler places a run by its
   500m CPU request, not by its use or the node's speed. In December 2026 that
@@ -232,7 +255,8 @@ is for a run that reads text from outside and pushes to a repository whose
 mislead them all.
 
 **Rules out.** Running agents inside the controller pod, and handing any
-GitHub token to the container Claude runs in.
+GitHub token to the container Claude runs in. Also rules out committing leftover
+changes in the push step, and keeping them as a patch outside GitHub.
 
 ## Runs are limited and queued
 
@@ -282,6 +306,10 @@ comment on each waiting card, which would add GitHub writes on every poll.
   the issue's branch already has an open pull request. Then the summary goes on
   that pull request and the card returns to **PR Review**: the work is there to
   review, and Blocked would hide it.
+- If the branch has commits that the base doesn't, and has never had a pull
+  request, such a build opens one. An earlier run was stopped after it had pushed
+  all the work, and this one's summary says that nothing is left to do. If the
+  branch's pull request was closed or merged, the card still goes to **Blocked**.
 - The first failure in a lane, unless it is a timeout, is retried at once:
   orthanc comments the reason and a link to the logs, deletes the failed Job,
   and launches a new run in the same lane on the same branch. The second
@@ -302,10 +330,13 @@ comment on each waiting card, which would add GitHub writes on every poll.
   `DeadlineExceeded`, because another step hung or a repo's own image has an
   older claude step that doesn't stop early. Both are read from their own
   field, never searched for in the failure text, which the agent can write.
-- A Building run that times out leaves its commits on the card's branch, but
+- A Building run that times out leaves its work on the card's branch, but
   opens no pull request. The comment says whether the branch holds unfinished
   work, with a link, or why it doesn't, and whether uncommitted changes were
-  dropped.
+  saved, or why they were dropped. If the branch has an open pull request and
+  commits were pushed, a comment there says that they are unfinished. When GitHub
+  refuses that second comment, on a locked pull request for example, orthanc logs
+  it and goes on.
 - A run that fails after the card has moved is reported as a comment and
   isn't retried, since the human's move wins.
 - Timeouts are set per lane. The default is 45 minutes and the cap is 50,
@@ -340,12 +371,16 @@ timeouts, and a retry counter held in the controller's memory.
   Claude Code versions. The reset time is the result's `|<seconds>` suffix, else
   the latest rejected `rate_limit_event`'s `resetsAt`.
   The step writes `claude-status.json` itself after Claude exits, so the agent
-  can't forge it, and exits 0. `finish` then reports a `usageLimit` outcome
-  and pushes nothing. The controller annotates the finished Job with
+  can't forge it, and exits 0. `finish` then reports a `usageLimit` outcome. It
+  pushes a Building run's unfinished work, as at the time limit (see "Each run is
+  a Job, and the agent only changes code"), and nothing for any other run. The run
+  is held even if that push is refused. The comments say what became of the work,
+  as after a timeout, and no pull request is opened. The controller annotates the finished Job with
   `orthanc.dev/retry-at` (the reset time plus a minute, else now plus
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
   deletes the Job and launches again, through the queue. If the card moved
-  meanwhile, it just deletes the Job.
+  meanwhile, it just deletes the Job. If the card moved before the hold was
+  recorded and work was pushed, it first comments where that work is.
 - Default model: Opus 5.6 at medium effort, for every agent lane. The repo's
   `.github/orthanc.yaml` overrides the model and the effort, per lane. Effort is
   passed as `claude --effort`. One model keeps the lanes
@@ -712,6 +747,11 @@ PR.
   bypass stays on, so the human can merge pull requests they wrote themselves.
   orthanc's own pull requests come from the App, which can't bypass anything.
 - CI runs only on GitHub-hosted runners.
+- Unfinished commits can appear on a public branch, in orthanc and in every public
+  repository it works on. A Building run stopped at a limit pushes everything in its
+  clone that isn't ignored, which can include stray files such as a debug dump. The
+  credential scan looks only for the run's own credentials. So a repository should
+  ignore what must never be published.
 
 **Why.** GitHub's free plan protects branches only in public repositories.
 Nothing secret lives in the repository, since secrets are in 1Password. Public

@@ -88,6 +88,9 @@ type Run struct {
 	// Markdown files at the root are allowed too, and files that steer later runs
 	// never are. Empty means finish doesn't check paths.
 	WriteDir string
+	// SaveUnfinished keeps the work of a run stopped at its time limit or at the
+	// usage limit: claude commits what is left, and finish pushes at both.
+	SaveUnfinished bool
 	// Deadline is the run's time limit; zero means the Options' deadline.
 	// Anything above MaxDeadline is clamped to it.
 	Deadline time.Duration
@@ -250,6 +253,10 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		// Only the API is on the egress allowlist: no telemetry or error reports.
 		corev1.EnvVar{Name: "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", Value: "1"},
 		claudeToken)
+	save := corev1.EnvVar{Name: agentrun.EnvSaveUnfinished, Value: "true"}
+	if r.SaveUnfinished {
+		claudeEnv = append(claudeEnv, save)
+	}
 	if !r.Launched.IsZero() {
 		// A time, not a duration: the steps before claude, and the wait for a
 		// node, use up the Job's deadline too.
@@ -273,6 +280,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	finishEnv := append(append([]corev1.EnvVar{}, common...), claudeToken)
 	if r.WriteDir != "" {
 		finishEnv = append(finishEnv, corev1.EnvVar{Name: agentrun.EnvWriteDir, Value: r.WriteDir})
+	}
+	if r.SaveUnfinished {
+		finishEnv = append(finishEnv, save)
 	}
 	finish := step("finish", o.Image, finishEnv, small, workspace, token)
 

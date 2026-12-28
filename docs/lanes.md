@@ -219,13 +219,24 @@ what to leave out and drag it to `Planning` for a smaller plan, or back to
 as it is, drag it back into the lane it timed out in.
 
 Claude is stopped a few minutes before the time limit, so that a `Building` run
-can still push what it committed to the card's branch. No pull request is
-opened. The comment links to the branch if it holds unfinished work, and says so
-if nothing was pushed. Changes the agent hadn't committed are dropped. If you
-drag the card back to `Building`, the new run starts from the pushed commits.
+can still push its work to the card's branch. Changes the agent hadn't committed
+go in one last commit, `chore: save unfinished work`, which may not build. No pull
+request is opened. The comment links to the branch if it holds unfinished work, and
+says so if nothing was pushed, or if the uncommitted changes were lost and why. If
+the branch already has an open pull request, a comment there says that the new
+commits are unfinished. If you drag the card back to `Building`, the new run starts
+from the pushed commits.
+
+That last commit holds every changed or new file that git doesn't ignore, so on a
+public repository a stray file, such as a debug dump, becomes public. orthanc checks
+it only for the run's own credentials. Keep files that must not be published in
+`.gitignore`.
 
 A question from the agent, or a build that committed nothing, is a result and
-not a failure. It moves the card to `Blocked` without a retry.
+not a failure. It moves the card to `Blocked` without a retry. There are two
+exceptions for a build that committed nothing because its branch already holds the
+work. If the branch has an open pull request, the card goes back to `PR Review`. If
+it never had one, orthanc opens it.
 
 To answer a question, comment on the issue and drag the card back to the lane
 that asked. The next run there gets the question along with your answer, so you
@@ -236,6 +247,8 @@ new or revised plan is posted. In `Refining`, a proposal closes it too.
 
 When a run hits the Claude usage limit, orthanc holds it and starts it again
 once the limit resets, or after `usageLimitBackoff` if Claude gave no time. A
-held run isn't a failure and doesn't use up the retry. Nothing launches while
+held run isn't a failure and doesn't use up the retry. A `Building` run saves its
+unfinished work first, as it does at the time limit, and the comment says what was
+saved. The next run carries on from there. Nothing launches while
 any run is held. A retro at the limit is held without a comment, and then waits
 its turn behind the cards again.

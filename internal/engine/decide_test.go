@@ -93,6 +93,14 @@ func TestDecide(t *testing.T) {
 			[]engine.Action{P(engine.PostPR), A(engine.Move, lane.PRReview), del}},
 		{"build asked a question with its PR open: still block", engine.Input{Lane: lane.Building, Mover: engine.Human, OpenPR: true, Run: finished(lane.Building, result(agentrun.Question, false))},
 			[]engine.Action{P(engine.PostQuestion), A(engine.Move, lane.Blocked), del}},
+		{"build added nothing to work with no PR yet: open one", engine.Input{Lane: lane.Building, Mover: engine.Human, NeverPR: true, Run: finished(lane.Building, ahead(agentrun.Summary))},
+			[]engine.Action{P(engine.PostPR), A(engine.Move, lane.PRReview), del}},
+		{"build added nothing to work whose PR is closed: block", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: finished(lane.Building, ahead(agentrun.Summary))},
+			[]engine.Action{P(engine.PostNoChanges), A(engine.Move, lane.Blocked), del}},
+		{"build changed nothing and has no work or PR: block", engine.Input{Lane: lane.Building, Mover: engine.Human, NeverPR: true, Run: finished(lane.Building, result(agentrun.Summary, false))},
+			[]engine.Action{P(engine.PostNoChanges), A(engine.Move, lane.Blocked), del}},
+		{"build asked a question on work with no PR yet: still block", engine.Input{Lane: lane.Building, Mover: engine.Human, NeverPR: true, Run: finished(lane.Building, ahead(agentrun.Question))},
+			[]engine.Action{P(engine.PostQuestion), A(engine.Move, lane.Blocked), del}},
 		// Failures: retry once, then block.
 		{"run failed, not yet retried: retry in the same lane", engine.Input{Lane: lane.Building, Mover: engine.Human, Run: failed(lane.Building, "Error")},
 			[]engine.Action{P(engine.PostRetry), del, A(engine.Launch, lane.Building)}},
@@ -168,6 +176,15 @@ func TestDecide(t *testing.T) {
 			[]engine.Action{del}},
 		{"usage limit, card moved away mid-hold: just discard", engine.Input{Lane: lane.PlanReview, Mover: engine.Human, Now: t0, Run: held(lane.Planning, ptrTime(t0.Add(time.Hour)))},
 			[]engine.Action{del}},
+		{"usage limit, card moved away, work pushed: say so", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Now: t0, Run: heldPushed(nil)},
+			[]engine.Action{P(engine.PostLateHeld), del}},
+		{"usage limit, card moved away mid-hold, work pushed: already said", engine.Input{Lane: lane.Backlog, Mover: engine.Human, Now: t0, Run: heldPushed(ptrTime(t0.Add(time.Hour)))},
+			[]engine.Action{del}},
+		{"usage limit with work pushed: still a hold", engine.Input{Lane: lane.Building, Mover: engine.Human, Now: t0, Run: heldPushed(nil)},
+			[]engine.Action{P(engine.PostHeld), hold}},
+		{"usage limit, push refused: still a hold", engine.Input{Lane: lane.Building, Mover: engine.Human, Now: t0,
+			Run: &runner.State{ID: "r1", Lane: lane.Building, Phase: runner.Failed, Reason: "refused", Outcome: &agentrun.Outcome{UsageLimit: true, Error: "refused"}}},
+			[]engine.Action{P(engine.PostHeld), hold}},
 
 		// Blocked is how a human parks an issue.
 		{"human drags to Blocked, no run: nothing", engine.Input{Lane: lane.Blocked, Mover: engine.Human}, nil},
@@ -234,6 +251,20 @@ func ptrTime(t time.Time) *time.Time { return &t }
 // held is a finished run that hit the usage limit.
 func held(l lane.Lane, retryAt *time.Time) *runner.State {
 	return &runner.State{ID: "r1", Lane: l, Phase: runner.Succeeded, RetryAt: retryAt, Outcome: &agentrun.Outcome{UsageLimit: true}}
+}
+
+// heldPushed is a held build that pushed its unfinished work.
+func heldPushed(retryAt *time.Time) *runner.State {
+	st := held(lane.Building, retryAt)
+	st.Outcome.Pushed = true
+	return st
+}
+
+// ahead is the outcome of a build that added nothing to a branch with work.
+func ahead(kind agentrun.Kind) *agentrun.Outcome {
+	o := result(kind, false)
+	o.Ahead = true
+	return o
 }
 
 func TestAHeldRunIsNeverAFailure(t *testing.T) {

@@ -53,7 +53,16 @@ const (
 	// EnvWriteDir is the one directory the run may change. Only finish gets it,
 	// and only when the run has one.
 	EnvWriteDir = "ORTHANC_WRITE_DIR"
+	// EnvSaveUnfinished is "true" when a run stopped at its time limit or the
+	// usage limit keeps its work: claude commits what is left, and finish pushes
+	// at the usage limit too. Only claude and finish get it.
+	EnvSaveUnfinished = "ORTHANC_SAVE_UNFINISHED"
 )
+
+// UnfinishedSubject is the subject of the commit that holds what a stopped run
+// had not committed. The building prompt names it, and its type keeps it out of
+// a changelog.
+const UnfinishedSubject = "chore: save unfinished work"
 
 // Kind is what the agent is handing back.
 type Kind string
@@ -208,16 +217,25 @@ type Outcome struct {
 	Head   string  `json:"head,omitempty"` // the pushed commit
 	Error  string  `json:"error,omitempty"`
 	// UsageLimit means Claude hit its usage limit: hold the run and retry it,
-	// do not fail it. Result and Pushed are empty then.
+	// do not fail it, even when Error says that its work couldn't be pushed.
+	// There is no Result then.
 	UsageLimit bool `json:"usageLimit,omitempty"`
 	// ResetsAt is when Claude said the limit lifts, if it said.
 	ResetsAt *time.Time `json:"resetsAt,omitempty"`
 	// TimedOut means Claude was stopped at the run's time limit. There is no
 	// Result then, but what was committed is pushed, unless Error says why not.
 	TimedOut bool `json:"timedOut,omitempty"`
-	// Uncommitted means a timed-out run left changes it had not committed. They
-	// are lost.
-	Uncommitted bool `json:"uncommitted,omitempty"`
+	// Uncommitted means a stopped run left changes it had not committed, and
+	// they are lost. SaveError says why, if they were in a commit that couldn't be
+	// pushed; the run's own commits may have been pushed without it.
+	Uncommitted bool   `json:"uncommitted,omitempty"`
+	SaveError   string `json:"saveError,omitempty"`
+	// Saved means the changes a stopped run had not committed were pushed, in a
+	// commit of their own at Head.
+	Saved bool `json:"saved,omitempty"`
+	// Ahead means a run with a result added nothing, but its branch already has
+	// commits on the remote that the base doesn't.
+	Ahead bool `json:"ahead,omitempty"`
 	// Usage is what Claude reported spending, for metrics. Nil when the
 	// transcript had no usage.
 	Usage *Usage `json:"usage,omitempty"`
@@ -275,8 +293,10 @@ type ClaudeStatus struct {
 	UsageLimit bool       `json:"usageLimit"`
 	ResetsAt   *time.Time `json:"resetsAt,omitempty"`
 	Usage      *Usage     `json:"usage,omitempty"`
-	// TimedOut means the claude step stopped Claude at EnvStopAt, and
-	// Uncommitted that the clone then held changes that were not committed.
-	TimedOut    bool `json:"timedOut,omitempty"`
+	// TimedOut means the claude step stopped Claude at EnvStopAt.
+	TimedOut bool `json:"timedOut,omitempty"`
+	// Uncommitted means a stopped run's clone held changes that are in no commit.
 	Uncommitted bool `json:"uncommitted,omitempty"`
+	// Saved is the commit the claude step made of such changes, if it made one.
+	Saved string `json:"saved,omitempty"`
 }

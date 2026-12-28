@@ -59,6 +59,7 @@ type fakeGitHub struct {
 	moves    []string // lane names, in order
 	moveErr  error
 	comments map[int][]gh.Comment // by issue or PR number
+	refuses  map[int]error        // what a new comment fails with, by issue or PR number
 	nextID   int64
 	prs      map[string]*gh.PR // by head branch
 	created  []gh.NewPR
@@ -130,6 +131,9 @@ func (f *fakeGitHub) OpenMilestones(context.Context, string) ([]gh.Milestone, er
 
 func (f *fakeGitHub) CreateComment(_ context.Context, _ string, n int, body string) (int64, error) {
 	if err := f.refused(body); err != nil {
+		return 0, err
+	}
+	if err := f.refuses[n]; err != nil {
 		return 0, err
 	}
 	err := f.faults.do(func() {
@@ -1221,8 +1225,9 @@ func TestABuildingTimeoutSaysWhatWasSaved(t *testing.T) {
 		notPushed = "commits were not pushed"
 		silent    = "never reported back"
 		dropped   = "Uncommitted changes were dropped"
+		saved     = "last commit there holds the changes it hadn't committed"
 	)
-	all := []string{link, pushed, nothing, notPushed, silent, dropped}
+	all := []string{link, pushed, nothing, notPushed, silent, dropped, saved}
 	cases := map[string]struct {
 		end  func(f *fakeRuns)
 		want []string
@@ -1231,6 +1236,14 @@ func TestABuildingTimeoutSaysWhatWasSaved(t *testing.T) {
 			[]string{link, pushed}},
 		"pushed, with changes left over": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{Pushed: true, Uncommitted: true}) },
 			[]string{link, pushed, dropped}},
+		"pushed, changes included": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{Pushed: true, Saved: true}) },
+			[]string{link, pushed, saved}},
+		"pushed, the extra commit refused": {func(f *fakeRuns) {
+			f.stopAtLimit("run1", agentrun.Outcome{Pushed: true, Uncommitted: true, SaveError: "a secret <!-- orthanc:retry"})
+		}, []string{link, pushed, dropped + ": a secret &lt;!-- orthanc:retry."}},
+		"only the extra commit, refused": {func(f *fakeRuns) {
+			f.stopAtLimit("run1", agentrun.Outcome{Uncommitted: true, SaveError: "a secret"})
+		}, []string{nothing, dropped + ": a secret."}},
 		"no new commits": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{}) },
 			[]string{nothing}},
 		"no new commits, with changes left over": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{Uncommitted: true}) },
@@ -1255,7 +1268,7 @@ func TestABuildingTimeoutSaysWhatWasSaved(t *testing.T) {
 				}
 			}
 			for _, s := range all {
-				if !slices.Contains(tc.want, s) && strings.Contains(body, s) {
+				if !slices.ContainsFunc(tc.want, func(w string) bool { return strings.Contains(w, s) }) && strings.Contains(body, s) {
 					t.Errorf("comment wrongly says %q:\n%s", s, body)
 				}
 			}
