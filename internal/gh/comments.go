@@ -9,7 +9,7 @@ import (
 // Comment is an issue comment.
 type Comment struct {
 	ID        int64
-	Author    string
+	Author    Account
 	Body      string
 	CreatedAt time.Time
 }
@@ -30,7 +30,7 @@ func (c *Client) Comments(ctx context.Context, repo string, number int) ([]Comme
 			return nil, err
 		}
 		for _, p := range page {
-			all = append(all, Comment{ID: p.ID, Author: loginOf(p.User), Body: p.Body, CreatedAt: p.CreatedAt})
+			all = append(all, Comment{ID: p.ID, Author: accountOf(p.User), Body: p.Body, CreatedAt: p.CreatedAt})
 		}
 		url = nextLink(h)
 	}

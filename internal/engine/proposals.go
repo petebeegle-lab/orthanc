@@ -234,7 +234,7 @@ func (e *Engine) createProposed(ctx context.Context, b config.Board, board gh.Bo
 // this board. The card comes from the branch, which editing the description can't
 // change.
 func (e *Engine) retroCard(b config.Board, pr gh.PR) (repo string, issue int, ok bool) {
-	if !pr.ByBot || !e.isSelf(pr.Author) || !strings.EqualFold(pr.HeadRepo, e.RetroRepo) {
+	if !pr.Author.Bot || !e.isSelf(pr.Author) || !strings.EqualFold(pr.HeadRepo, e.RetroRepo) {
 		return "", 0, false
 	}
 	for _, name := range b.Repos {
@@ -321,7 +321,7 @@ func (e *Engine) settle(ctx context.Context, m *mergedRetro) error {
 		return err
 	}
 	i := slices.IndexFunc(issues, func(is gh.NewIssue) bool {
-		return is.ByBot && e.isSelf(is.Author) && !is.HasParent
+		return is.Author.Bot && e.isSelf(is.Author) && !is.HasParent
 	})
 	if i >= 0 {
 		m.rec.Created = append(m.rec.Created, created{N: m.rec.Creating, Issue: issues[i].Number, ID: issues[i].ID})

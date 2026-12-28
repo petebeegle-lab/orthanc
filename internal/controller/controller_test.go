@@ -45,10 +45,10 @@ func completeStatus() gh.StatusField {
 func card(n int, repo string, moveBy string, lastCommentBy string) gh.Card {
 	c := gh.Card{ItemID: "I", Lane: "Ready", Issue: gh.Issue{Repo: repo, Number: n}}
 	if moveBy != "" {
-		c.LastMove = &gh.Move{Actor: moveBy, From: "Backlog", To: "Ready", At: time.Now()}
+		c.LastMove = &gh.Move{Actor: gh.Account{Login: moveBy}, From: "Backlog", To: "Ready", At: time.Now()}
 	}
 	if lastCommentBy != "" {
-		c.Issue.LastComment = &gh.CommentRef{ID: 1, Author: lastCommentBy}
+		c.Issue.LastComment = &gh.CommentRef{ID: 1, Author: gh.Account{Login: lastCommentBy}}
 	}
 	return c
 }

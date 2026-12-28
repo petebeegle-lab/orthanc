@@ -46,11 +46,11 @@ func TestClosedPRsReadsBackToATime(t *testing.T) {
 	if err != nil || len(all) != 3 || pages != 2 {
 		t.Fatalf("ClosedPRs = %+v, %v after %d pages; want 3 from 2", all, err, pages)
 	}
-	if p := all[0]; p.Number != 5 || !p.Merged || !p.ByBot || p.Author != "orthanc[bot]" || p.Head != "orthanc/retro-r-7" || p.HeadRepo != "o/ctx" ||
+	if p := all[0]; p.Number != 5 || !p.Merged || p.Author != (gh.Account{Login: "orthanc[bot]", Bot: true}) || p.Head != "orthanc/retro-r-7" || p.HeadRepo != "o/ctx" ||
 		p.Body != "B" || !p.UpdatedAt.Equal(time.Date(2026, 12, 30, 13, 0, 0, 0, time.UTC)) {
 		t.Errorf("first = %+v", p)
 	}
-	if p := all[2]; p.Merged || p.ByBot || p.Author != "" || p.HeadRepo != "" || p.Body != "" {
+	if p := all[2]; p.Merged || p.Author != (gh.Account{}) || p.HeadRepo != "" || p.Body != "" {
 		t.Errorf("one with null fields = %+v", p)
 	}
 
@@ -160,8 +160,8 @@ func TestIssuesAfterStopsAtTheNumber(t *testing.T) {
 	got, err := gh.NewClient(f.srv.Client(), f.srv.URL).IssuesAfter(context.Background(), "o/r", 10)
 	want := []gh.NewIssue{
 		{ID: "I_12", Number: 12},
-		{ID: "I_13", Number: 13, Author: "orthanc", ByBot: true, HasParent: true},
-		{ID: "I_14", Number: 14, Author: "orthanc", ByBot: true},
+		{ID: "I_13", Number: 13, Author: gh.Account{Login: "orthanc", Bot: true}, HasParent: true},
+		{ID: "I_14", Number: 14, Author: gh.Account{Login: "orthanc", Bot: true}},
 	}
 	if err != nil || pages != 2 || !reflect.DeepEqual(got, want) {
 		t.Errorf("IssuesAfter = %+v, %v after %d pages; want %+v after 2", got, err, pages, want)

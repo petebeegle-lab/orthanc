@@ -7,6 +7,7 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/engine"
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 )
@@ -226,7 +227,7 @@ func TestMoverOf(t *testing.T) {
 		"orthanc-petebeegle-labs[bot]": engine.Self,
 	}
 	for actor, want := range cases {
-		if got := engine.MoverOf(actor, actor != "", "orthanc-petebeegle-labs[bot]", allow); got != want {
+		if got := engine.MoverOf(&gh.Move{Actor: account(actor)}, "orthanc-petebeegle-labs[bot]", allow); got != want {
 			t.Errorf("MoverOf(%q) = %v, want %v", actor, got, want)
 		}
 	}

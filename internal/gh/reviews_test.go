@@ -35,10 +35,10 @@ func TestReviewsFollowsPagination(t *testing.T) {
 		t.Fatalf("Reviews: %v", err)
 	}
 	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	if len(got) != 2 || got[0] != (gh.Review{Author: "petebeegle", State: "CHANGES_REQUESTED", Body: "Fix it.", SubmittedAt: at}) {
+	if len(got) != 2 || got[0] != (gh.Review{Author: gh.Account{Login: "petebeegle"}, State: "CHANGES_REQUESTED", Body: "Fix it.", SubmittedAt: at}) {
 		t.Fatalf("reviews = %+v", got)
 	}
-	if got[1].Author != "" || got[1].State != "COMMENTED" {
+	if got[1].Author != (gh.Account{}) || got[1].State != "COMMENTED" {
 		t.Errorf("a deleted author's review = %+v", got[1])
 	}
 }
@@ -61,7 +61,7 @@ func TestReviewCommentsFollowsPagination(t *testing.T) {
 	}
 	at := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 	want := []gh.ReviewComment{
-		{ID: 1, Author: "petebeegle", Body: "Wrong.", CreatedAt: at, Path: "a.go", StartLine: 3, Line: 5, OriginalStartLine: 2, OriginalLine: 4, OriginalCommit: "abc"},
+		{ID: 1, Author: gh.Account{Login: "petebeegle"}, Body: "Wrong.", CreatedAt: at, Path: "a.go", StartLine: 3, Line: 5, OriginalStartLine: 2, OriginalLine: 4, OriginalCommit: "abc"},
 		{ID: 2, ReplyTo: 1, Body: "Agreed.", CreatedAt: at.Add(time.Hour), Path: "a.go", OriginalLine: 4, OriginalCommit: "abc", OldSide: true, WholeFile: true},
 	}
 	if len(got) != 2 || got[0] != want[0] || got[1] != want[1] {

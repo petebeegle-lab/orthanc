@@ -15,10 +15,10 @@ import (
 // the rest of its context leaves less room under runner.MaxContext.
 const maxDiff = 256 << 10
 
-// trusted reports whether text by login may reach an agent as the humans'
-// words: its author is on the allowlist and is not orthanc itself.
-func (e *Engine) trusted(login string) bool {
-	return e.Trust.Allows(login) && !e.isSelf(login)
+// trusted reports whether text by a may reach an agent as the humans' words: a
+// is on the allowlist and is not orthanc itself.
+func (e *Engine) trusted(a gh.Account) bool {
+	return e.Trust.Allows(a.Login) && !e.isSelf(a)
 }
 
 // openPR returns the open pull request from branch, or nil.
@@ -91,8 +91,8 @@ func (e *Engine) prContext(ctx context.Context, repo string, pr *gh.PR) (string,
 }
 
 // entry writes one person's text under a heading that says who and when.
-func entry(b *strings.Builder, level, author string, at time.Time, verdict, body string) {
-	fmt.Fprintf(b, "\n%s %s, %s%s\n", level, author, at.UTC().Format(time.RFC3339), verdict)
+func entry(b *strings.Builder, level string, author gh.Account, at time.Time, verdict, body string) {
+	fmt.Fprintf(b, "\n%s %s, %s%s\n", level, author.Login, at.UTC().Format(time.RFC3339), verdict)
 	if body = strings.TrimSpace(body); body != "" {
 		b.WriteString("\n" + body + "\n")
 	}

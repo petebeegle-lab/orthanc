@@ -126,10 +126,10 @@ func (c *Controller) PollOnce(ctx context.Context) error {
 func (c *Controller) view(card gh.Card) View {
 	v := View{Card: card}
 	if m := card.LastMove; m != nil {
-		v.MoveTrusted = c.Trust.Allows(m.Actor)
+		v.MoveTrusted = c.Trust.Allows(m.Actor.Login)
 	}
 	if lc := card.Issue.LastComment; lc != nil {
-		v.LastCommentTrusted = c.Trust.Allows(lc.Author)
+		v.LastCommentTrusted = c.Trust.Allows(lc.Author.Login)
 	}
 	return v
 }

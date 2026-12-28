@@ -54,6 +54,13 @@ type Card struct {
 	LastMove *Move // the latest Status change on this board; nil if none
 }
 
+// Account is who wrote or did something. It is the zero Account for a deleted
+// user, whom GitHub no longer names.
+type Account struct {
+	Login string // GraphQL leaves out the "[bot]" that REST puts after a bot's
+	Bot   bool   // GitHub says it is an App's bot, which a person can't choose
+}
+
 // Issue is the part of an issue the poller needs every cycle. Full comment
 // bodies are fetched separately, only when a run needs them.
 type Issue struct {
@@ -61,8 +68,7 @@ type Issue struct {
 	Number       int
 	Title        string
 	Body         string
-	Author       string
-	ByBot        bool   // GitHub says the author is a bot
+	Author       Account
 	State        string // OPEN or CLOSED
 	CloseReason  string // GitHub's, such as COMPLETED or NOT_PLANNED; only Client.Issue sets it
 	CommentCount int
@@ -72,13 +78,13 @@ type Issue struct {
 // CommentRef identifies a comment without its body.
 type CommentRef struct {
 	ID        int64
-	Author    string
+	Author    Account
 	CreatedAt time.Time
 }
 
 // Move is a change of the card's Status, from the issue's timeline.
 type Move struct {
-	Actor     string
+	Actor     Account
 	From, To  string
 	At        time.Time
 	Automated bool
@@ -134,10 +140,6 @@ type login struct {
 	Typename string `json:"__typename"` // GraphQL
 	Type     string `json:"type"`       // REST
 }
-
-// isBot reports whether GitHub says the account is an App's bot. A person can't
-// choose that, unlike a login that looks like the App's name.
-func (l *login) isBot() bool { return l != nil && (l.Typename == "Bot" || l.Type == "Bot") }
 
 type readBoardData struct {
 	Organization struct {
@@ -236,14 +238,13 @@ func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board
 				Number:       ct.Number,
 				Title:        ct.Title,
 				Body:         ct.Body,
-				Author:       loginOf(ct.Author),
-				ByBot:        ct.Author.isBot(),
+				Author:       accountOf(ct.Author),
 				State:        ct.State,
 				CommentCount: ct.Comments.TotalCount,
 			}
 			if k := len(ct.Comments.Nodes); k > 0 {
 				lc := ct.Comments.Nodes[k-1]
-				card.Issue.LastComment = &CommentRef{ID: lc.DatabaseID, Author: loginOf(lc.Author), CreatedAt: lc.CreatedAt}
+				card.Issue.LastComment = &CommentRef{ID: lc.DatabaseID, Author: accountOf(lc.Author), CreatedAt: lc.CreatedAt}
 			}
 			// The timeline holds Status changes from every board the issue is
 			// on; keep the latest one on this board.
@@ -252,7 +253,7 @@ func (c *Client) ReadBoard(ctx context.Context, owner string, number int) (Board
 				if ev.Project == nil || ev.Project.ID != p.ID {
 					continue
 				}
-				card.LastMove = &Move{Actor: loginOf(ev.Actor), From: ev.PreviousStatus, To: ev.Status, At: ev.CreatedAt, Automated: ev.WasAutomated}
+				card.LastMove = &Move{Actor: accountOf(ev.Actor), From: ev.PreviousStatus, To: ev.Status, At: ev.CreatedAt, Automated: ev.WasAutomated}
 				break
 			}
 			b.Cards = append(b.Cards, card)
@@ -290,9 +291,9 @@ func (c *Client) MoveCard(ctx context.Context, projectID, itemID, fieldID, optio
 	return c.graphql(ctx, "MoveCard", moveCardMutation, vars, nil)
 }
 
-func loginOf(l *login) string {
+func accountOf(l *login) Account {
 	if l == nil {
-		return "" // deleted ("ghost") users have no author
+		return Account{} // deleted ("ghost") users have no author
 	}
-	return l.Login
+	return Account{Login: l.Login, Bot: l.Typename == "Bot" || l.Type == "Bot"}
 }

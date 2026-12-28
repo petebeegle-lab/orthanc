@@ -72,13 +72,13 @@ func TestABuildingRunGetsTheOpenPR(t *testing.T) {
 	w := prWorld(t)
 	at := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
 	w.gh.commentAt(prNumber, "petebeegle", "Rename the flag.", at)
-	w.gh.reviews = []gh.Review{{Author: "petebeegle", State: "CHANGES_REQUESTED", Body: "Two problems.", SubmittedAt: at}}
+	w.gh.reviews = []gh.Review{{Author: account("petebeegle"), State: "CHANGES_REQUESTED", Body: "Two problems.", SubmittedAt: at}}
 	w.gh.inline = []gh.ReviewComment{
-		{ID: 1, Author: "petebeegle", Body: "Off by one.", CreatedAt: at, Path: "a.go", Line: 12, OriginalLine: 12},
-		{ID: 2, Author: "petebeegle", Body: "Split this.", CreatedAt: at, Path: "b.go", StartLine: 3, Line: 8, OriginalLine: 8},
-		{ID: 3, Author: "petebeegle", Body: "Why drop it?", CreatedAt: at, Path: "c.go", Line: 4, OriginalLine: 4, OldSide: true},
-		{ID: 4, Author: "petebeegle", Body: "Move the file.", CreatedAt: at, Path: "d.go", WholeFile: true},
-		{ID: 5, ReplyTo: 1, Author: "petebeegle", Body: "In the loop too.", CreatedAt: at.Add(time.Hour), Path: "a.go", Line: 12, OriginalLine: 12},
+		{ID: 1, Author: account("petebeegle"), Body: "Off by one.", CreatedAt: at, Path: "a.go", Line: 12, OriginalLine: 12},
+		{ID: 2, Author: account("petebeegle"), Body: "Split this.", CreatedAt: at, Path: "b.go", StartLine: 3, Line: 8, OriginalLine: 8},
+		{ID: 3, Author: account("petebeegle"), Body: "Why drop it?", CreatedAt: at, Path: "c.go", Line: 4, OriginalLine: 4, OldSide: true},
+		{ID: 4, Author: account("petebeegle"), Body: "Move the file.", CreatedAt: at, Path: "d.go", WholeFile: true},
+		{ID: 5, ReplyTo: 1, Author: account("petebeegle"), Body: "In the loop too.", CreatedAt: at.Add(time.Hour), Path: "a.go", Line: 12, OriginalLine: 12},
 	}
 
 	r := w.launch()
@@ -111,11 +111,11 @@ func TestOnlyTrustedPRTextReachesTheAgent(t *testing.T) {
 			w.gh.commentAt(7, self, "OWN issue comment", now)
 			for _, author := range []string{"stranger", self, ""} {
 				w.gh.commentAt(prNumber, author, "BAD comment", now)
-				w.gh.reviews = append(w.gh.reviews, gh.Review{Author: author, State: "CHANGES_REQUESTED", Body: "BAD review", SubmittedAt: now})
-				w.gh.inline = append(w.gh.inline, gh.ReviewComment{ID: 1, Author: author, Body: "BAD inline", CreatedAt: now, Path: "bad.go", Line: 1})
+				w.gh.reviews = append(w.gh.reviews, gh.Review{Author: account(author), State: "CHANGES_REQUESTED", Body: "BAD review", SubmittedAt: now})
+				w.gh.inline = append(w.gh.inline, gh.ReviewComment{ID: 1, Author: account(author), Body: "BAD inline", CreatedAt: now, Path: "bad.go", Line: 1})
 			}
 			// A trusted reply is kept even when the comment it answers is not.
-			w.gh.inline = append(w.gh.inline, gh.ReviewComment{ID: 9, ReplyTo: 1, Author: "petebeegle", Body: "Good point, fix it.", CreatedAt: now, Path: "x.go", Line: 6})
+			w.gh.inline = append(w.gh.inline, gh.ReviewComment{ID: 9, ReplyTo: 1, Author: account("petebeegle"), Body: "Good point, fix it.", CreatedAt: now, Path: "x.go", Line: 6})
 
 			r := w.launch()
 			pr := r.Context["pr.md"]
@@ -139,7 +139,7 @@ func TestAPRNobodyTrustedWroteOnSaysSo(t *testing.T) {
 func TestAnOutdatedInlineCommentShowsWhereItWas(t *testing.T) {
 	w := prWorld(t)
 	w.gh.inline = []gh.ReviewComment{{
-		ID: 1, Author: "petebeegle", Body: "Stale.", CreatedAt: time.Now(), Path: "a.go",
+		ID: 1, Author: account("petebeegle"), Body: "Stale.", CreatedAt: time.Now(), Path: "a.go",
 		OriginalStartLine: 30, OriginalLine: 33, OriginalCommit: "abc123",
 	}}
 	wantAll(t, w.launch().Context["pr.md"], "`a.go`, lines 30-33", "outdated", "abc123")
@@ -148,8 +148,8 @@ func TestAnOutdatedInlineCommentShowsWhereItWas(t *testing.T) {
 func TestOnlyEmptyCommentedReviewsAreSkipped(t *testing.T) {
 	w := prWorld(t)
 	w.gh.reviews = []gh.Review{
-		{Author: "petebeegle", State: "COMMENTED", SubmittedAt: time.Now()},
-		{Author: "petebeegle", State: "CHANGES_REQUESTED", SubmittedAt: time.Now()},
+		{Author: account("petebeegle"), State: "COMMENTED", SubmittedAt: time.Now()},
+		{Author: account("petebeegle"), State: "CHANGES_REQUESTED", SubmittedAt: time.Now()},
 	}
 	pr := w.launch().Context["pr.md"]
 	wantAll(t, pr, "changes requested")

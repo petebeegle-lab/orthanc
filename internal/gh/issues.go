@@ -35,7 +35,7 @@ func (c *Client) Issue(ctx context.Context, repo string, number int) (Issue, err
 	if !inRepo(is.Repo, repo) { // GitHub redirected to where it is now
 		return Issue{}, fmt.Errorf("%w: %s#%d", ErrGone, repo, number)
 	}
-	out := Issue{Repo: repo, Number: number, Title: is.Title, Body: is.Body, Author: loginOf(is.User), ByBot: is.User.isBot(), State: strings.ToUpper(is.State)}
+	out := Issue{Repo: repo, Number: number, Title: is.Title, Body: is.Body, Author: accountOf(is.User), State: strings.ToUpper(is.State)}
 	if out.State == "CLOSED" {
 		out.CloseReason = strings.ToUpper(is.Reason)
 	}
@@ -51,7 +51,7 @@ func inRepo(url, repo string) bool {
 type Milestone struct {
 	Title       string
 	Description string // may be empty
-	Author      string
+	Author      Account
 }
 
 // OpenIssues lists every open issue in repo (owner/name), oldest first. An issue
@@ -75,7 +75,7 @@ func (c *Client) OpenIssues(ctx context.Context, repo string) ([]Issue, error) {
 		}
 		for _, p := range page {
 			if p.PR == nil {
-				all = append(all, Issue{Repo: repo, Number: p.Number, Title: p.Title, Body: p.Body, Author: loginOf(p.User), ByBot: p.User.isBot(), State: strings.ToUpper(p.State)})
+				all = append(all, Issue{Repo: repo, Number: p.Number, Title: p.Title, Body: p.Body, Author: accountOf(p.User), State: strings.ToUpper(p.State)})
 			}
 		}
 		url = nextLink(h)
@@ -98,7 +98,7 @@ func (c *Client) OpenMilestones(ctx context.Context, repo string) ([]Milestone, 
 			return nil, err
 		}
 		for _, p := range page {
-			all = append(all, Milestone{Title: p.Title, Description: p.Description, Author: loginOf(p.Creator)})
+			all = append(all, Milestone{Title: p.Title, Description: p.Description, Author: accountOf(p.Creator)})
 		}
 		url = nextLink(h)
 	}

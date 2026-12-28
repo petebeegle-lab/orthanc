@@ -38,10 +38,10 @@ func TestOpenIssuesFollowsPagesAndDropsPullRequests(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("issues = %+v, want #10 and #12", got)
 	}
-	if is := got[0]; is.Number != 10 || is.Title != "An issue" || is.Body != "Do it." || is.Author != "petebeegle" || is.Repo != "petebeegle-lab/orthanc" || is.State != "OPEN" {
+	if is := got[0]; is.Number != 10 || is.Title != "An issue" || is.Body != "Do it." || is.Author.Login != "petebeegle" || is.Repo != "petebeegle-lab/orthanc" || is.State != "OPEN" {
 		t.Errorf("first issue = %+v", is)
 	}
-	if is := got[1]; is.Number != 12 || is.Body != "" || is.Author != "" {
+	if is := got[1]; is.Number != 12 || is.Body != "" || is.Author != (gh.Account{}) {
 		t.Errorf("an issue with no body or author = %+v", is)
 	}
 }
@@ -62,7 +62,7 @@ func TestOpenMilestonesFollowsPages(t *testing.T) {
 	})
 
 	got, err := gh.NewClient(f.srv.Client(), f.srv.URL).OpenMilestones(context.Background(), "petebeegle-lab/orthanc")
-	want := []gh.Milestone{{Title: "v1", Description: "The first release.", Author: "petebeegle"}, {Title: "Later", Author: "stranger"}}
+	want := []gh.Milestone{{Title: "v1", Description: "The first release.", Author: gh.Account{Login: "petebeegle"}}, {Title: "Later", Author: gh.Account{Login: "stranger"}}}
 	if err != nil || fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("milestones = %+v, %v; want %+v", got, err, want)
 	}
@@ -91,11 +91,11 @@ func TestIssueReadsOneIssueAsItIsNow(t *testing.T) {
 	}{
 		"open": {
 			obj{"number": 12, "title": "A", "body": "Do it.", "state": "open", "state_reason": nil, "repository_url": here, "user": obj{"login": "petebeegle", "type": "User"}},
-			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Body: "Do it.", Author: "petebeegle", State: "OPEN"},
+			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Body: "Do it.", Author: gh.Account{Login: "petebeegle"}, State: "OPEN"},
 		},
 		"closed as completed, by a bot": {
 			obj{"number": 12, "title": "A", "body": nil, "state": "closed", "state_reason": "completed", "repository_url": here, "user": obj{"login": "orthanc[bot]", "type": "Bot"}},
-			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Author: "orthanc[bot]", ByBot: true, State: "CLOSED", CloseReason: "COMPLETED"},
+			gh.Issue{Repo: "o/r", Number: 12, Title: "A", Author: gh.Account{Login: "orthanc[bot]", Bot: true}, State: "CLOSED", CloseReason: "COMPLETED"},
 		},
 		"closed as not planned, author deleted": {
 			obj{"number": 12, "title": "A", "body": "x", "state": "closed", "state_reason": "not_planned", "repository_url": here, "user": nil},

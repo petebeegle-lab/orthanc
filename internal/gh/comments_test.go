@@ -28,7 +28,7 @@ func TestCommentsFollowsPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Comments: %v", err)
 	}
-	if len(cs) != 2 || cs[0].ID != 1 || cs[0].Author != "petebeegle" || cs[0].Body != "first" || cs[1].ID != 2 || cs[1].Author != "stranger" {
+	if len(cs) != 2 || cs[0].ID != 1 || cs[0].Author.Login != "petebeegle" || cs[0].Body != "first" || cs[1].ID != 2 || cs[1].Author.Login != "stranger" {
 		t.Errorf("comments = %+v", cs)
 	}
 	if cs[0].CreatedAt.IsZero() {

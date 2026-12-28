@@ -45,8 +45,7 @@ type PR struct {
 	Merged bool
 	URL    string
 
-	Author    string // the login, empty for a deleted user
-	ByBot     bool   // GitHub says the author is a bot
+	Author    Account
 	Body      string // may be empty
 	CreatedAt time.Time
 	UpdatedAt time.Time
@@ -76,8 +75,8 @@ type prJSON struct {
 
 func (p prJSON) pr() PR {
 	pr := PR{Number: p.Number, State: p.State, Merged: p.MergedAt != nil, URL: p.HTMLURL,
-		Author: loginOf(p.User), ByBot: p.User.isBot(), Body: p.Body, CreatedAt: p.Created, UpdatedAt: p.Updated,
-		Head: p.Head.Ref, MergedBy: loginOf(p.MergedBy)}
+		Author: accountOf(p.User), Body: p.Body, CreatedAt: p.Created, UpdatedAt: p.Updated,
+		Head: p.Head.Ref, MergedBy: accountOf(p.MergedBy).Login}
 	if p.Head.Repo != nil {
 		pr.HeadRepo = p.Head.Repo.FullName
 	}

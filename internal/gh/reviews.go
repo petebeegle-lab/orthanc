@@ -9,7 +9,7 @@ import (
 
 // Review is a submitted pull request review.
 type Review struct {
-	Author      string
+	Author      Account
 	State       string // APPROVED, CHANGES_REQUESTED, COMMENTED or DISMISSED
 	Body        string // may be empty
 	SubmittedAt time.Time
@@ -20,7 +20,7 @@ type Review struct {
 type ReviewComment struct {
 	ID        int64
 	ReplyTo   int64 // the ID of the thread's first comment; zero for that comment
-	Author    string
+	Author    Account
 	Body      string
 	CreatedAt time.Time
 	Path      string
@@ -57,7 +57,7 @@ func (c *Client) Reviews(ctx context.Context, repo string, number int) ([]Review
 			return nil, err
 		}
 		for _, p := range page {
-			all = append(all, Review{Author: loginOf(p.User), State: p.State, Body: p.Body, SubmittedAt: p.SubmittedAt})
+			all = append(all, Review{Author: accountOf(p.User), State: p.State, Body: p.Body, SubmittedAt: p.SubmittedAt})
 		}
 		url = nextLink(h)
 	}
@@ -91,7 +91,7 @@ func (c *Client) ReviewComments(ctx context.Context, repo string, number int) ([
 		}
 		for _, p := range page {
 			all = append(all, ReviewComment{
-				ID: p.ID, ReplyTo: p.ReplyTo, Author: loginOf(p.User), Body: p.Body, CreatedAt: p.CreatedAt,
+				ID: p.ID, ReplyTo: p.ReplyTo, Author: accountOf(p.User), Body: p.Body, CreatedAt: p.CreatedAt,
 				Path: p.Path, StartLine: p.StartLine, Line: p.Line,
 				OriginalStartLine: p.OriginalStartLine, OriginalLine: p.OriginalLine, OriginalCommit: p.OriginalCommit,
 				OldSide: p.Side == "LEFT", WholeFile: p.SubjectType == "file",

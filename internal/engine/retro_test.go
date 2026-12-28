@@ -62,8 +62,8 @@ func newRetroWorld(t *testing.T) *retroWorld {
 func (w *retroWorld) put(n int, l lane.Lane, minutes int) *gh.Card {
 	w.cards = append(w.cards, gh.Card{
 		ItemID: fmt.Sprintf("I%d", n), Lane: string(l),
-		Issue:    gh.Issue{Repo: repo, Number: n, Title: "Add the thing", Body: "Please add the thing.", Author: "petebeegle", State: "OPEN"},
-		LastMove: &gh.Move{Actor: "petebeegle", To: string(l), At: t0.Add(time.Duration(minutes) * time.Minute)},
+		Issue:    gh.Issue{Repo: repo, Number: n, Title: "Add the thing", Body: "Please add the thing.", Author: account("petebeegle"), State: "OPEN"},
+		LastMove: &gh.Move{Actor: account("petebeegle"), To: string(l), At: t0.Add(time.Duration(minutes) * time.Minute)},
 	})
 	return &w.cards[len(w.cards)-1]
 }

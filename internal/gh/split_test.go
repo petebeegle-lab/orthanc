@@ -20,8 +20,8 @@ func TestReadBoardSaysWhichIssuesABotWrote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !b.Cards[0].Issue.ByBot || b.Cards[1].Issue.ByBot {
-		t.Errorf("ByBot = %v, %v; want the bot's issue only", b.Cards[0].Issue.ByBot, b.Cards[1].Issue.ByBot)
+	if !b.Cards[0].Issue.Author.Bot || b.Cards[1].Issue.Author.Bot {
+		t.Errorf("authors = %+v, %+v; want only the first a bot", b.Cards[0].Issue.Author, b.Cards[1].Issue.Author)
 	}
 }
 
@@ -38,7 +38,7 @@ func TestOpenIssuesSaysWhichIssuesABotWrote(t *testing.T) {
 	if err != nil || len(got) != 3 {
 		t.Fatalf("OpenIssues = %+v, %v", got, err)
 	}
-	if !got[0].ByBot || got[1].ByBot || got[2].ByBot {
+	if !got[0].Author.Bot || got[1].Author.Bot || got[2].Author.Bot {
 		t.Errorf("issues = %+v, want only #1 by a bot", got)
 	}
 }
@@ -74,11 +74,11 @@ func TestParentIssueReadsEverySubIssue(t *testing.T) {
 	if p.ID != "I_7" || p.RepoID != "R_1" || p.MilestoneID != "MI_1" || len(p.SubIssues) != 2 {
 		t.Fatalf("parent = %+v", p)
 	}
-	want := gh.SubIssue{ID: "I_orthanc", Number: 8, Author: "orthanc", ByBot: true, CreatedAt: time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)}
+	want := gh.SubIssue{ID: "I_orthanc", Number: 8, Author: gh.Account{Login: "orthanc", Bot: true}, CreatedAt: time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)}
 	if p.SubIssues[0] != want {
 		t.Errorf("sub-issue = %+v, want %+v", p.SubIssues[0], want)
 	}
-	if s := p.SubIssues[1]; s.Number != 9 || s.ByBot {
+	if s := p.SubIssues[1]; s.Number != 9 || s.Author.Bot {
 		t.Errorf("second sub-issue = %+v", s)
 	}
 }

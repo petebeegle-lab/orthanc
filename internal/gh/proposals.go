@@ -72,8 +72,7 @@ func (c *Client) NewestIssue(ctx context.Context, repo string) (int, error) {
 type NewIssue struct {
 	ID        string // GraphQL node ID
 	Number    int
-	Author    string
-	ByBot     bool // GitHub says the author is a bot
+	Author    Account
 	HasParent bool // it is a sub-issue, of an issue in any repository
 }
 
@@ -122,7 +121,7 @@ func (c *Client) IssuesAfter(ctx context.Context, repo string, number int) ([]Ne
 				more = false
 				break
 			}
-			all = append(all, NewIssue{ID: n.ID, Number: n.Number, Author: loginOf(n.Author), ByBot: n.Author.isBot(), HasParent: n.Parent != nil})
+			all = append(all, NewIssue{ID: n.ID, Number: n.Number, Author: accountOf(n.Author), HasParent: n.Parent != nil})
 		}
 		if !more {
 			slices.SortFunc(all, func(a, b NewIssue) int { return a.Number - b.Number })

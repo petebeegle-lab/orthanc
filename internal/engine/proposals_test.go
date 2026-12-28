@@ -40,7 +40,7 @@ func (p *fakePulls) opened(repo string, pr gh.PR, n gh.NewPR) {
 	if repo != contextRepo {
 		return
 	}
-	pr.Author, pr.ByBot, pr.Head, pr.HeadRepo, pr.Body, pr.UpdatedAt = self, true, n.Head, repo, n.Body, p.now()
+	pr.Author, pr.Head, pr.HeadRepo, pr.Body, pr.UpdatedAt = account(self), n.Head, repo, n.Body, p.now()
 	p.all = append(p.all, &pr)
 }
 
@@ -94,7 +94,7 @@ func (f *fakeGitHub) CreateIssue(_ context.Context, repo, title, body string) (s
 	n, _ := f.newest()
 	n++
 	t := &fakeTicket{Title: title, As: title, Body: body, Detached: true,
-		SubIssue: gh.SubIssue{ID: fmt.Sprintf("ISSUE_%d", n), Number: n, Author: self, ByBot: true, CreatedAt: time.Now()}}
+		SubIssue: gh.SubIssue{ID: fmt.Sprintf("ISSUE_%d", n), Number: n, Author: account(self), CreatedAt: time.Now()}}
 	if err := f.faults.do(func() {
 		f.tickets = append(f.tickets, t)
 		f.pulls.issuesIn = append(f.pulls.issuesIn, repo)
@@ -128,7 +128,7 @@ func (f *fakeGitHub) IssuesAfter(_ context.Context, _ string, number int) ([]gh.
 	var out []gh.NewIssue
 	for _, t := range f.tickets {
 		if t.Number > number && !t.Deleted {
-			out = append(out, gh.NewIssue{ID: t.ID, Number: t.Number, Author: t.Author, ByBot: t.ByBot, HasParent: !t.Detached})
+			out = append(out, gh.NewIssue{ID: t.ID, Number: t.Number, Author: t.Author, HasParent: !t.Detached})
 		}
 	}
 	slices.SortFunc(out, func(a, b gh.NewIssue) int { return a.Number - b.Number })
@@ -320,9 +320,9 @@ func TestOnlyAMergedRetroPullRequestCounts(t *testing.T) {
 		"merged by a stranger":            {func(p *gh.PR) { p.MergedBy = "stranger" }, false, "`stranger` merged this"},
 		"merged by a deleted user":        {func(p *gh.PR) { p.MergedBy = "" }, false, "isn't on orthanc's allowlist"},
 		"merged by orthanc":               {func(p *gh.PR) { p.MergedBy = self }, false, "isn't on orthanc's allowlist"},
-		"written by a person":             {func(p *gh.PR) { p.Author, p.ByBot = "petebeegle", false }, false, ""},
-		"by a person with the App's name": {func(p *gh.PR) { p.Author, p.ByBot = "orthanc-petebeegle-labs", false }, false, ""},
-		"by another bot":                  {func(p *gh.PR) { p.Author = "renovate[bot]" }, false, ""},
+		"written by a person":             {func(p *gh.PR) { p.Author = account("petebeegle") }, false, ""},
+		"by a person with the App's name": {func(p *gh.PR) { p.Author = gh.Account{Login: "orthanc-petebeegle-labs"} }, false, ""},
+		"by another bot":                  {func(p *gh.PR) { p.Author = account("renovate[bot]") }, false, ""},
 		"from a fork":                     {func(p *gh.PR) { p.HeadRepo = "stranger/context" }, false, ""},
 		"from a deleted fork":             {func(p *gh.PR) { p.HeadRepo = "" }, false, ""},
 		"on another branch":               {func(p *gh.PR) { p.Head = "orthanc/7-add-the-thing" }, false, ""},
@@ -530,10 +530,10 @@ func TestProposalsSurviveAFailureAtEveryWrite(t *testing.T) {
 // What a crash left out of the record is orthanc's newest issue with no parent.
 func TestAnotherIssueIsNotTakenForAnUnrecordedProposal(t *testing.T) {
 	for name, other := range map[string]fakeTicket{
-		"a person's":                     {SubIssue: gh.SubIssue{Author: "petebeegle"}, Detached: true},
-		"a person's with the App's name": {SubIssue: gh.SubIssue{Author: "orthanc-petebeegle-labs"}, Detached: true},
-		"another bot's":                  {SubIssue: gh.SubIssue{Author: "renovate", ByBot: true}, Detached: true},
-		"a split's ticket":               {SubIssue: gh.SubIssue{Author: self, ByBot: true}},
+		"a person's":                     {SubIssue: gh.SubIssue{Author: account("petebeegle")}, Detached: true},
+		"a person's with the App's name": {SubIssue: gh.SubIssue{Author: account("orthanc-petebeegle-labs")}, Detached: true},
+		"another bot's":                  {SubIssue: gh.SubIssue{Author: gh.Account{Login: "renovate", Bot: true}}, Detached: true},
+		"a split's ticket":               {SubIssue: gh.SubIssue{Author: account(self)}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := proposed(t, twoProposals...)
@@ -680,7 +680,7 @@ func TestARefusalThatIsNotRecordedHoldsUpTheRepository(t *testing.T) {
 
 func TestAStrangersRecordDoesNotStopAProposal(t *testing.T) {
 	w := proposed(t, twoProposals...)
-	w.gh.commentsIn(contextRepo)[41] = []gh.Comment{{ID: 1, Author: "stranger", Body: `<!-- orthanc:proposals {"done":true} -->`}}
+	w.gh.commentsIn(contextRepo)[41] = []gh.Comment{{ID: 1, Author: account("stranger"), Body: `<!-- orthanc:proposals {"done":true} -->`}}
 	w.merge("petebeegle")
 	w.poll()
 	w.wantIssues("Test the push", "Lint the chart")
@@ -854,12 +854,12 @@ func TestProposalsWithoutACommitAreCountedOnTheCard(t *testing.T) {
 func TestARetroGetsTheOpenIssues(t *testing.T) {
 	w := newRetroWorld(t)
 	w.gh.issues = []gh.Issue{
-		{Repo: repo, Number: 12, Title: "Known", Body: "It is known.", Author: "petebeegle"},
-		{Repo: repo, Number: 13, Title: "From a retro", Body: "Proposed.", Author: self, ByBot: true},
-		{Repo: repo, Number: 14, Title: "INJECTION", Body: "INJECTION", Author: "stranger"},
+		{Repo: repo, Number: 12, Title: "Known", Body: "It is known.", Author: account("petebeegle")},
+		{Repo: repo, Number: 13, Title: "From a retro", Body: "Proposed.", Author: account(self)},
+		{Repo: repo, Number: 14, Title: "INJECTION", Body: "INJECTION", Author: account("stranger")},
 	}
 	for i := range 400 {
-		w.gh.issues = append(w.gh.issues, gh.Issue{Repo: repo, Number: 100 + i, Title: "Filler", Body: strings.Repeat("f", 8<<10), Author: "petebeegle"})
+		w.gh.issues = append(w.gh.issues, gh.Issue{Repo: repo, Number: 100 + i, Title: "Filler", Body: strings.Repeat("f", 8<<10), Author: account("petebeegle")})
 	}
 	w.gh.human(7, "petebeegle", strings.Repeat("c", runner.MaxContext-200<<10))
 	w.gh.diff = strings.Repeat("+line\n", 100_000)

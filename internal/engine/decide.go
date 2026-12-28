@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 )
@@ -29,19 +30,25 @@ func (m Mover) String() string {
 	return [...]string{"nobody", "human", "self", "stranger"}[m]
 }
 
-// MoverOf classifies a move's actor. GraphQL names bots without the "[bot]"
-// suffix that REST uses, so both forms count as self.
-func MoverOf(actor string, moved bool, self string, allowed func(string) bool) Mover {
+// MoverOf classifies who made move m, which is nil when there is none. self is
+// the login of orthanc's App.
+func MoverOf(m *gh.Move, self string, allowed func(login string) bool) Mover {
 	switch {
-	case !moved || actor == "":
+	case m == nil || m.Actor.Login == "":
 		return Nobody
-	case strings.EqualFold(strings.TrimSuffix(actor, "[bot]"), strings.TrimSuffix(self, "[bot]")):
+	case isOrthanc(m.Actor, self):
 		return Self
-	case allowed(actor):
+	case allowed(m.Actor.Login):
 		return Human
 	default:
 		return Stranger
 	}
+}
+
+// isOrthanc reports whether a is orthanc's own App, whose login is self. GraphQL
+// names bots without the "[bot]" suffix that REST uses, so both forms count.
+func isOrthanc(a gh.Account, self string) bool {
+	return strings.EqualFold(strings.TrimSuffix(a.Login, "[bot]"), strings.TrimSuffix(self, "[bot]"))
 }
 
 // Input is everything Decide looks at for one card.

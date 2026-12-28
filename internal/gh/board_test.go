@@ -90,13 +90,13 @@ func TestReadBoardPaginatesAndMapsCards(t *testing.T) {
 	if c1.ItemID != "I1" || c1.Lane != "Ready" || c1.Issue.Number != 10 || c1.Issue.Repo != "petebeegle-lab/orthanc" {
 		t.Errorf("card 1 = %+v", c1)
 	}
-	if c1.Issue.Author != "petebeegle" || c1.Issue.State != "OPEN" || c1.Issue.Body != "Body I1" {
+	if c1.Issue.Author.Login != "petebeegle" || c1.Issue.State != "OPEN" || c1.Issue.Body != "Body I1" {
 		t.Errorf("issue 1 = %+v", c1.Issue)
 	}
-	if c1.Issue.CommentCount != 2 || c1.Issue.LastComment == nil || c1.Issue.LastComment.Author != "stranger" || c1.Issue.LastComment.ID != 77 {
+	if c1.Issue.CommentCount != 2 || c1.Issue.LastComment == nil || c1.Issue.LastComment.Author.Login != "stranger" || c1.Issue.LastComment.ID != 77 {
 		t.Errorf("last comment = %+v (count %d)", c1.Issue.LastComment, c1.Issue.CommentCount)
 	}
-	if c1.LastMove == nil || c1.LastMove.Actor != "petebeegle" || c1.LastMove.From != "Backlog" || c1.LastMove.To != "Ready" {
+	if c1.LastMove == nil || c1.LastMove.Actor.Login != "petebeegle" || c1.LastMove.From != "Backlog" || c1.LastMove.To != "Ready" {
 		t.Fatalf("last move = %+v, want petebeegle's move on this board", c1.LastMove)
 	}
 	if want := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC); !c1.LastMove.At.Equal(want) {
