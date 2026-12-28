@@ -284,6 +284,11 @@ why in a comment. The second failure posts the error and moves the card to
 `Blocked`. Dragging the card back into the lane is a new move, so you get a
 fresh retry.
 
+The next run in that lane is told how the last one ended, and whether its work is
+on the branch. That goes for a retry, for a card you drag back, and after a timeout
+or a usage limit. The note doesn't repeat the error, which can hold the agent's own
+words. If the next run needs to know more, say it in a comment.
+
 A run also fails if its result contains one of the run's own credentials: the
 Claude token or the push token. orthanc drops the result and pushes nothing.
 
@@ -294,7 +299,8 @@ what to leave out and drag it to `Planning` for a smaller plan, or back to
 `Refining` if it timed out there. To run it again
 as it is, drag it back into the lane it timed out in.
 
-Claude is stopped a few minutes before the time limit, so that a `Building` run
+Each run is told its time limit and how many CPUs it has. Claude is stopped a few
+minutes before the limit, so that a `Building` run
 can still push its work to the card's branch. Changes the agent hadn't committed
 go in one last commit, `chore: save unfinished work`, which may not build. No pull
 request is opened. The comment links to the branch if it holds unfinished work, and
@@ -330,6 +336,7 @@ When a run hits the Claude usage limit, orthanc holds it and starts it again
 once the limit resets, or after `usageLimitBackoff` if Claude gave no time. A
 held run isn't a failure and doesn't use up the retry. A `Building` run saves its
 unfinished work first, as it does at the time limit, and the comment says whether
-all, some or none of it was saved. The next run carries on from there. Nothing
-launches while any run is held. A retro at the limit is held without a comment, and then waits
+all, some or none of it was saved. The next run is told about the hold and carries on
+from there. Nothing launches while any run is held. A retro at the limit is held
+without a comment, and then waits
 its turn behind the cards again.
