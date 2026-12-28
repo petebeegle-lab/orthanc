@@ -179,6 +179,7 @@ type fakeRuns struct {
 	faults    *faults
 	launchErr error // returned by Launch, without a Job
 	launched  []runner.Run
+	attempts  int // calls to Launch that got as far as an ID, which is never used twice
 	states    map[string]*runner.State
 	deleted   []string
 	holds     []time.Time
@@ -191,7 +192,8 @@ func (f *fakeRuns) Launch(_ context.Context, r runner.Run) (runner.Run, error) {
 	if f.launchErr != nil {
 		return r, f.launchErr
 	}
-	r.ID = fmt.Sprintf("run%d", len(f.launched)+1)
+	f.attempts++
+	r.ID = fmt.Sprintf("run%d", f.attempts)
 	st := &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Model: r.Model, Branch: r.Branch, PushRepo: r.PushRepo, Phase: runner.Pending, Created: time.Now(), Deadline: r.Deadline}
 	// A crash part way through leaves the Job suspended.
 	if err := f.faults.do(func() { f.states[r.ID] = st }); err != nil {

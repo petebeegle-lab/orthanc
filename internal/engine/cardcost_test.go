@@ -246,4 +246,3 @@ func TestAMarkerThatOrthancDidNotEndACommentWithIsNoRecord(t *testing.T) {
 		t.Errorf("records = %+v, want a new one from orthanc", last)
 	}
 }
-

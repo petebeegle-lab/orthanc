@@ -1,15 +1,21 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"math"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/controller"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
+	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 )
 
@@ -79,4 +85,306 @@ func (e *Engine) endOf(run *runner.State, cancelled bool) *runEnd {
 		end.Pushed, end.Usage = o.Pushed, o.Usage
 	}
 	return end
+}
+
+// fillLane takes the lane from the comment's own words when the marker is from
+// before it held one.
+func (m *launchMarker) fillLane(body string) {
+	for _, l := range []lane.Lane{lane.Refining, lane.Planning, lane.Building} {
+		if m.Lane == "" && strings.HasPrefix(body, "The "+strings.ToLower(string(l))+" run ") {
+			m.Lane = l
+		}
+	}
+}
+
+// runRecords returns the runs that started on the issue, oldest first, and the
+// IDs of those that orthanc retried. There are none unless at least one was
+// recorded in full: a card that finished before that was done can't be added up.
+func (e *Engine) runRecords(comments []gh.Comment) (runs []launchMarker, retried map[string]bool) {
+	retried = map[string]bool{}
+	full := false
+	for _, c := range comments {
+		var r retryMarker
+		if e.decodeLast(c, "retry", &r) {
+			retried[r.Run] = true
+			continue
+		}
+		var m launchMarker
+		if !e.decodeLast(c, "launch", &m) {
+			continue
+		}
+		full = full || m.Lane != ""
+		m.fillLane(c.Body)
+		// A comment that GitHub took but didn't confirm can be there twice.
+		if i := slices.IndexFunc(runs, func(o launchMarker) bool { return o.ID == m.ID }); i < 0 {
+			runs = append(runs, m)
+		} else if m.Ended != nil {
+			runs[i] = m
+		}
+	}
+	if !full {
+		return nil, nil
+	}
+	return runs, retried
+}
+
+// cardTotal adds up a card's runs, given oldest first. A card's runs never
+// overlap, so that is the order they ran in.
+func cardTotal(result string, runs []launchMarker, retried map[string]bool) metrics.Card {
+	type earlier struct{ id, phase, outcome string }
+	last := map[lane.Lane]earlier{}
+	byPhase := map[string]*metrics.CardPhase{}
+	pushed := false
+	model := metrics.NoModel
+	for _, r := range runs {
+		var phase string
+		switch before, again := last[r.Lane]; {
+		case again && retried[before.id]:
+			phase = metrics.Retry
+		case again && before.outcome == outcomeUsageLimit:
+			phase = before.phase // it does the held run's work
+		case r.Lane == lane.Building && pushed:
+			phase = metrics.Rebuild
+		default:
+			phase = strings.ToLower(string(r.Lane))
+		}
+		one := metrics.CardPhase{Name: phase, Runs: 1, NoTime: 1, NoUsage: 1}
+		outcome := ""
+		if end := r.Ended; end != nil {
+			outcome = end.Outcome
+			one.NoTime, one.Time = 0, time.Duration(end.Seconds)*time.Second
+			// Tokens with no cost means that Claude's report was cut short.
+			if end.Usage != nil && end.Usage.CostUSD > 0 {
+				one.NoUsage, one.Usage = 0, *end.Usage
+			}
+		}
+		last[r.Lane] = earlier{r.ID, phase, outcome}
+		if r.Lane == lane.Building {
+			pushed = pushed || r.Ended != nil && r.Ended.Pushed
+			switch m := cmp.Or(r.Model, metrics.UnknownModel); {
+			case model == metrics.NoModel || m == metrics.UnknownModel:
+				model = m
+			case model != m && model != metrics.UnknownModel:
+				model = metrics.Mixed
+			}
+		}
+		if byPhase[phase] == nil {
+			byPhase[phase] = &metrics.CardPhase{Name: phase}
+		}
+		byPhase[phase].Add(one)
+	}
+	card := metrics.Card{Result: result, Model: model}
+	for _, name := range metrics.Phases {
+		if p := byPhase[name]; p != nil {
+			card.Phases = append(card.Phases, *p)
+		}
+	}
+	return card
+}
+
+// maxCardChecks is how many closed cards one poll reads. It spreads out the
+// reads after a restart, when every closed card is read once more.
+const maxCardChecks = 5
+
+// reportCards reports what each closed card on the board cost. The marker on the
+// report keeps it to one. What it remembers only saves reads: cards that need
+// nothing more, and those it has looked at.
+func (e *Engine) reportCards(ctx context.Context, views []controller.View, busy map[string]runner.State) {
+	if e.cardsSeen == nil {
+		e.cardsSeen = map[string]bool{}
+	}
+	var cards []gh.Card
+	for _, v := range views {
+		c := v.Card
+		k := key(c.Issue.Repo, c.Issue.Number)
+		if c.Issue.State != "CLOSED" {
+			delete(e.cardsSeen, k)
+			continue
+		}
+		if _, running := busy[k]; !running && !e.cardsSeen[k] && c.Issue.CommentCount > 0 {
+			cards = append(cards, c)
+		}
+	}
+	// A card is in the map once it was looked at, and true once it is settled. The
+	// cards that wait for their pull request must not keep the others out.
+	seen := func(c gh.Card) int {
+		if _, ok := e.cardsSeen[key(c.Issue.Repo, c.Issue.Number)]; ok {
+			return 1
+		}
+		return 0
+	}
+	slices.SortStableFunc(cards, func(a, b gh.Card) int {
+		return cmp.Or(cmp.Compare(seen(a), seen(b)), movedAt(b).Compare(movedAt(a)), cmp.Compare(b.Issue.Number, a.Issue.Number))
+	})
+	for _, c := range cards[:min(len(cards), maxCardChecks)] {
+		settled, err := e.reportCard(ctx, c)
+		if err != nil {
+			e.Log.ErrorContext(ctx, "report what the card cost; will retry", "issue", c.Issue.Number, "err", err)
+		}
+		e.cardsSeen[key(c.Issue.Repo, c.Issue.Number)] = settled
+	}
+}
+
+// cardTotalMarker records on the issue what was last reported for its card.
+type cardTotalMarker struct {
+	Result string `json:"result"`
+	Runs   int    `json:"runs"`
+}
+
+// reportCard reports what a closed card cost, unless that is on the issue
+// already, and reports whether nothing more is owed.
+func (e *Engine) reportCard(ctx context.Context, c gh.Card) (settled bool, err error) {
+	repo, n := c.Issue.Repo, c.Issue.Number
+	comments, err := e.GitHub.Comments(ctx, repo, n)
+	if err != nil {
+		return false, err
+	}
+	runs, retried := e.runRecords(comments)
+	if len(runs) == 0 {
+		return true, nil
+	}
+	var branches []string
+	for _, r := range runs {
+		branches = append(branches, r.Branch)
+	}
+	merged, open, err := e.cardPRs(ctx, c, branches)
+	if err != nil {
+		return false, err
+	}
+	result := metrics.Merged
+	if len(merged) == 0 {
+		if open {
+			return false, nil // it can still merge
+		}
+		result = metrics.Closed
+	}
+	card := cardTotal(result, runs, retried)
+	total := card.Total()
+	now := cardTotalMarker{Result: result, Runs: total.Runs}
+	var was cardTotalMarker
+	i := slices.IndexFunc(comments, func(c gh.Comment) bool { return e.decodeLast(c, "card-total", &was) })
+	if i >= 0 && was == now {
+		return true, nil
+	}
+	body := cardReport(card) + "\n\n" + marker.MustEncode("card-total", now)
+	if i >= 0 {
+		err = e.GitHub.UpdateComment(ctx, repo, comments[i].ID, body)
+	} else {
+		_, err = e.GitHub.CreateComment(ctx, repo, n, body)
+	}
+	if err != nil {
+		return false, err
+	}
+	e.Log.InfoContext(ctx, "card finished", "repo", repo, "issue", n, "result", result, "model", card.Model,
+		"runs", total.Runs, "unknown_runs", total.NoUsage, "seconds", int64(total.Time.Seconds()),
+		"cost_usd", math.Round(total.Usage.CostUSD*1e4)/1e4, "tokens", tokensOf(total))
+	// A card that was closed, reopened and closed again is counted once for each
+	// result.
+	if e.Metrics != nil && was.Result != result {
+		e.Metrics.CardFinished(card)
+	}
+	return true, nil
+}
+
+// expectCards has the metrics ready for cards on the models that build now.
+func (e *Engine) expectCards(ctx context.Context, views []controller.View) {
+	if e.Metrics == nil || len(views) == 0 {
+		return
+	}
+	e.Metrics.ExpectCards(metrics.Mixed)
+	done := map[string]bool{}
+	for _, v := range views {
+		if m := e.modelFor(ctx, v.Card.Issue.Repo, lane.Building); !done[m] {
+			done[m] = true
+			e.Metrics.ExpectCards(m)
+		}
+	}
+}
+
+var phaseTitles = map[string]string{
+	metrics.Refining: "Refining", metrics.Planning: "Planning", metrics.Building: "Building",
+	metrics.Retry: "Retries", metrics.Rebuild: "Rebuilds",
+}
+
+// cardReport is the comment that says what a card cost.
+func cardReport(card metrics.Card) string {
+	t := card.Total()
+	how := "merged"
+	if card.Result == metrics.Closed {
+		how = "closed without a merged pull request"
+	}
+	length := "time unknown"
+	if t.NoTime < t.Runs {
+		length = shortDuration(t.Time)
+	}
+	usage := "cost and tokens unknown"
+	if t.NoUsage < t.Runs {
+		usage = shortCost(t.Usage.CostUSD) + ", " + shortCount(tokensOf(t)) + " tokens"
+		if t.Usage.CostUSD >= 0.005 {
+			usage = "about " + usage
+		}
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "This card was %s after %s: %s, %s.", how, countRuns(t.Runs), length, usage)
+	switch {
+	case t.NoUsage == 0:
+	case t.NoTime == t.NoUsage:
+		fmt.Fprintf(&b, " **The time and usage of %s are unknown and aren't included.**", countRuns(t.NoUsage))
+	case t.NoTime == 0:
+		fmt.Fprintf(&b, " **The usage of %s is unknown and isn't included.**", countRuns(t.NoUsage))
+	default:
+		fmt.Fprintf(&b, " **The usage of %s is unknown and isn't included, nor is the time of %d of them.**", countRuns(t.NoUsage), t.NoTime)
+	}
+	b.WriteString("\n\n| | Runs | Time | Cost | Tokens |\n|---|---|---|---|---|\n")
+	for _, p := range card.Phases {
+		cell := func(known string, missing int) string {
+			switch missing {
+			case 0:
+				return known
+			case p.Runs:
+				return "unknown"
+			}
+			return fmt.Sprintf("%s + %d unknown", known, missing)
+		}
+		fmt.Fprintf(&b, "| %s | %d | %s | %s | %s |\n", phaseTitles[p.Name], p.Runs,
+			cell(shortDuration(p.Time), p.NoTime), cell(shortCost(p.Usage.CostUSD), p.NoUsage), cell(shortCount(tokensOf(p)), p.NoUsage))
+	}
+	b.WriteString("\nCosts are Claude Code's estimates at API prices, not money spent on a subscription. Tokens include cache reads and writes.")
+	return b.String()
+}
+
+func tokensOf(p metrics.CardPhase) int64 {
+	u := p.Usage
+	return u.InputTokens + u.OutputTokens + u.CacheReadTokens + u.CacheCreationTokens
+}
+
+func countRuns(n int) string {
+	if n == 1 {
+		return "1 run"
+	}
+	return fmt.Sprintf("%d runs", n)
+}
+
+func shortDuration(d time.Duration) string {
+	if d >= time.Minute {
+		d = d.Round(time.Minute)
+	}
+	return formatDuration(d)
+}
+
+func shortCost(usd float64) string {
+	if usd < 0.005 {
+		return "under $0.01"
+	}
+	return fmt.Sprintf("$%.2f", usd)
+}
+
+func shortCount(n int64) string {
+	switch {
+	case n >= 100_000:
+		return fmt.Sprintf("%.1fM", float64(n)/1e6)
+	case n >= 1000:
+		return fmt.Sprintf("%.0fk", float64(n)/1e3)
+	}
+	return strconv.FormatInt(n, 10)
 }

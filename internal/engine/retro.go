@@ -275,7 +275,11 @@ func (e *Engine) retroReady(ctx context.Context, repo string) bool {
 // prepareRetro returns the retro run a Done card is owed, or nil when it is owed
 // none now. The transcripts of a card that never will be are deleted.
 func (e *Engine) prepareRetro(ctx context.Context, c gh.Card, trs []runner.Transcript) (*runner.Run, error) {
-	merged, open, err := e.cardPRs(ctx, c, trs)
+	var used []string
+	for _, t := range trs {
+		used = append(used, t.Branch)
+	}
+	merged, open, err := e.cardPRs(ctx, c, used)
 	switch {
 	case err != nil:
 		return nil, err
@@ -296,12 +300,12 @@ func (e *Engine) prepareRetro(ctx context.Context, c gh.Card, trs []runner.Trans
 
 // cardPRs returns the card's merged pull requests, newest first, and whether one
 // is open. The branch name comes from the issue's title, so a renamed issue has
-// several: the transcripts say which its runs used.
-func (e *Engine) cardPRs(ctx context.Context, c gh.Card, trs []runner.Transcript) (merged []gh.PR, open bool, err error) {
+// several: used holds those its runs had, and can repeat them or hold empty ones.
+func (e *Engine) cardPRs(ctx context.Context, c gh.Card, used []string) (merged []gh.PR, open bool, err error) {
 	branches := []string{BranchName(c.Issue.Number, c.Issue.Title)}
-	for _, t := range trs {
-		if t.Branch != "" && !slices.Contains(branches, t.Branch) {
-			branches = append(branches, t.Branch)
+	for _, b := range used {
+		if b != "" && !slices.Contains(branches, b) {
+			branches = append(branches, b)
 		}
 	}
 	for _, branch := range branches {

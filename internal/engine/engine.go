@@ -98,6 +98,11 @@ type Metrics interface {
 	// RepoConfigValid reports whether repo's .github/orthanc.yaml lets runs
 	// launch: true when it is valid or absent, false when it is invalid.
 	RepoConfigValid(repo string, valid bool)
+	// CardFinished reports a closed card, once for each result it closes with.
+	CardFinished(c metrics.Card)
+	// ExpectCards says that cards built by model may finish, so that their series
+	// begin at zero. It is called on every poll.
+	ExpectCards(model string)
 }
 
 // LabContexts reads the lab's context repo for the repo a run is in.
@@ -150,6 +155,8 @@ type Engine struct {
 
 	logMu  sync.Mutex
 	logged map[string]string // what was last logged per repo and kind, by config SHA
+
+	cardsSeen map[string]bool // see reportCards
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.
@@ -213,6 +220,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 	}
 	ctx = context.WithValue(ctx, cfgKey{}, e.loadConfigs(ctx, views))
 	ctx = context.WithValue(ctx, labKey{}, e.loadLabs(ctx, views))
+	e.expectCards(ctx, views)
 	saver := e.newSaver(ctx, b, board)
 	now := e.now()
 	// Retros are taken out before runs are matched to cards: a retro's card is in
@@ -344,6 +352,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 	if len(retros) == 0 && !cardOwed && !holdUntil.After(now) && active < limit {
 		e.startRetro(ctx, views, saver, latest)
 	}
+	e.reportCards(ctx, views, latest)
 }
 
 // reportActive reports the unfinished runs among runs, for the dashboard.
@@ -523,10 +532,6 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if err := prompts.ExecuteTemplate(&prompt, strings.ToLower(string(l))+".md", data); err != nil {
 		return err
 	}
-	models := e.Models
-	if models == nil {
-		models = DefaultModels
-	}
 	efforts := e.Efforts
 	if efforts == nil {
 		efforts = DefaultEfforts
@@ -550,7 +555,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		}
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
-		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: cfg.Settings.Effort(l, efforts[l]),
+		Repo: repo, Issue: n, Lane: l, Model: e.modelFor(ctx, repo, l), Effort: cfg.Settings.Effort(l, efforts[l]),
 		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		LabSHA: labLoaded.SHA, Lab: lab,
@@ -1088,12 +1093,15 @@ func endLabel(run *runner.State, cancelled bool) string {
 	return outcomeLabel(run)
 }
 
+// outcomeUsageLimit is the outcome of a run that hit the Claude usage limit.
+const outcomeUsageLimit = "usage_limit"
+
 // outcomeLabel names how a finished run ended, for the metrics and the log.
 func outcomeLabel(r *runner.State) string {
 	o := r.Outcome
 	switch {
 	case o != nil && o.UsageLimit:
-		return "usage_limit"
+		return outcomeUsageLimit
 	case r.TimedOut:
 		return "timed_out"
 	case isFailure(r):
@@ -1181,6 +1189,15 @@ func configOf(ctx context.Context, repo string) repoconfig.Loaded {
 		return repoconfig.Loaded{SHA: st.loaded.SHA}
 	}
 	return st.loaded
+}
+
+// modelFor is the model for a run in l on repo.
+func (e *Engine) modelFor(ctx context.Context, repo string, l lane.Lane) string {
+	models := e.Models
+	if models == nil {
+		models = DefaultModels
+	}
+	return configOf(ctx, repo).Settings.Model(l, models[l])
 }
 
 // configBlocks says why no run may start in repo, or "" when one may.
