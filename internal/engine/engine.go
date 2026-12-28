@@ -758,26 +758,26 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostRefinement:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
 			markRefinement(run, body), refinementFooter, e.logsLink(run)))
 	case PostQuestion:
 		body, err := e.markQuestion(ctx, repo, n, run.Lane, body)
 		if err != nil {
 			return err
 		}
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"**The %s run has a question** and stopped until it's answered:\n\n%s\n\nAnswer in a comment, then drag the card back to **%s**.\n\n%s",
 			strings.ToLower(string(run.Lane)), body, run.Lane, e.logsLink(run)))
 	case PostNoChanges:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", escapeMarkers(body), e.logsLink(run)))
 	case PostRetry:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\nRetrying once. %s",
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run)),
 			marker.MustEncode("retry", retryMarker{Run: run.ID, Lane: run.Lane}))
 	case PostFailure:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\n%s\n\nDrag the card back to **%s** to try again.",
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run), run.Lane))
 	case PostTimeout:
@@ -788,7 +788,7 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		case lane.Building:
 			smaller = "comment with what to leave out and drag it to **Planning** for a smaller plan. To run it again as it is, drag it back to **Building**."
 		}
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run timed out after %s. It isn't retried, because another run would get the same time limit.%s\n\nThe card is probably too big for one run. Split it into smaller cards, or %s\n\n%s",
 			strings.ToLower(string(run.Lane)), e.timeLimit(run), prefixed("\n\n", savedWork(c, run)), smaller, e.logsLink(run)))
 	case PostLate:
@@ -807,14 +807,14 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			what = escapeMarkers(splitText(body, number(run.Outcome.Result.Tickets))) +
 				"\n\nThis split can't be approved. For one that can, drag the card back to **Planning**."
 		}
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
 			strings.ToLower(string(run.Lane)), c.Lane, what, e.logsLink(run)))
 	case PostHeld:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"Hit the Claude usage limit. The run is on hold and will retry at %s.\n\n%s", e.retryAt(run.Outcome).UTC().Format(time.RFC3339), e.logsLink(run)))
 	case PostCancelled:
-		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"Stopped the %s run: the card moved to **%s**.\n\n%s", strings.ToLower(string(run.Lane)), c.Lane, e.logsLink(run)))
 	}
 	return fmt.Errorf("unknown post kind %d", kind)
@@ -884,21 +884,22 @@ type runMarker struct {
 	ID string `json:"id"`
 }
 
-// postOnce comments on issue or PR n about a run's end, unless orthanc already
-// did. It knows by the comment's "run" marker. The comment when a run starts has
-// a marker of its own, or it would stop this one.
-func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body string, extra ...string) error {
+// postOnce comments on issue or PR n unless orthanc already posted a comment of
+// this kind for this run. The kind is that of the marker it leaves. The comment
+// when a run starts has a kind of its own, "launch", or it would stop the "run"
+// one when it ends.
+func (e *Engine) postOnce(ctx context.Context, repo string, n int, kind, runID, body string, extra ...string) error {
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {
 		return err
 	}
 	for _, c := range comments {
 		var m runMarker
-		if ok, _ := marker.Decode(c.Body, "run", &m); ok && m.ID == runID && e.isSelf(c.Author) {
+		if ok, _ := marker.Decode(c.Body, kind, &m); ok && m.ID == runID && e.isSelf(c.Author) {
 			return nil
 		}
 	}
-	_, err = e.GitHub.CreateComment(ctx, repo, n, strings.Join(append([]string{body, marker.MustEncode("run", runMarker{ID: runID})}, extra...), "\n\n"))
+	_, err = e.GitHub.CreateComment(ctx, repo, n, strings.Join(append([]string{body, marker.MustEncode(kind, runMarker{ID: runID})}, extra...), "\n\n"))
 	return err
 }
 
@@ -935,7 +936,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		if !run.Outcome.Pushed {
 			lead = "The building run made no new commits, so this pull request is unchanged. It said:"
 		}
-		return e.postOnce(ctx, repo, pr.Number, run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
+		return e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
 	}
 	if !run.Outcome.Pushed {
 		// It was open when the lane was decided. The next poll decides again.
