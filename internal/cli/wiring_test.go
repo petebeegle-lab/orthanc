@@ -42,7 +42,7 @@ func wiredConfig() config.Config {
 			ClaudeTokenSecret: "claude",
 			ClaudeTokenKey:    "token",
 			Resources: corev1.ResourceRequirements{
-				Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("2")},
+				Limits: corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("1500m")},
 			},
 			Affinity: &corev1.Affinity{},
 		},
@@ -195,6 +195,13 @@ func TestASettingWithSeveralUsesReachesEachOne(t *testing.T) {
 	}
 	if lab, ok := e.Lab.(*labcontext.Loader); !ok || lab.Repo() != "acme/lab" {
 		t.Errorf("labContext: the engine's Lab = %#v, want a loader for acme/lab", e.Lab)
+	}
+
+	if e.CPUs != 1.5 {
+		t.Errorf("agent.cpu: the engine's CPUs = %v, want 1.5", e.CPUs)
+	}
+	if got := e.Runs.(*runner.Launcher).Opts.Resources.Limits.Cpu().String(); got != "1500m" {
+		t.Errorf("agent.cpu: the launcher's limit = %s, want 1500m", got)
 	}
 
 	if e.Namespace != "agents" {

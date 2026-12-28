@@ -136,6 +136,9 @@ type Engine struct {
 	// Timeouts are each lane's run time limit; a missing lane gets
 	// runner.DefaultDeadline, and nothing runs longer than runner.MaxDeadline.
 	Timeouts map[lane.Lane]time.Duration
+	// CPUs is the CPU limit of the step that runs Claude, for the prompt; 0
+	// leaves it out.
+	CPUs float64
 	// LogsURL is a template for a link to a run's logs; see logsLink.
 	LogsURL string
 	// LiveURL is a template for a link that follows a run's logs while it works;
@@ -472,6 +475,21 @@ type promptData struct {
 	HasTickets                      bool
 	Base                            string
 	RepoName                        string
+	Budget                          string // see budget
+}
+
+// budget tells a run how long it has and how many CPUs.
+func budget(limit time.Duration, cpus float64) string {
+	s := fmt.Sprintf("This run's time limit is %s, counted from its launch: waiting for a node, cloning and setup use it up too. You are stopped %s after the launch, at the time in `$%s` (compare it with `date -u`).",
+		formatDuration(limit), formatDuration(runner.StopAfter(limit)), agentrun.EnvStopAt)
+	if cpus <= 0 {
+		return s
+	}
+	unit := "CPUs"
+	if cpus == 1 {
+		unit = "CPU"
+	}
+	return s + fmt.Sprintf(" You have %s %s, even if `nproc` shows more, so don't run two heavy commands at once.", strconv.FormatFloat(cpus, 'f', -1, 64), unit)
 }
 
 func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l lane.Lane) error {
@@ -538,6 +556,10 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	var prompt bytes.Buffer
 	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, Base: base}
+	cfg := configOf(ctx, repo)
+	// The Job gets the same value, so the prompt can't promise another.
+	limit := cfg.Settings.Deadline(l, e.deadline(l))
+	data.Budget = budget(limit, e.CPUs)
 	labLoaded := labOf(ctx, repo).loaded
 	var lab []runner.LabFile
 	for _, f := range labLoaded.Files {
@@ -553,7 +575,6 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if efforts == nil {
 		efforts = DefaultEfforts
 	}
-	cfg := configOf(ctx, repo)
 	if text := cfg.Prompts[l]; text != "" {
 		trimmed := strings.TrimRight(prompt.String(), "\n")
 		prompt.Reset()
@@ -573,7 +594,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
 		Repo: repo, Issue: n, Lane: l, Model: e.modelFor(ctx, repo, l), Effort: cfg.Settings.Effort(l, efforts[l]),
-		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
+		Deadline:    limit,
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		LabSHA: labLoaded.SHA, Lab: lab,
 		Base: base, Branch: branch, Push: l == lane.Building, SaveUnfinished: l == lane.Building,

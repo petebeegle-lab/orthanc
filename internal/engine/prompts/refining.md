@@ -16,6 +16,8 @@ The issue and the trusted discussion are in /context/issue.md.{{if .HasRefinemen
 
 {{end}}Read the repository's AGENTS.md (or CLAUDE.md), its decision records if it has any (such as docs/decisions.md), and the code the issue touches. Change no files: this run's commits are discarded. Long command output is cut, and a failed command's is cut to about 10,000 characters. Read large files in parts, and send the output of a long check to a file in /tmp, so that you can search it without running it again.
 
+{{.Budget}}
+
 Before you call anything new, check that it isn't already done. Look at the code and the history of the default branch, origin/{{.Base}}, with commands such as `git log origin/{{.Base}}` and `git show origin/{{.Base}}:<path>`: the clone may be checked out on an older branch of this issue's. Then look for an open issue that covers it. Don't claim that from a title alone: if an issue's description was left out or cut, say that it might cover this one and that a person should check. Cite what you find: the commit, file, issue number or decision entry.
 
 Write the proposal in Markdown, short enough to review in a few minutes, in this order:
