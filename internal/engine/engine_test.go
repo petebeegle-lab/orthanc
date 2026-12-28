@@ -68,6 +68,8 @@ type fakeGitHub struct {
 	createdIn []string         // the repository of each created pull request
 	prErr     error            // returned by CreatePR
 	reads     int              // calls to Comments
+	// refuse, if set, is asked before a comment is written, and can refuse it.
+	refuse func(body string) error
 
 	// What the open pull request holds; see prcontext_test.go.
 	reviews     []gh.Review
@@ -127,6 +129,9 @@ func (f *fakeGitHub) OpenMilestones(context.Context, string) ([]gh.Milestone, er
 }
 
 func (f *fakeGitHub) CreateComment(_ context.Context, _ string, n int, body string) (int64, error) {
+	if err := f.refused(body); err != nil {
+		return 0, err
+	}
 	err := f.faults.do(func() {
 		f.nextID++
 		f.comments[n] = append(f.comments[n], gh.Comment{ID: f.nextID, Author: self, Body: body, CreatedAt: time.Now()})
@@ -138,7 +143,17 @@ func (f *fakeGitHub) FindPRs(_ context.Context, _, head string) ([]gh.PR, error)
 	return f.lists[head], f.listErr[head]
 }
 
+func (f *fakeGitHub) refused(body string) error {
+	if f.refuse == nil {
+		return nil
+	}
+	return f.refuse(body)
+}
+
 func (f *fakeGitHub) UpdateComment(_ context.Context, _ string, id int64, body string) error {
+	if err := f.refused(body); err != nil {
+		return err
+	}
 	for n, cs := range f.comments {
 		for i := range cs {
 			if cs[i].ID == id {

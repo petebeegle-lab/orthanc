@@ -1,6 +1,7 @@
 package engine_test
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/engine"
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
@@ -215,6 +217,103 @@ func TestAFailedRecordLeavesAFinishedRunForTheNextPoll(t *testing.T) {
 	w.poll()
 	if w.records()[0].Ended == nil || len(w.runs.deleted) != 1 || len(w.gh.created) != 1 {
 		t.Errorf("the next poll didn't finish the job; log:\n%s", w.log)
+	}
+}
+
+// refuseRecords has GitHub answer err to every write that records a run's end.
+func (w *cardWorld) refuseRecords(err error) {
+	w.gh.refuse = func(body string) error {
+		if strings.Contains(body, `"ended":`) {
+			return err
+		}
+		return nil
+	}
+}
+
+// mergesCreated closes the issue with orthanc's last pull request merged.
+func (w *cardWorld) mergesCreated() {
+	w.t.Helper()
+	n := len(w.gh.created)
+	if n == 0 {
+		w.t.Fatalf("no pull request; log:\n%s", w.log)
+	}
+	w.closes(cardBranch, gh.PR{Number: 40 + n, State: "closed", Merged: true, Author: self, Body: w.gh.created[n-1].Body, CreatedAt: t0})
+}
+
+func TestARefusedRecordDoesNotHoldUpAFinishedRun(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		for _, status := range []int{403, 404, 410, 422} {
+			t.Run(fmt.Sprintf("%d, start comment missing %v", status, missing), func(t *testing.T) {
+				w := newCardWorld(t)
+				w.fresh = true
+				w.past("planned", lane.Planning, "claude-opus-5-6", ended("plan", 4, false, 0.21))
+				id := w.start(lane.Building)
+				if missing {
+					w.gh.comments[7] = w.gh.comments[7][:1]
+				}
+				w.refuseRecords(&gh.HTTPError{Method: "PATCH", URL: "u", Status: status, Message: "no"})
+				w.ends(id, 12, outcome(agentrun.Summary, "done", true), spent(0.55, 400))
+				w.poll()
+				if len(w.gh.created) != 1 || w.card.Lane != string(lane.PRReview) || len(w.runs.deleted) != 1 {
+					t.Fatalf("%d pull requests, lane %q, deleted %v: want the run handled; log:\n%s", len(w.gh.created), w.card.Lane, w.runs.deleted, w.log)
+				}
+				if !strings.Contains(w.log.String(), "record how the run ended") {
+					t.Errorf("the refusal isn't logged:\n%s", w.log)
+				}
+
+				w.mergesCreated()
+				w.poll()
+				wantAll(t, w.report(), "This card was merged after 2 runs: 4m, about $0.21", "The time and usage of 1 run are unknown", "| Building | 1 | unknown | unknown | unknown |")
+			})
+		}
+	}
+}
+
+func TestARecordThatMayWorkLaterWaitsForTheNextPoll(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		for name, err := range map[string]error{
+			"500":             &gh.HTTPError{Status: 500},
+			"403, rate limit": &gh.HTTPError{Status: 403, RateLimited: true},
+			"429":             &gh.HTTPError{Status: 429, RateLimited: true},
+		} {
+			t.Run(fmt.Sprintf("%s, start comment missing %v", name, missing), func(t *testing.T) {
+				w := newCardWorld(t)
+				id := w.start(lane.Building)
+				if missing {
+					w.gh.comments[7] = nil
+				}
+				w.refuseRecords(err)
+				w.ends(id, 12, outcome(agentrun.Summary, "done", true), spent(0.55, 400))
+				w.poll()
+				if len(w.gh.created) != 0 || len(w.gh.moves) != 0 || len(w.runs.deleted) != 0 {
+					t.Fatalf("%d pull requests, moves %v, deleted %v: want nothing done", len(w.gh.created), w.gh.moves, w.runs.deleted)
+				}
+				w.gh.refuse = nil
+				w.poll()
+				if rs := w.records(); len(rs) != 1 || rs[0].Ended == nil || len(w.gh.created) != 1 || len(w.runs.deleted) != 1 {
+					t.Errorf("the next poll didn't finish the job; records %+v, log:\n%s", rs, w.log)
+				}
+			})
+		}
+	}
+}
+
+func TestAHeldRunRecordedOnlyAfterItsPodIsGoneStillHitTheLimit(t *testing.T) {
+	w := newCardWorld(t)
+	id := w.start(lane.Building)
+	w.refuseRecords(&gh.HTTPError{Status: 403})
+	w.ends(id, 5, &agentrun.Outcome{UsageLimit: true}, spent(0.1, 400))
+	w.poll()
+	if w.runs.states[id].RetryAt == nil {
+		t.Fatalf("the run isn't on hold; log:\n%s", w.log)
+	}
+	past := t0
+	w.runs.states[id].RetryAt = &past
+	w.runs.states[id].Outcome = nil
+	w.gh.refuse = nil
+	w.poll()
+	if e := w.records()[0].Ended; e == nil || e.Outcome != "usage_limit" || e.Usage != nil {
+		t.Errorf("ended = %+v, want usage_limit with no usage", e)
 	}
 }
 

@@ -396,9 +396,14 @@ func key(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLowe
 
 func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh.Card, run *runner.State, actions []Action) error {
 	// Before anything else, so that if it fails the next poll repeats it with the
-	// card and the Job as they were.
+	// card and the Job as they were. A write that GitHub refuses would hold up the
+	// result for good, so that run goes on without its record.
 	if run != nil && run.Done() {
-		if err := e.recordEnd(ctx, run, false); err != nil {
+		err := e.recordEnd(ctx, run, false)
+		switch {
+		case gh.IsRefused(err):
+			e.Log.ErrorContext(ctx, "GitHub refused to record how the run ended; the card's total will count it as unknown", "issue", run.Issue, "run", run.ID, "err", err)
+		case err != nil:
 			return fmt.Errorf("record how the run ended: %w", err)
 		}
 	}

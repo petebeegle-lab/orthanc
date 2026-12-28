@@ -972,14 +972,22 @@ anything.
   usage Claude reported. The visible text stays the same, and an edit notifies
   nobody.
 - A finished run is recorded before its result is posted, its card moved, or its Job
-  held or deleted. If the write fails, nothing else has happened, and the next poll
-  repeats it. A recorded end is never overwritten: a held run's outcome goes when
-  its pod does.
+  held or deleted. If the write fails in a way that can pass, such as a server error
+  or a rate limit, nothing else has happened, and the next poll repeats it. A recorded
+  end is never overwritten: a held run's outcome goes when its pod does.
+- If GitHub refuses the write (a 403 that isn't a rate limit, 404, 410 or 422), orthanc
+  logs it and handles the run without a record. Trying again wouldn't help, and a
+  finished run's result matters more than its numbers. The run counts as unknown.
 - A cancelled run is stopped first and recorded after, once. A GitHub error must not
   keep it running. Its usage is unknown, because Claude reports it only at the end.
 - A run whose start comment is missing gets a new comment with the record. A run
   whose end was never recorded counts, with its time and usage unknown. Unknown is
-  never shown as zero.
+  never shown as zero. A build after it isn't called a rebuild on its account, because
+  whether it pushed is unknown too.
+- If that new comment is refused as well, the run is found by its result: the `run`,
+  `retry` or `plan` marker on the issue, or the `run` marker on the card's pull
+  requests. It is missed only if it posted no result, or only the comment that it is
+  on hold, which doesn't name a lane.
 - A record counts only if orthanc wrote the comment and the marker is the comment's
   last. A plan comment holds the agent's text, which could quote a marker, but it
   ends in a `plan` marker.
@@ -990,8 +998,8 @@ anything.
   else `closed`. While one is open and none is merged, orthanc waits.
 - It works from closed cards, not from the move to Done, because a person or a board
   workflow can make that move first. Which cards are settled is remembered only to
-  save reads: after a restart each closed card is read once more, at most five per
-  poll.
+  save reads: after a restart each closed card is read once more, with its pull
+  requests, at most five cards per poll.
 - A card's model is the one that all its Building runs used, failed ones included.
   Several are `mixed`, so no model gets credit for a card it only finished.
 - Retros aren't counted. They start after the merge.

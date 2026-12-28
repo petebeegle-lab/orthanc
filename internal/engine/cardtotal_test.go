@@ -260,7 +260,20 @@ func TestTheTotalSortsRunsIntoPhases(t *testing.T) {
 			w.gh.commentAt(7, "stranger", marker.MustEncode("retry", map[string]any{"run": "a", "lane": b}), t0)
 			w.gh.commentAt(7, "stranger", marker.MustEncode("card-total", map[string]any{"result": "merged", "runs": 1}), t0)
 			w.gh.commentAt(7, self, forged+"\n\n"+marker.MustEncode("plan", map[string]string{"run": "p"}), t0)
-		}, m, "building 1/0/0"},
+		}, m, "planning 1/1/1, building 1/0/0"},
+		"runs known only from their results": {func(w *cardWorld) {
+			said := func(text, id string) {
+				w.gh.commentAt(7, self, text+"\n\n"+marker.MustEncode("run", map[string]string{"id": id}), t0)
+			}
+			said("**Proposed description** from the refining run:\n\nThe building run failed.", "r")
+			said("**The planning run has a question** and stopped until it's answered:", "q")
+			w.past("a", b, m, ended("summary", 1, true, 1))
+			said("The building run finished after the card moved.", "a") // recorded, so not another
+			said("Stopped the building run: the card moved.", "s")
+			w.gh.commentAt(7, "stranger", "The building run failed.\n\n"+marker.MustEncode("run", map[string]string{"id": "x"}), t0)
+			w.gh.commentAt(7, self, "The building run failed: boom\n\n"+marker.MustEncode("run", map[string]string{"id": "f"})+"\n\n"+marker.MustEncode("retry", map[string]any{"run": "f", "lane": b}), t0)
+			w.past("c", b, m, ended("summary", 1, true, 1))
+		}, "unknown", "refining 1/1/1, planning 1/1/1, building 1/0/0, retry 1/0/0, rebuild 2/2/2"},
 		"a run recorded twice": {func(w *cardWorld) {
 			w.past("a", b, m, nil)
 			w.past("a", b, m, ended("summary", 1, true, 1))
@@ -395,6 +408,44 @@ func TestARenamedCardStillFindsItsMergedPullRequest(t *testing.T) {
 	w.poll()
 	if got := w.report(); !strings.HasPrefix(got, "This card was merged") {
 		t.Errorf("report = %s", got)
+	}
+}
+
+func TestRunsKnownOnlyFromAPullRequestAreCountedInOrder(t *testing.T) {
+	ran := func(id string) string { return "done\n\n" + marker.MustEncode("run", map[string]string{"id": id}) }
+	for name, tc := range map[string]struct {
+		author string
+		merged bool
+		want   string
+	}{
+		"merged":               {self, true, "building 2/1/1, rebuild 2/1/1"},
+		"closed":               {self, false, "building 2/1/1, rebuild 2/1/1"},
+		"a stranger's markers": {"stranger", true, "building 1/0/0, rebuild 1/0/0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newCardWorld(t)
+			at := func(minutes int) time.Time { return t0.Add(time.Duration(minutes) * time.Minute) }
+			record := func(id string, minutes int) {
+				w.gh.commentAt(7, self, marker.MustEncode("launch", map[string]any{"id": id, "lane": lane.Building, "model": "opus", "branch": cardBranch, "ended": ended("summary", 1, true, 1)}), at(minutes))
+			}
+			record("b", 20)
+			record("d", 40)
+			w.gh.commentAt(41, tc.author, ran("b"), at(25))
+			w.gh.commentAt(41, tc.author, ran("c"), at(35))
+			w.at(lane.Done, "petebeegle")
+			w.closes(cardBranch, gh.PR{Number: 41, State: "closed", Merged: tc.merged, Author: tc.author, Body: ran("a"), CreatedAt: at(10)})
+			w.poll()
+			if len(w.metrics.cards) != 1 {
+				t.Fatalf("metrics counted %d cards, want 1; log:\n%s", len(w.metrics.cards), w.log)
+			}
+			var got []string
+			for _, p := range w.metrics.cards[0].Phases {
+				got = append(got, fmt.Sprintf("%s %d/%d/%d", p.Name, p.Runs, p.NoTime, p.NoUsage))
+			}
+			if s := strings.Join(got, ", "); s != tc.want {
+				t.Errorf("got %s, want %s", s, tc.want)
+			}
+		})
 	}
 }
 

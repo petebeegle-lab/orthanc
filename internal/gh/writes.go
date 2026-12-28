@@ -44,6 +44,10 @@ type PR struct {
 	State  string // open or closed
 	Merged bool
 	URL    string
+
+	Author    string // the login, empty for a deleted user
+	Body      string // may be empty
+	CreatedAt time.Time
 }
 
 type prJSON struct {
@@ -51,10 +55,14 @@ type prJSON struct {
 	State    string     `json:"state"`
 	MergedAt *time.Time `json:"merged_at"`
 	HTMLURL  string     `json:"html_url"`
+	User     *login     `json:"user"`
+	Body     string     `json:"body"` // null when empty
+	Created  time.Time  `json:"created_at"`
 }
 
 func (p prJSON) pr() PR {
-	return PR{Number: p.Number, State: p.State, Merged: p.MergedAt != nil, URL: p.HTMLURL}
+	return PR{Number: p.Number, State: p.State, Merged: p.MergedAt != nil, URL: p.HTMLURL,
+		Author: loginOf(p.User), Body: p.Body, CreatedAt: p.Created}
 }
 
 // FindPR returns the newest pull request from branch head in repo (its own

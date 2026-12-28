@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -20,7 +21,8 @@ import (
 )
 
 // What a card cost is added up from markers on its issue: each run's start
-// comment records the run, and how it ended. See docs/decisions.md, "A card's
+// comment records the run, and how it ended. A run without a record still counts,
+// as unknown, if it posted a result. See docs/decisions.md, "A card's
 // total comes from its runs' start comments".
 
 // launchMarker records a run on the comment that says it started. Comments from
@@ -31,6 +33,8 @@ type launchMarker struct {
 	Model  string    `json:"model,omitempty"`
 	Branch string    `json:"branch,omitempty"`
 	Ended  *runEnd   `json:"ended,omitempty"` // nil until the run's end is recorded
+
+	at time.Time // when the comment was posted; not in the marker
 }
 
 // runEnd is how a run ended. Its outcome is one of orthanc_runs_total's.
@@ -83,49 +87,95 @@ func (e *Engine) endOf(run *runner.State, cancelled bool) *runEnd {
 	end := &runEnd{Outcome: endLabel(run, cancelled), Seconds: int64(e.lengthOf(run, cancelled).Round(time.Second).Seconds())}
 	if o := run.Outcome; o != nil {
 		end.Pushed, end.Usage = o.Pushed, o.Usage
+	} else if run.RetryAt != nil && !cancelled {
+		end.Outcome = outcomeUsageLimit // the outcome went with the pod during the hold
 	}
 	return end
 }
 
-// fillLane takes the lane from the comment's own words when the marker is from
-// before it held one.
-func (m *launchMarker) fillLane(body string) {
-	for _, l := range []lane.Lane{lane.Refining, lane.Planning, lane.Building} {
-		if m.Lane == "" && strings.HasPrefix(body, "The "+strings.ToLower(string(l))+" run ") {
-			m.Lane = l
+// runWords is how orthanc's comments about a run name its lane.
+var runWords = regexp.MustCompile(`^(?:\*\*)?(?:The|Stopped the|Proposed description\*\* from the) (refining|planning|building) run\b`)
+
+// laneIn takes a run's lane from the words of orthanc's comment about it. It is
+// empty if they don't name one.
+func laneIn(body string) lane.Lane {
+	if m := runWords.FindStringSubmatch(body); m != nil {
+		for _, l := range []lane.Lane{lane.Refining, lane.Planning, lane.Building} {
+			if strings.EqualFold(m[1], string(l)) {
+				return l
+			}
 		}
 	}
+	return ""
 }
 
 // runRecords returns the runs that started on the issue, oldest first, and the
-// IDs of those that orthanc retried. There are none unless at least one was
-// recorded in full: a card that finished before that was done can't be added up.
-func (e *Engine) runRecords(comments []gh.Comment) (runs []launchMarker, retried map[string]bool) {
+// IDs of those that orthanc retried. A run whose record is missing is found by
+// the result it posted, on the issue or, in onPRs, on the card's pull requests.
+// There are none unless at least one was recorded in full: a card that finished
+// before that was done can't be added up.
+func (e *Engine) runRecords(comments, onPRs []gh.Comment) (runs []launchMarker, retried map[string]bool) {
 	retried = map[string]bool{}
 	full := false
-	for _, c := range comments {
-		var r retryMarker
-		if e.decodeLast(c, "retry", &r) {
-			retried[r.Run] = true
-			continue
-		}
-		var m launchMarker
-		if !e.decodeLast(c, "launch", &m) {
-			continue
-		}
-		full = full || m.Lane != ""
-		m.fillLane(c.Body)
-		// A comment that GitHub took but didn't confirm can be there twice.
+	add := func(m launchMarker, c gh.Comment) {
+		m.at = c.CreatedAt
+		// A run can have several comments. One can also be there twice, if GitHub
+		// took it but didn't confirm.
 		if i := slices.IndexFunc(runs, func(o launchMarker) bool { return o.ID == m.ID }); i < 0 {
 			runs = append(runs, m)
 		} else if m.Ended != nil {
 			runs[i] = m
 		}
 	}
+	for _, c := range comments {
+		var (
+			started launchMarker
+			again   retryMarker
+			ended   runMarker
+			planned planMarker
+		)
+		switch {
+		case e.decodeLast(c, "launch", &started):
+			full = full || started.Lane != ""
+			// The marker is from before it held the lane if it has none.
+			started.Lane = cmp.Or(started.Lane, laneIn(c.Body))
+			add(started, c)
+		case e.decodeLast(c, "retry", &again):
+			retried[again.Run] = true
+			add(launchMarker{ID: again.Run, Lane: again.Lane}, c)
+		case e.decodeLast(c, "run", &ended):
+			if l := laneIn(c.Body); l != "" {
+				add(launchMarker{ID: ended.ID, Lane: l}, c)
+			}
+		case e.decodeLast(c, "plan", &planned):
+			add(launchMarker{ID: planned.Run, Lane: lane.Planning}, c)
+		}
+	}
 	if !full {
 		return nil, nil
 	}
+	for _, c := range onPRs {
+		var ended runMarker
+		if e.decodeLast(c, "run", &ended) {
+			add(launchMarker{ID: ended.ID, Lane: lane.Building}, c)
+		}
+	}
+	slices.SortStableFunc(runs, func(a, b launchMarker) int { return a.at.Compare(b.at) })
 	return runs, retried
+}
+
+// onPRs returns what was said on prs: each one's description, then its comments.
+func (e *Engine) onPRs(ctx context.Context, repo string, prs []gh.PR) ([]gh.Comment, error) {
+	var all []gh.Comment
+	for _, pr := range prs {
+		comments, err := e.GitHub.Comments(ctx, repo, pr.Number)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, gh.Comment{Author: pr.Author, Body: pr.Body, CreatedAt: pr.CreatedAt})
+		all = append(all, comments...)
+	}
+	return all, nil
 }
 
 // cardTotal adds up a card's runs, given oldest first. A card's runs never
@@ -239,7 +289,7 @@ func (e *Engine) reportCard(ctx context.Context, c gh.Card) (settled bool, err e
 	if err != nil {
 		return false, err
 	}
-	runs, retried := e.runRecords(comments)
+	runs, _ := e.runRecords(comments, nil)
 	if len(runs) == 0 {
 		return true, nil
 	}
@@ -247,10 +297,11 @@ func (e *Engine) reportCard(ctx context.Context, c gh.Card) (settled bool, err e
 	for _, r := range runs {
 		branches = append(branches, r.Branch)
 	}
-	merged, open, err := e.cardPRs(ctx, c, branches)
+	prs, err := e.cardPRs(ctx, c, branches)
 	if err != nil {
 		return false, err
 	}
+	merged, open := mergedOf(prs)
 	result := metrics.Merged
 	if len(merged) == 0 {
 		if open {
@@ -258,6 +309,11 @@ func (e *Engine) reportCard(ctx context.Context, c gh.Card) (settled bool, err e
 		}
 		result = metrics.Closed
 	}
+	onPRs, err := e.onPRs(ctx, repo, prs)
+	if err != nil {
+		return false, err
+	}
+	runs, retried := e.runRecords(comments, onPRs)
 	card := cardTotal(result, runs, retried)
 	total := card.Total()
 	now := cardTotalMarker{Result: result, Runs: total.Runs}

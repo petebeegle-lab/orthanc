@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 )
@@ -84,7 +85,8 @@ func TestFindPRsReturnsEveryPullRequestOfABranch(t *testing.T) {
 		q := r.URL.Query()
 		queries = append(queries, q)
 		if q.Get("page") == "2" {
-			writeJSON(w, arr{obj{"number": 21, "state": "closed", "merged_at": "2026-12-19T10:00:00Z", "html_url": "https://github.com/x/pull/21"}})
+			writeJSON(w, arr{obj{"number": 21, "state": "closed", "merged_at": "2026-12-19T10:00:00Z", "html_url": "https://github.com/x/pull/21",
+				"user": obj{"login": "orthanc[bot]"}, "body": "Closes #7", "created_at": "2026-12-18T10:00:00Z"}})
 			return
 		}
 		q.Set("page", "2")
@@ -96,7 +98,8 @@ func TestFindPRsReturnsEveryPullRequestOfABranch(t *testing.T) {
 	prs, err := c.FindPRs(context.Background(), "petebeegle-lab/lab", "orthanc/7-retro")
 	want := []gh.PR{
 		{Number: 30, State: "closed", URL: "https://github.com/x/pull/30"},
-		{Number: 21, State: "closed", Merged: true, URL: "https://github.com/x/pull/21"},
+		{Number: 21, State: "closed", Merged: true, URL: "https://github.com/x/pull/21",
+			Author: "orthanc[bot]", Body: "Closes #7", CreatedAt: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)},
 	}
 	if err != nil || !slices.Equal(prs, want) {
 		t.Errorf("FindPRs = %+v, %v; want %+v", prs, err, want)
