@@ -138,19 +138,14 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var transcripts engine.Transcripts // stays nil, which is off, unless enabled
-	if cfg.Retro.Enabled {
-		meta, err := metadata.NewForConfig(kubeCfg)
-		if err != nil {
-			return err
-		}
-		transcripts = &runner.Transcripts{Kube: kube, Meta: meta, Logs: runner.KubeLogs{Kube: kube}, Namespace: cfg.Agent.Namespace}
+	meta, err := metadata.NewForConfig(kubeCfg)
+	if err != nil {
+		return err
 	}
 	recorder := metrics.NewRecorder()
-	clients := ownerClients{}
-	engines := map[string]*engine.Engine{}
+	accounts := ownerClients{}
 	for _, b := range cfg.Boards {
-		if _, ok := clients[b.Owner]; ok {
+		if _, ok := accounts[b.Owner]; ok {
 			continue
 		}
 		c, err := gh.NewAppClient(ctx, gh.AppAuth{AppID: cfg.AppID, PrivateKey: key, Owner: b.Owner})
@@ -161,35 +156,7 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 		if err != nil {
 			return err
 		}
-		clients[b.Owner] = c
-		engines[b.Owner] = &engine.Engine{
-			GitHub: c,
-			Runs: &runner.Launcher{Kube: kube, Tokens: c, Logs: runner.KubeLogs{Kube: kube}, Opts: runner.Options{
-				Namespace:         cfg.Agent.Namespace,
-				Image:             cfg.Agent.Image,
-				ClaudeTokenSecret: cfg.Agent.ClaudeTokenSecret,
-				ClaudeTokenKey:    cfg.Agent.ClaudeTokenKey,
-				Resources:         cfg.Agent.Resources,
-				Affinity:          cfg.Agent.Affinity,
-				GitName:           bot.Login,
-				GitEmail:          bot.Email,
-			}},
-			Transcripts: transcripts,
-			RetroRepo:   cfg.LabContext,
-			Limit:       cfg.MaxConcurrentRuns,
-			Backoff:     cfg.UsageLimitBackoff,
-			Trust:       trust.New(cfg.Allowlist),
-			Self:        bot.Login,
-			Log:         log,
-			LogsURL:     cfg.LogsURL,
-			LiveURL:     cfg.LiveURL,
-			Namespace:   cfg.Agent.Namespace,
-			Metrics:     recorder,
-			Repos:       repoconfig.NewLoader(c),
-		}
-		if cfg.LabContext != "" {
-			engines[b.Owner].Lab = labcontext.NewLoader(c, cfg.LabContext)
-		}
+		accounts[b.Owner] = account{client: c, bot: bot}
 		log.Info("acting as", "owner", b.Owner, "bot", bot.Login)
 	}
 
@@ -207,23 +174,76 @@ func runCmd(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 
 	log.Info("starting", "version", version.Version, "boards", len(cfg.Boards), "poll_interval", cfg.PollInterval.String())
-	summary := controller.LogObserver{Log: log}
-	c := &controller.Controller{
-		Boards: cfg.Boards,
-		GitHub: clients,
-		Trust:  trust.New(cfg.Allowlist),
-		Observer: controller.ObserverFunc(func(ctx context.Context, b config.Board, board gh.Board, views []controller.View) {
-			summary.Observe(ctx, b, board, views)
-			engines[b.Owner].Observe(ctx, b, board, views)
-		}),
-		Log:      log,
-		Interval: cfg.PollInterval,
-	}
+	c := newController(cfg, accounts, kube, meta, recorder, log)
 	if err := c.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	log.Info("stopped")
 	return nil
+}
+
+// newController builds the controller, and an engine for each owner, from the
+// config. It makes no calls. Everything the config sets, apart from signing in,
+// is wired here, where TestEverySettingReachesTheController can see it.
+func newController(cfg config.Config, accounts ownerClients, kube kubernetes.Interface,
+	meta metadata.Interface, recorder *metrics.Recorder, log *slog.Logger) *controller.Controller {
+	var transcripts engine.Transcripts // stays nil, which is off, unless enabled
+	if cfg.Retro.Enabled {
+		transcripts = &runner.Transcripts{Kube: kube, Meta: meta, Logs: runner.KubeLogs{Kube: kube}, Namespace: cfg.Agent.Namespace}
+	}
+	engines := make(map[string]*engine.Engine, len(accounts))
+	for owner, a := range accounts {
+		e := &engine.Engine{
+			GitHub: a.client,
+			Runs: &runner.Launcher{Kube: kube, Tokens: a.client, Logs: runner.KubeLogs{Kube: kube}, Opts: runner.Options{
+				Namespace:         cfg.Agent.Namespace,
+				Image:             cfg.Agent.Image,
+				ClaudeTokenSecret: cfg.Agent.ClaudeTokenSecret,
+				ClaudeTokenKey:    cfg.Agent.ClaudeTokenKey,
+				Resources:         cfg.Agent.Resources,
+				Affinity:          cfg.Agent.Affinity,
+				GitName:           a.bot.Login,
+				GitEmail:          a.bot.Email,
+			}},
+			Transcripts: transcripts,
+			RetroRepo:   cfg.LabContext,
+			Limit:       cfg.MaxConcurrentRuns,
+			Backoff:     cfg.UsageLimitBackoff,
+			Trust:       trust.New(cfg.Allowlist),
+			Self:        a.bot.Login,
+			Log:         log,
+			LogsURL:     cfg.LogsURL,
+			LiveURL:     cfg.LiveURL,
+			Namespace:   cfg.Agent.Namespace,
+			Metrics:     recorder,
+			Repos:       repoconfig.NewLoader(a.client),
+		}
+		if cfg.LabContext != "" {
+			e.Lab = labcontext.NewLoader(a.client, cfg.LabContext)
+		}
+		engines[owner] = e
+	}
+	return &controller.Controller{
+		Boards:   cfg.Boards,
+		GitHub:   accounts,
+		Trust:    trust.New(cfg.Allowlist),
+		Observer: observer{summary: controller.LogObserver{Log: log}, engines: engines},
+		Log:      log,
+		Interval: cfg.PollInterval,
+	}
+}
+
+// observer logs each poll, then hands the board to its owner's engine. It is a
+// struct, not a controller.ObserverFunc, so that a test can compare two
+// controllers: reflect.DeepEqual never finds two funcs equal.
+type observer struct {
+	summary controller.LogObserver
+	engines map[string]*engine.Engine
+}
+
+func (o observer) Observe(ctx context.Context, b config.Board, board gh.Board, views []controller.View) {
+	o.summary.Observe(ctx, b, board, views)
+	o.engines[b.Owner].Observe(ctx, b, board, views)
 }
 
 // kubeConfig connects in-cluster, or through KUBECONFIG when run elsewhere.
@@ -241,7 +261,14 @@ func kubeConfig() (*rest.Config, error) {
 
 // ownerClients routes each call to the App installation of the owner it
 // concerns, since an App has one installation per organization.
-type ownerClients map[string]*gh.Client
+type ownerClients map[string]account
+
+// account is orthanc's App as installed for one owner: a client signed in to
+// that installation, and the bot user it acts as.
+type account struct {
+	client *gh.Client
+	bot    gh.Identity
+}
 
 func (o ownerClients) ReadBoard(ctx context.Context, owner string, number int) (gh.Board, error) {
 	c, err := o.client(owner)
@@ -252,11 +279,11 @@ func (o ownerClients) ReadBoard(ctx context.Context, owner string, number int) (
 }
 
 func (o ownerClients) client(owner string) (*gh.Client, error) {
-	c, ok := o[owner]
+	a, ok := o[owner]
 	if !ok {
 		return nil, fmt.Errorf("no App installation for %s", owner)
 	}
-	return c, nil
+	return a.client, nil
 }
 
 func setupCmd(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
