@@ -226,9 +226,16 @@ func Prepare(ctx context.Context, cfg Config, log io.Writer) error {
 	return nil
 }
 
+// maxOutputChars is how much of a command's output Claude Code shows the agent.
+// Longer output becomes a short preview and a file path. It is set with the
+// bashOutputMaxChars setting, because BASH_MAX_OUTPUT_LENGTH leaves that preview
+// as it is. See docs/decisions.md, "Claude Code headless, on a subscription token".
+const maxOutputChars = 80_000
+
 // ClaudeArgs returns the arguments for a headless Claude Code run.
 func ClaudeArgs(prompt, model, effort string) []string {
-	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions"}
+	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--dangerously-skip-permissions",
+		"--settings", fmt.Sprintf(`{"bashOutputMaxChars":%d}`, maxOutputChars)}
 	if model != "" {
 		args = append(args, "--model", model)
 	}

@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -412,6 +414,24 @@ func TestClaudeArgs(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("args %q lack %q", joined, want)
 		}
+	}
+	if args[len(args)-1] != "do the thing" {
+		t.Errorf("prompt is not the last argument: %q", args)
+	}
+}
+
+func TestClaudeArgsRaiseTheCommandOutputLimit(t *testing.T) {
+	args := agent.ClaudeArgs("do the thing", "", "")
+	i := slices.Index(args, "--settings")
+	if i < 0 || i+1 >= len(args) {
+		t.Fatalf("args %q have no --settings value", args)
+	}
+	var got map[string]any
+	if err := json.Unmarshal([]byte(args[i+1]), &got); err != nil {
+		t.Fatalf("--settings %q is not JSON: %v", args[i+1], err)
+	}
+	if want := map[string]any{"bashOutputMaxChars": 80000.0}; !maps.Equal(got, want) {
+		t.Errorf("settings = %v, want %v", got, want)
 	}
 	if args[len(args)-1] != "do the thing" {
 		t.Errorf("prompt is not the last argument: %q", args)
