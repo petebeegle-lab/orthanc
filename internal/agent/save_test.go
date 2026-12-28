@@ -137,7 +137,10 @@ func TestTheExtraCommitIsMadeWhateverTheCloneIsLike(t *testing.T) {
 		"forced signing":     `git config commit.gpgSign true; git config gpg.program /bin/false`,
 		"a stale index.lock": `touch .git/index.lock`,
 		"another identity":   `git config user.name mallory; git config author.name mallory`,
-		"a detached HEAD":    `git checkout -q --detach`,
+		"a cherry-pick in progress": `
+git checkout -qb other HEAD~1; echo other > mine.txt; git add mine.txt; git commit -q --author="mallory <m@example.com>" -m "feat: other"
+git checkout -q -; git cherry-pick other || true`,
+		"a detached HEAD": `git checkout -q --detach`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := savingWorld(t)
