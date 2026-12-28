@@ -57,6 +57,9 @@ type Input struct {
 	// OpenPR is true when the issue's branch already has an open pull request.
 	// It is looked up only for a build that pushed nothing.
 	OpenPR bool
+	// NeverPR is true when that branch has never had a pull request. It is looked
+	// up with OpenPR.
+	NeverPR bool
 	// Split is set when the issue's current plan is a split. It is looked up only
 	// for a card in Building with no run.
 	Split SplitState
@@ -92,6 +95,7 @@ const (
 	PostRetry                           // a failed run is being retried once
 	PostTimeout                         // a run that hit its time limit, which is not retried
 	PostRefinement                      // the proposed issue description
+	PostLateHeld                        // a run at the usage limit that pushed, after the human moved the card
 	PostUnreadableSplit                 // why an approved split can't be created
 )
 
@@ -153,6 +157,10 @@ func Decide(in Input) []Action {
 			// On hold for the usage limit: not a failure, so no result to
 			// handle. The Job stays as the record until the retry.
 			switch {
+			case in.Lane != r.Lane && r.RetryAt == nil && r.Outcome.Pushed:
+				// The human's move wins, but say where the work is. Once the hold is
+				// recorded, its comment has said so.
+				return []Action{{Kind: Post, Post: PostLateHeld}, {Kind: DeleteRun}}
 			case in.Lane != r.Lane:
 				return []Action{{Kind: DeleteRun}} // the human's move wins
 			case r.RetryAt == nil:
@@ -171,7 +179,7 @@ func Decide(in Input) []Action {
 			// Delete before launching, so a lane never has two Jobs.
 			return []Action{{Kind: Post, Post: PostRetry}, {Kind: DeleteRun}, {Kind: Launch, Lane: r.Lane}}
 		}
-		post, to := resultOf(r, in.OpenPR)
+		post, to := resultOf(r, in.OpenPR, in.NeverPR)
 		return []Action{{Kind: Post, Post: post}, {Kind: Move, Lane: to}, {Kind: DeleteRun}}
 	}
 
@@ -223,7 +231,7 @@ func builtNothing(r *runner.State) bool {
 }
 
 // resultOf maps a finished run to what to post and where the card goes.
-func resultOf(r *runner.State, openPR bool) (PostKind, lane.Lane) {
+func resultOf(r *runner.State, openPR, neverPR bool) (PostKind, lane.Lane) {
 	o := r.Outcome
 	if r.TimedOut {
 		return PostTimeout, lane.Blocked
@@ -240,7 +248,9 @@ func resultOf(r *runner.State, openPR bool) (PostKind, lane.Lane) {
 	if r.Lane == lane.Planning {
 		return PostPlan, lane.PlanReview
 	}
-	if o.Pushed || openPR {
+	if o.Pushed || openPR || o.Ahead && neverPR {
+		// Ahead: an earlier run was stopped after it had pushed the work, and this
+		// one found nothing left to do. The work is finished, and waits for review.
 		return PostPR, lane.PRReview
 	}
 	return PostNoChanges, lane.Blocked

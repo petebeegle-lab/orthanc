@@ -290,7 +290,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 				cardOwed = true
 				continue
 			}
-			in.OpenPR = pr != nil && pr.State == "open"
+			in.OpenPR, in.NeverPR = pr != nil && pr.State == "open", pr == nil
 		}
 		// The move to Building approves the current plan, which may be a split.
 		if run == nil && !in.Closed && in.Lane == lane.Building && (in.Mover == Human || in.Mover == Self) {
@@ -541,7 +541,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		LabSHA: labLoaded.SHA, Lab: lab,
-		Base: base, Branch: branch, Push: l == lane.Building,
+		Base: base, Branch: branch, Push: l == lane.Building, SaveUnfinished: l == lane.Building,
 		Prompt: prompt.String(), Context: files,
 	})
 	if err != nil {
@@ -724,7 +724,20 @@ const (
 var planFooterAtEnd = regexp.MustCompile(regexp.QuoteMeta(planFooter) +
 	`[^\n]*(\n+(\[Logs\]\(\S*\)|Logs: Job [^\n]*))?$`)
 
+// post writes what kind says about run. An ending that can leave unfinished
+// commits is told on the branch's open pull request too.
 func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind PostKind) error {
+	if err := e.postResult(ctx, c, run, kind); err != nil {
+		return err
+	}
+	switch kind {
+	case PostTimeout, PostHeld, PostLate, PostLateHeld:
+		return e.postUnfinished(ctx, c, run)
+	}
+	return nil
+}
+
+func (e *Engine) postResult(ctx context.Context, c gh.Card, run *runner.State, kind PostKind) error {
 	repo, n := c.Issue.Repo, c.Issue.Number
 	if kind == PostUnreadableSplit { // no run is involved
 		return e.postUnreadable(ctx, c)
@@ -797,7 +810,12 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			strings.ToLower(string(run.Lane)), c.Lane, what, e.logsLink(run)))
 	case PostHeld:
 		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
-			"Hit the Claude usage limit. The run is on hold and will retry at %s.\n\n%s", e.retryAt(run.Outcome).UTC().Format(time.RFC3339), e.logsLink(run)))
+			"Hit the Claude usage limit. The run is on hold and will retry at %s.%s\n\n%s",
+			e.retryAt(run.Outcome).UTC().Format(time.RFC3339), prefixed("\n\n", savedWork(c, run)), e.logsLink(run)))
+	case PostLateHeld:
+		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+			"The %s run hit the Claude usage limit. The card has since moved to **%s**, so it stays where you put it and the run won't start again.\n\n%s\n\n%s",
+			strings.ToLower(string(run.Lane)), c.Lane, savedWork(c, run), e.logsLink(run)))
 	case PostCancelled:
 		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"Stopped the %s run: the card moved to **%s**.\n\n%s", strings.ToLower(string(run.Lane)), c.Lane, e.logsLink(run)))
@@ -815,28 +833,68 @@ func (e *Engine) failureReason(run *runner.State) string {
 
 func escapeMarkers(s string) string { return strings.ReplaceAll(s, "<!--", "&lt;!--") }
 
-// savedWork says, for a comment, what became of a timed-out Building run's
-// work. It is empty for any other run: only Building pushes. Like
+// postUnfinished says on the branch's open pull request, if there is one, that
+// the commits run pushed are unfinished. It never opens one.
+func (e *Engine) postUnfinished(ctx context.Context, c gh.Card, run *runner.State) error {
+	if run.Lane != lane.Building || !stoppedEarly(run) || run.Outcome == nil || !run.Outcome.Pushed {
+		return nil
+	}
+	pr, err := e.GitHub.FindPR(ctx, c.Issue.Repo, branchOf(c, run))
+	if err != nil || pr == nil || pr.State != "open" {
+		return err
+	}
+	why := "ran out of time"
+	if run.Outcome.UsageLimit {
+		why = "hit the Claude usage limit"
+	}
+	last := ""
+	if run.Outcome.Saved {
+		last = " The last one holds changes that were not committed when the run stopped, and may not build."
+	}
+	err = e.postOnce(ctx, c.Issue.Repo, pr.Number, "run", run.ID, fmt.Sprintf(
+		"The building run %s, so the commits it just pushed here are unfinished.%s\n\n%s", why, last, e.logsLink(run)))
+	if gh.IsRefused(err) {
+		// A locked pull request, for example. The issue has the comment that matters.
+		e.Log.WarnContext(ctx, "GitHub refused the comment about unfinished commits", "issue", c.Issue.Number, "pr", pr.Number, "err", err)
+		return nil
+	}
+	return err
+}
+
+// stoppedEarly reports whether run was stopped at its time limit or at the
+// Claude usage limit.
+func stoppedEarly(run *runner.State) bool {
+	return run.TimedOut || run.Outcome != nil && run.Outcome.UsageLimit
+}
+
+// savedWork says, for a comment, what became of the work of a Building run that
+// was stopped early. It is empty for any other run: only Building pushes. Like
 // failureReason, it can carry text the agent wrote, so that is escaped.
 func savedWork(c gh.Card, run *runner.State) string {
-	if !run.TimedOut || run.Lane != lane.Building {
+	if !stoppedEarly(run) || run.Lane != lane.Building {
 		return ""
 	}
 	o := run.Outcome
 	if o == nil {
 		return "It never reported back, so any commits it made may not have been pushed."
 	}
+	because := func(reason string) string { return ": " + strings.TrimSuffix(escapeMarkers(reason), ".") + "." }
 	var said string
 	switch {
 	case o.Error != "":
-		said = "Its commits were not pushed: " + strings.TrimSuffix(escapeMarkers(o.Error), ".") + "."
+		said = "Its commits were not pushed" + because(o.Error)
 	case o.Pushed:
 		branch := branchOf(c, run)
 		said = fmt.Sprintf("The branch [`%s`](https://github.com/%s/tree/%s) holds its unfinished work.", branch, c.Issue.Repo, branch)
 	default:
 		said = "It committed nothing new, so nothing was pushed."
 	}
-	if o.Uncommitted {
+	switch {
+	case o.Saved:
+		said += " The last commit there holds the changes it hadn't committed, which may not build."
+	case o.Uncommitted && o.SaveError != "":
+		said += " Uncommitted changes were dropped" + because(o.SaveError)
+	case o.Uncommitted:
 		said += " Uncommitted changes were dropped."
 	}
 	return said
@@ -923,7 +981,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		}
 		return e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
 	}
-	if !run.Outcome.Pushed {
+	if !run.Outcome.Pushed && (pr != nil || !run.Outcome.Ahead) {
 		// It was open when the lane was decided. The next poll decides again.
 		return fmt.Errorf("the pull request for %s is no longer open", branch)
 	}

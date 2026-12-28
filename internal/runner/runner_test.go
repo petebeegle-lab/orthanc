@@ -1131,3 +1131,32 @@ func TestAllAndGetReportThePushRepository(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTellsOnlyClaudeAndFinishToSaveUnfinishedWork(t *testing.T) {
+	r := run()
+	job, _, _ := runner.Build(r, opts())
+	for _, name := range []string{"prepare", "setup", "claude", "finish"} {
+		if envNames(container(t, job, name))["ORTHANC_SAVE_UNFINISHED"] {
+			t.Errorf("%s is told to save the work of a run that doesn't", name)
+		}
+	}
+	r.SaveUnfinished = true
+	job, _, _ = runner.Build(r, opts())
+	for name, want := range map[string]string{"prepare": "", "setup": "", "claude": "true", "finish": "true"} {
+		got := ""
+		for _, e := range container(t, job, name).Env {
+			if e.Name == "ORTHANC_SAVE_UNFINISHED" {
+				got = e.Value
+			}
+		}
+		if got != want {
+			t.Errorf("%s has ORTHANC_SAVE_UNFINISHED = %q, want %q", name, got, want)
+		}
+	}
+	// It commits, so it matters more than ever that it can't push.
+	for _, m := range container(t, job, "claude").VolumeMounts {
+		if m.MountPath == agentrun.TokenDir {
+			t.Error("claude can read the push token")
+		}
+	}
+}
