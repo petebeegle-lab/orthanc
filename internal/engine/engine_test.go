@@ -25,6 +25,8 @@ import (
 const (
 	repo = "petebeegle-lab/orthanc"
 	self = "orthanc-petebeegle-labs[bot]"
+	// namesake is a person whose login is the App's name.
+	namesake = "orthanc-petebeegle-labs"
 )
 
 // app is orthanc's App as GraphQL names it: without the "[bot]".
@@ -1090,7 +1092,7 @@ func TestARetryBeforeTheCardsLastMoveDoesNotCount(t *testing.T) {
 }
 
 func TestOnlyOrthancsOwnRetryMarkersCount(t *testing.T) {
-	for _, author := range []string{"petebeegle", "stranger"} {
+	for _, author := range []string{"petebeegle", "stranger", namesake, self} {
 		t.Run(author, func(t *testing.T) {
 			w := newWorld(t)
 			w.at(lane.Building, "petebeegle")
@@ -1100,8 +1102,8 @@ func TestOnlyOrthancsOwnRetryMarkersCount(t *testing.T) {
 
 			w.poll()
 
-			if w.card.Lane == string(lane.Blocked) || len(w.runs.launched) != 2 {
-				t.Errorf("a retry marker by %s blocked the card", author)
+			if blocked := w.card.Lane == string(lane.Blocked); blocked != (author == self) || !blocked && len(w.runs.launched) != 2 {
+				t.Errorf("after a retry marker by %s, the card is in %q with %d runs launched", author, w.card.Lane, len(w.runs.launched))
 			}
 		})
 	}

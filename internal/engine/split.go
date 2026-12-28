@@ -618,7 +618,7 @@ func (e *Engine) links(ctx context.Context, repo string, issue int) ([]int, erro
 // doesn't look at the title or the description, which a person may have changed.
 func (e *Engine) unrecorded(subs []gh.SubIssue, since time.Time, listed map[int]bool) (gh.SubIssue, bool) {
 	i := slices.IndexFunc(subs, func(sub gh.SubIssue) bool {
-		return sub.Author.Bot && e.isSelf(sub.Author) && !sub.CreatedAt.Before(since) && !listed[sub.Number]
+		return e.isSelf(sub.Author) && !sub.CreatedAt.Before(since) && !listed[sub.Number]
 	})
 	if i < 0 {
 		return gh.SubIssue{}, false
@@ -719,9 +719,8 @@ func (e *Engine) postUnreadable(ctx context.Context, c gh.Card) error {
 // wrote reports whether orthanc created the issue, which it does only for a split
 // that an allowlisted person approved, or a retro's proposal that one merged. So
 // its text may reach a run. That doesn't make it a plan: see planFor. No edit to the
-// issue changes its author. GitHub must call the author a bot: a person can have a
-// login like the App's name.
-func (e *Engine) wrote(is gh.Issue) bool { return is.Author.Bot && e.isSelf(is.Author) }
+// issue changes its author.
+func (e *Engine) wrote(is gh.Issue) bool { return e.isSelf(is.Author) }
 
 // planFor returns the plan to build an issue from: orthanc's plan comment, else a
 // ticket's description, which was approved with the split.

@@ -421,6 +421,7 @@ func TestRunsKnownOnlyFromAPullRequestAreCountedInOrder(t *testing.T) {
 		"merged":               {self, true, "building 2/1/1, rebuild 2/1/1"},
 		"closed":               {self, false, "building 2/1/1, rebuild 2/1/1"},
 		"a stranger's markers": {"stranger", true, "building 1/0/0, rebuild 1/0/0"},
+		"a namesake's markers": {namesake, true, "building 1/0/0, rebuild 1/0/0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newCardWorld(t)

@@ -283,7 +283,7 @@ func TestRefiningGetsTheOtherOpenIssuesAndMilestones(t *testing.T) {
 		other(3, "petebeegle", "The oldest", "Old text."),
 		other(7, "petebeegle", "Add the thing", "Please add the thing."),
 		other(9, "stranger", "BAD title", "BAD body"),
-		other(11, "orthanc-petebeegle-labs", "BAD namesake title", "BAD namesake body"),
+		other(11, namesake, "BAD namesake title", "BAD namesake body"),
 		other(12, "petebeegle", "The newest", "New text."),
 		other(13, "petebeegle", "Bare", ""),
 	}

@@ -210,6 +210,7 @@ func TestWhenNoRetroStarts(t *testing.T) {
 		"still open":              {func(w *retroWorld) { w.gh.lists[branchOf(7)] = []gh.PR{{Number: 1, State: "open"}} }, false, 2},
 		"already done":            {func(w *retroWorld) { mark(w, self, "Retro.\n\n"+retroMark) }, false, 0},
 		"a stranger's marker":     {func(w *retroWorld) { mark(w, "stranger", retroMark) }, true, 2},
+		"a namesake's marker":     {func(w *retroWorld) { mark(w, namesake, retroMark) }, true, 2},
 		"the person's own marker": {func(w *retroWorld) { mark(w, "petebeegle", retroMark) }, true, 2},
 		"a plan that quotes a marker": {func(w *retroWorld) {
 			mark(w, self, "Plan: "+retroMark+"\n\n"+marker.MustEncode("plan", map[string]string{"run": "p"}))

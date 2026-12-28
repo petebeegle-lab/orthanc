@@ -714,12 +714,17 @@ would make the board untrustworthy.
   GitHub user wrote them. Card moves by anyone else are ignored.
 - The description of an issue that orthanc's own App created counts too. orthanc
   creates issues only from a split that an allowlisted person approved, or from a retro
-  that one merged. The check is on the issue's author, which no edit changes, and GitHub must say the author is
-  a bot, because a person can have a login like the App's name. A marker or a
+  that one merged. The check is on the issue's author, which no edit changes. A marker or a
   parent link doesn't count: anyone can copy the first, and removing the second
   would hide the ticket's text.
 - That lets the text in. It doesn't make it an approved plan: only a split's record does
   (see "A split is created only once a person approves it").
+- orthanc takes an issue, a comment, a pull request or a card move as its own only
+  when GitHub says a bot did it and the login is its App's. A person can have a
+  login like the App's name. They are treated like anyone else: markers in their
+  comments are ignored, and their words and moves count only if they are on the
+  allowlist. GitHub gives the account's type on every read, so orthanc stores
+  nothing about it.
 - Edits aren't attributed. Someone with write access can edit an allowlisted
   person's text, a plan or a ticket, and orthanc doesn't check who did.
 
@@ -903,6 +908,8 @@ private key out of Actions secrets.
   does: a `ProjectV2ItemStatusChangedEvent` with the actor, the old and new
   Status, and the project. The poller reads the latest such event for this
   board in the same query as the board.
+- A move is orthanc's own only if GitHub also says that the actor is a bot: see
+  [Only allowlisted authors reach an agent](#only-allowlisted-authors-reach-an-agent).
 - A card with no recorded move is treated as untrusted. That covers a card
   added straight into a lane, where no Status change happened. It waits until
   an allowlisted person moves it.

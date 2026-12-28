@@ -45,10 +45,11 @@ func MoverOf(m *gh.Move, self string, allowed func(login string) bool) Mover {
 	}
 }
 
-// isOrthanc reports whether a is orthanc's own App, whose login is self. GraphQL
+// isOrthanc reports whether a is orthanc's own App, whose login is self. GitHub
+// must call it a bot: a person can have a login like the App's name. GraphQL
 // names bots without the "[bot]" suffix that REST uses, so both forms count.
 func isOrthanc(a gh.Account, self string) bool {
-	return strings.EqualFold(strings.TrimSuffix(a.Login, "[bot]"), strings.TrimSuffix(self, "[bot]"))
+	return a.Bot && strings.EqualFold(strings.TrimSuffix(a.Login, "[bot]"), strings.TrimSuffix(self, "[bot]"))
 }
 
 // Input is everything Decide looks at for one card.

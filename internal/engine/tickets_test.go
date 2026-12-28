@@ -127,7 +127,7 @@ func TestARecordThatOrthancDidNotPostAddsNoTickets(t *testing.T) {
 	record := w.lastComment().Body
 	wantAll(t, record, "<!-- orthanc:split ")
 
-	for _, author := range []string{"stranger", "petebeegle"} {
+	for _, author := range []string{"stranger", "petebeegle", namesake} {
 		copied := newWorld(t)
 		copied.gh.tickets = w.gh.tickets
 		copied.gh.human(7, author, record)
