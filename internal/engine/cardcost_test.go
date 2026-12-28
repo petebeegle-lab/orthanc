@@ -125,7 +125,10 @@ func TestARunIsRecordedOnItsStartComment(t *testing.T) {
 	if e := rs[0].Ended; e.Outcome != "summary" || e.Seconds != 720 || !e.Pushed || e.Usage == nil || *e.Usage != *spent(0.55, 400) {
 		t.Errorf("ended = %+v, usage %+v", e, e.Usage)
 	}
-	visible := func(body string) string { return body[:strings.Index(body, "<!--")] }
+	visible := func(body string) string {
+		text, _, _ := strings.Cut(body, "<!--")
+		return text
+	}
 	if now := w.gh.launchNotes(7)[0].Body; visible(now) != visible(started) {
 		t.Errorf("the visible text changed from\n%s\nto\n%s", started, now)
 	}
