@@ -226,12 +226,13 @@ type Outcome struct {
 	// Result then, but what was committed is pushed, unless Error says why not.
 	TimedOut bool `json:"timedOut,omitempty"`
 	// Uncommitted means a stopped run left changes it had not committed, and
-	// they are lost. SaveError says why, if they were in a commit that couldn't be
-	// pushed; the run's own commits may have been pushed without it.
+	// they are lost: all of them, or with Saved only some. SaveError says why, if
+	// they were in a commit that couldn't be pushed; the run's own commits may have
+	// been pushed without it.
 	Uncommitted bool   `json:"uncommitted,omitempty"`
 	SaveError   string `json:"saveError,omitempty"`
 	// Saved means the changes a stopped run had not committed were pushed, in a
-	// commit of their own at Head.
+	// commit of their own at Head. With Uncommitted, only some of them were.
 	Saved bool `json:"saved,omitempty"`
 	// Ahead means a run with a result added nothing, but its branch already has
 	// commits on the remote that the base doesn't.
@@ -296,6 +297,7 @@ type ClaudeStatus struct {
 	// TimedOut means the claude step stopped Claude at EnvStopAt.
 	TimedOut bool `json:"timedOut,omitempty"`
 	// Uncommitted means a stopped run's clone held changes that are in no commit.
+	// With Saved, the others are in that one.
 	Uncommitted bool `json:"uncommitted,omitempty"`
 	// Saved is the commit the claude step made of such changes, if it made one.
 	Saved string `json:"saved,omitempty"`

@@ -222,10 +222,22 @@ account.
     doesn't matter. Hooks, signing and background maintenance are off. A merge that
     was under way is concluded with both parents, conflict markers included.
     Ignored files stay out, even one that was staged with `git add -f`.
-    A git repository nested in the clone goes in as a pointer to its commit, so its
-    files are not saved.
-  - If the commit can't be made, the changes are lost and the reason goes to the
-    step's log. The run's own commits are still pushed.
+  - A path that git can't add, such as an unreadable file or a nested git
+    repository without commits, is left out and the rest is committed
+    (`git add --ignore-errors`, which then exits 1). A nested repository with
+    commits goes in as a pointer to its commit, so its files are not saved.
+  - Git's exit code can't say whether everything was saved: it is 0 for a nested
+    repository with commits, and for a directory that git can't open. So the claude
+    step reads `git status` after the add. If anything was left out, the outcome
+    has both `saved` and `uncommitted`, and the comment says that some of the
+    changes were saved. A submodule moved to another commit counts as left out
+    too, because orthanc can't tell whether that commit exists anywhere else.
+  - The comment and the commit don't name what was left out: the agent chose those
+    names, and one could hold a secret. They go to the step's log.
+  - If nothing could be added, or the commit can't be made, the changes are lost
+    and the reason goes to the step's log. The run's own commits are still pushed.
+    Any exit code of `git add` but 0 and 1 counts as that, such as 128 for a
+    required filter that fails: git then leaves no index to commit from.
   - If the push is refused with that commit on top, the push step tries once more
     from its first parent, with every check again. A stray file that holds a
     credential, or an edit under `.github/workflows`, must not cost the commits the
@@ -333,10 +345,10 @@ comment on each waiting card, which would add GitHub writes on every poll.
 - A Building run that times out leaves its work on the card's branch, but
   opens no pull request. The comment says whether the branch holds unfinished
   work, with a link, or why it doesn't, and whether uncommitted changes were
-  saved, or why they were dropped. If the branch has an open pull request and
-  commits were pushed, a comment there says that they are unfinished. When GitHub
-  refuses that second comment, on a locked pull request for example, orthanc logs
-  it and goes on.
+  saved, saved in part, or dropped, and why if their commit was refused. If the
+  branch has an open pull request and commits were pushed, a comment there says
+  that they are unfinished. When GitHub refuses that second comment, on a locked
+  pull request for example, orthanc logs it and goes on.
 - A run that fails after the card has moved is reported as a comment and
   isn't retried, since the human's move wins.
 - Timeouts are set per lane. The default is 45 minutes and the cap is 50,

@@ -48,16 +48,18 @@ func TestAHeldBuildSaysWhatWasSaved(t *testing.T) {
 	const (
 		link    = "https://github.com/petebeegle-lab/orthanc/tree/" + branch7
 		saved   = "last commit there holds the changes it hadn't committed"
+		some    = "last commit there holds some of the changes it hadn't committed, and may not build. The rest could not be saved."
 		dropped = "Uncommitted changes were dropped"
 		refused = "commits were not pushed"
 		nothing = "committed nothing new, so nothing was pushed"
 	)
-	all := []string{link, saved, dropped, refused, nothing}
+	all := []string{link, saved, some, dropped, refused, nothing}
 	for name, tc := range map[string]struct {
 		o    agentrun.Outcome
 		want []string
 	}{
 		"all of it":                {agentrun.Outcome{Pushed: true, Saved: true}, []string{link, saved}},
+		"some of it":               {agentrun.Outcome{Pushed: true, Saved: true, Uncommitted: true}, []string{link, some}},
 		"the commits alone":        {agentrun.Outcome{Pushed: true, Uncommitted: true, SaveError: "too big"}, []string{link, dropped + ": too big."}},
 		"nothing, the push failed": {agentrun.Outcome{Error: "a secret", Uncommitted: true}, []string{refused + ": a secret.", dropped}},
 		"nothing to save":          {agentrun.Outcome{}, []string{nothing}},
@@ -102,7 +104,10 @@ func TestAHeldPlanningRunSaysNothingOfCommits(t *testing.T) {
 }
 
 func TestAnOpenPRIsToldOfUnfinishedCommits(t *testing.T) {
-	const saved = "The last one holds changes that were not committed"
+	const (
+		saved = "The last one holds changes that were not committed"
+		some  = "The last one holds some of the changes that were not committed when the run stopped, and may not build."
+	)
 	ends := map[string]struct {
 		end  func(*fakeRuns, string, agentrun.Outcome)
 		want string
@@ -136,6 +141,17 @@ func TestAnOpenPRIsToldOfUnfinishedCommits(t *testing.T) {
 				}
 			})
 		}
+		t.Run(name+", some changes saved", func(t *testing.T) {
+			w := newWorld(t)
+			w.gh.prs[branch7] = &gh.PR{Number: 41, State: "open"}
+			w.at(lane.Building, "petebeegle")
+			w.poll()
+			tc.end(w.runs, "run1", agentrun.Outcome{Pushed: true, Saved: true, Uncommitted: true})
+			w.poll()
+			if body := w.gh.bodies(41); !strings.Contains(body, some) || strings.Contains(body, saved) {
+				t.Errorf("comment on the pull request:\n%s", body)
+			}
+		})
 		t.Run(name+", nothing pushed", func(t *testing.T) {
 			w := newWorld(t)
 			w.gh.prs[branch7] = &gh.PR{Number: 41, State: "open"}

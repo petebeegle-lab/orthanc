@@ -141,6 +141,9 @@ func gitEnv(token string) []string {
 type gitRunner struct {
 	env []string
 	log io.Writer
+	// warnings gets what a command that succeeded wrote to stderr; nil drops it.
+	// A command that failed has it in its error.
+	warnings io.Writer
 }
 
 // run executes git in dir with hooks disabled and returns trimmed stdout.
@@ -165,6 +168,9 @@ func (g gitRunner) stream(ctx context.Context, dir string, stdin io.Reader, stdo
 	cmd.WaitDelay = 2 * time.Second
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("git %s: %w: %s", subcommand(args), err, strings.TrimSpace(stderr.String()))
+	}
+	if g.warnings != nil {
+		_, _ = g.warnings.Write(stderr.Bytes())
 	}
 	return nil
 }

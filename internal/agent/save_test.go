@@ -3,6 +3,7 @@ package agent_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -198,7 +199,7 @@ func TestAFailedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
 		setup   string
 		timeout time.Duration
 	}{
-		"git refuses":  {"mkdir nested; git -C nested init -q; echo x > nested/x", 0},
+		"git refuses":  {"git config filter.broken.clean false; git config filter.broken.required true; echo '*.txt filter=broken' > .git/info/attributes", 0},
 		"git is stuck": {"git config filter.slow.clean 'sleep 30'; echo '*.txt filter=slow' > .git/info/attributes", time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -221,12 +222,133 @@ func TestAFailedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
 	}
 }
 
+// unreadable makes path in the clone readable again when the test ends, so that
+// cleanup can remove it. An empty path is ignored. It skips the test for root, who can read everything.
+func unreadable(t *testing.T, w *world, path string) {
+	t.Helper()
+	if path == "" {
+		return
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root can read every file")
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(w.cfg.RepoDir, path), 0o755) })
+}
+
+const (
+	nestedEmpty  = "mkdir nested; git -C nested init -q; echo inner > nested/inner.txt"
+	nestedCommit = nestedEmpty + "; git -C nested add .; git -C nested -c user.name=a -c user.email=a@example.com commit -qm inner"
+)
+
+func TestAPathGitCannotAddDoesNotCostTheOthers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change   string
+		locked   string // the path that change makes unreadable
+		inCommit string // besides new.txt
+	}{
+		"an unreadable file":                                {change: "echo x > locked; chmod 000 locked", locked: "locked"},
+		"an unreadable directory":                           {change: "mkdir locked; echo x > locked/x; chmod 000 locked", locked: "locked"},
+		"a committed directory that can't be entered":       {change: "mkdir locked; echo x > locked/x; git add locked; git commit -q --amend --no-edit; echo y > locked/x; chmod 444 locked", locked: "locked"},
+		"a nested repository without commits":               {change: nestedEmpty},
+		"a nested repository with commits":                  {change: nestedCommit, inCommit: "A\tnested\n"},
+		"a nested repository committed before, then edited": {change: nestedCommit + "; git add nested; git commit -q --amend --no-edit; echo more > nested/inner.txt"},
+		"a nested repository committed before, then moved on": {inCommit: "M\tnested\n",
+			change: nestedCommit + "; git add nested; git commit -q --amend --no-edit; git -C nested -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m more"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := savingWorld(t)
+			unreadable(t, w, tc.locked)
+			stopped(t, w, "usage", agentWork+"\n"+tc.change+"\necho new > new.txt")
+
+			out := finishOutcome(t, w, false)
+
+			if !out.Pushed || !out.Saved || !out.Uncommitted || out.SaveError != "" || out.Error != "" {
+				t.Errorf("outcome = %+v, want some of the changes saved and the rest lost", out)
+			}
+			if got := w.subjects(t); got != saveSubject+"\nfeat: mine" || w.tip(t) != out.Head {
+				t.Errorf("commits = %q at %q, outcome's head %q", got, w.tip(t), out.Head)
+			}
+			if got := git(t, w.remote, "show", "--name-status", "--format=", w.cfg.Branch); got != tc.inCommit+"A\tnew.txt" {
+				t.Errorf("the extra commit changes:\n%s", got)
+			}
+			if got := git(t, w.remote, "log", "-1", "--format=%b", w.cfg.Branch); !strings.Contains(got, "Some changes could not be saved") {
+				t.Errorf("body = %q, want it to say that some changes are missing", got)
+			}
+		})
+	}
+}
+
+func TestARemovedNestedRepositoryIsSavedInFull(t *testing.T) {
+	w := savingWorld(t)
+	stopped(t, w, "usage", nestedCommit+"; git add nested; git commit -qm 'feat: nested'; rm -rf nested")
+	if out := finishOutcome(t, w, false); !out.Saved || out.Uncommitted {
+		t.Errorf("outcome = %+v, want everything saved", out)
+	}
+	if got := git(t, w.remote, "log", "-1", "--format=%b", w.cfg.Branch); strings.Contains(got, "could not be saved") {
+		t.Errorf("body = %q", got)
+	}
+}
+
+func TestNoExtraCommitWhenNothingCouldBeAdded(t *testing.T) {
+	for name, tc := range map[string]struct{ change, locked string }{
+		"an unreadable file":                  {"echo x > locked; chmod 000 locked", "locked"},
+		"a nested repository without commits": {nestedEmpty, ""},
+		"an ignored file, staged by force":    {"echo '*.log' > .git/info/exclude; echo x > a.log; git add -f a.log", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := savingWorld(t)
+			unreadable(t, w, tc.locked)
+			st := stopped(t, w, "usage", agentWork+"\n"+tc.change)
+			out := finishOutcome(t, w, false)
+			if st.Saved != "" || !out.Pushed || out.Saved || !out.Uncommitted {
+				t.Errorf("status %+v, outcome %+v: want the changes reported as lost", st, out)
+			}
+			if got := w.subjects(t); got != "feat: mine" {
+				t.Errorf("commits = %q", got)
+			}
+		})
+	}
+}
+
+// A file name is text the agent chose. It may reach the step's log, but
+// nothing that is published.
+func TestTheNameOfALeftOutPathIsOnlyLogged(t *testing.T) {
+	w := savingWorld(t)
+	name := saveSecret + "\nsecond line"
+	unreadable(t, w, name)
+	claudeScript(t, "set -e\necho x > '"+name+"'; chmod 000 '"+name+"'; echo new > new.txt\n"+
+		`echo '{"type":"result","is_error":true,"result":"usage limit reached"}'; exit 1`)
+	prompt := filepath.Join(t.TempDir(), "prompt.md")
+	writeFile(t, prompt, "work")
+	w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
+	var log strings.Builder
+	if err := agent.RunClaude(t.Context(), w.cfg, prompt, "opus", "", io.Discard, &log); err != nil {
+		t.Fatal(err)
+	}
+
+	out := finishOutcome(t, w, false)
+
+	if !out.Saved || !out.Uncommitted {
+		t.Errorf("outcome = %+v, want some of the changes saved", out)
+	}
+	if strings.Contains(out.Line(), saveSecret) {
+		t.Error("the outcome repeats the file name")
+	}
+	if got := git(t, w.remote, "log", "-1", "--format=%B", w.cfg.Branch); strings.Contains(got, saveSecret) {
+		t.Error("the commit message repeats the file name")
+	}
+	if !strings.Contains(log.String(), fmt.Sprintf("%q", name)) {
+		t.Errorf("the log doesn't name the path:\n%s", log.String())
+	}
+}
+
 func TestARefusedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		work, change, want, commits string
 	}{
 		"it holds a credential":                      {agentWork, "echo " + saveSecret + " > dump.txt", "contain a secret", "feat: mine"},
 		"it holds a credential, and is alone":        {"", "echo " + saveSecret + " > dump.txt", "contain a secret", ""},
+		"it holds a credential, and is partial":      {agentWork, nestedEmpty + "; echo " + saveSecret + " > dump.txt", "contain a secret", "feat: mine"},
 		"the remote refuses it":                      {agentWork, "echo x > forbidden.txt", "forbidden.txt is not allowed", "feat: mine"},
 		"the remote refuses it, and it ends a merge": {agentWork, "git checkout -qb other HEAD~1; echo o > o.txt; git add o.txt; git commit -qm 'feat: other'; git checkout -q -; git rev-parse other > .git/MERGE_HEAD; echo x > forbidden.txt", "forbidden.txt is not allowed", "feat: mine"},
 	} {
