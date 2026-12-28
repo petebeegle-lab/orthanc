@@ -43,13 +43,13 @@ func (w *world) planNote() *gh.Comment {
 }
 
 // edits changes the plan comment as a person would.
-func (w *world) edits(old, new string) {
+func (w *world) edits(old, replacement string) {
 	w.t.Helper()
 	c := w.planNote()
 	if !strings.Contains(c.Body, old) {
 		w.t.Fatalf("the plan comment lacks %q:\n%s", old, c.Body)
 	}
-	c.Body = strings.Replace(c.Body, old, new, 1)
+	c.Body = strings.Replace(c.Body, old, replacement, 1)
 }
 
 // fails ends the current run in a failure, and returns the retry.

@@ -67,7 +67,7 @@ func TestTiersAreMergedWithTheDefaults(t *testing.T) {
 		`{"tiny": {"model": "opus"}}`:   "tiers.tiny",
 		`{"small": {"effort": "huge"}}`: "tiers.small.effort",
 		`{"small": {"model": "a b"}}`:   "tiers.small.model",
-		`{"small": {"modle": "opus"}}`:  "modle",
+		`{"small": {"name": "opus"}}`:   "name",
 	} {
 		if _, err := with(in); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: err = %v, want it to name %s", in, err, want)

@@ -8,7 +8,10 @@ import (
 )
 
 func TestParseTakesOnlyTheFourNames(t *testing.T) {
-	for in, want := range map[string]tier.Tier{"hard": "hard", "Normal": "normal", " SMALL ": "small", "mechanical": "mechanical"} {
+	if got, ok := tier.Parse(" SMALL "); !ok || got != "small" {
+		t.Errorf("Parse with spaces = %q, %v", got, ok)
+	}
+	for in, want := range map[string]tier.Tier{"hard": "hard", "Normal": "normal", "SMALL": "small", "mechanical": "mechanical"} {
 		if got, ok := tier.Parse(in); !ok || got != want {
 			t.Errorf("Parse(%q) = %q, %v, want %q", in, got, ok, want)
 		}

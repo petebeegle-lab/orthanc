@@ -26,8 +26,8 @@ Unknown fields are errors, so a typo is caught rather than ignored.
 | Field | Meaning | Default |
 |---|---|---|
 | `lanes.refining`, `lanes.planning`, `lanes.building` | Settings for that agent lane. Other lane names are errors: lanes belong to the board, not the repo. | none |
-| `model` | Passed to `claude --model`. An alias (`opus`, `sonnet`) or a full model ID. Letters, digits and `. _ [ ] -` only, starting with a letter or digit. A typo is not caught here; the run fails. | Every lane: `claude-opus-5-6` |
-| `effort` | Passed to `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. Anything else makes the file invalid. | Every lane: `medium` |
+| `model` | Passed to `claude --model`. An alias (`opus`, `sonnet`) or a full model ID. Letters, digits and `. _ [ ] -` only, starting with a letter or digit. A typo is not caught here; the run fails. | `refining` and `planning`: `claude-opus-5-6`. `building`: its [tier's](lanes.md#the-build-tier). |
+| `effort` | Passed to `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. Anything else makes the file invalid. | `refining` and `planning`: `medium`. `building`: its tier's. |
 | `timeout` | The run's time limit, a Go duration such as `30m`. Must be positive. Values above 50 minutes are clamped to 50 minutes, below the one-hour life of the push token. Claude is stopped 3 minutes before the limit, or halfway through a limit under 6 minutes, so that a `Building` run can still push its work, including what it had not committed. | 45 minutes |
 | `prompt` | A file in the repo, relative to its root, with no `..`. At most 256 KiB, as is `orthanc.yaml` itself. | none |
 | `agentImage` | An image for the `setup` and `claude` steps, pinned by digest (`name@sha256:<64 hex digits>`). It must be built `FROM` orthanc's agent image; orthanc can't check that. That base has Go, `gcc` and `libc6-dev`, Node and npm, `python3`, `git`, `make`, `curl`, `jq`, `helm`, `golangci-lint` and `ko`. | orthanc's agent image |
@@ -42,7 +42,12 @@ Unknown fields are errors, so a typo is caught rather than ignored.
   change merged later affects only runs launched after it. The commit they came
   from is on the Job as the annotation `orthanc.dev/config-sha`: the head
   commit when the repo has no file.
-- **Model and effort.** The repo file's, else the built-in default. orthanc reads
+- **Model and effort.** The repo file's, else the built-in default. For `building`,
+  the default is what the build's [tier](lanes.md#the-build-tier) runs on. So a `model`
+  or `effort` for `building` in this file wins over the tier, for every tier and for
+  retries. Each is decided by itself: with only `model` set, the effort is still the
+  tier's. To let plans choose the model, set neither. This file can't define tiers:
+  they are a [setting of the controller](configuration.md#tiers). orthanc reads
   no labels (see `docs/decisions.md`, "The Status field is the only lane
   state"), so there is no label override.
 - **Prompt.** The repo's prompt is appended to orthanc's own, under the

@@ -171,7 +171,7 @@ func TestTheChartPassesTheTiersThroughAndRefusesBadOnes(t *testing.T) {
 	if got["small"] != (tier.Setting{Model: "claude-opus-5-6", Effort: "low"}) || got["normal"] != tier.Defaults()["normal"] {
 		t.Errorf("tiers = %+v", got)
 	}
-	for _, bad := range []string{"tiers.tiny.model=opus", "tiers.small.effort=huge", "tiers.small.model=a b", "tiers.small.modle=opus"} {
+	for _, bad := range []string{"tiers.tiny.model=opus", "tiers.small.effort=huge", "tiers.small.model=a b", "tiers.small.name=opus"} {
 		if _, err := render(t, "templates/configmap.yaml", "--set", bad); err == nil {
 			t.Errorf("the chart accepted %s", bad)
 		}

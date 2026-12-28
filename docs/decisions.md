@@ -324,7 +324,8 @@ comment on each waiting card, which would add GitHub writes on every poll.
   branch's pull request was closed or merged, the card still goes to **Blocked**.
 - The first failure in a lane, unless it is a timeout, is retried at once:
   orthanc comments the reason and a link to the logs, deletes the failed Job,
-  and launches a new run in the same lane on the same branch. The second
+  and launches a new run in the same lane on the same branch. A build's retry
+  runs one tier up (see "The plan picks the build's tier"). The second
   failure posts the error and the logs link, and moves the card to **Blocked**.
 - The count lives in a `retry` marker in that comment. It names the lane and
   the failed run. A failure is the second when orthanc's own comment carries a
@@ -355,7 +356,7 @@ comment on each waiting card, which would add GitHub writes on every poll.
   under the life of the push token; a larger setting is clamped.
 
 **Why.** Most failures are transient: a pod evicted, an API blip. One retry
-absorbs those without a human. A second failure in a row is more likely to
+absorbs those without a human. A build may also fail because its tier was too low. A second failure in a row is more likely to
 need a person, and retrying again would burn subscription quota on a run that
 keeps failing. Keeping the count in a comment keeps GitHub the only state.
 
@@ -393,11 +394,11 @@ timeouts, and a retry counter held in the controller's memory.
   deletes the Job and launches again, through the queue. If the card moved
   meanwhile, it just deletes the Job. If the card moved before the hold was
   recorded and work was pushed, it first comments where that work is.
-- Default model: Opus 5.6 at medium effort, for every agent lane. The repo's
-  `.github/orthanc.yaml` overrides the model and the effort, per lane. Effort is
-  passed as `claude --effort`. One model keeps the lanes
-  alike; medium effort bounds the cost of the subscription. orthanc reads no
-  labels, so the order is the repo file, then these defaults.
+- Refining, Planning and the retro run on Opus 5.6 at medium effort, which bounds
+  the cost of the subscription. A build's model and effort come from its tier (see
+  "The plan picks the build's tier"). The repo's `.github/orthanc.yaml` overrides
+  the model and the effort, per lane. Effort is passed as `claude --effort`. orthanc
+  reads no labels, so the order is the repo file, then the tier or these defaults.
 - Every run, the retro included, is shown up to 80,000 characters of a command's
   output. orthanc passes `bashOutputMaxChars` with `claude --settings`, which wins
   over the repo's own `.claude/settings.json`, so runs behave the same everywhere.
@@ -421,6 +422,48 @@ would serve only a need nobody has yet.
 
 **Rules out.** A custom agent loop on the raw API. Switching to an API key
 needs only a different secret.
+
+## The plan picks the build's tier
+
+- A build runs at a tier: `hard`, `normal`, `small` or `mechanical`. The plan names
+  one, with a reason in a line, and the person who approves the plan approves the
+  tier too. The names and their order are fixed in code, because a retry needs an
+  order and the planning prompt describes each one.
+- The plan never names a model. The controller's `tiers` setting maps each tier to a
+  model and an effort, over built-in defaults, one field at a time. An unknown tier
+  there stops the controller at start. A repo's `.github/orthanc.yaml` can't define
+  tiers, but a model or effort it sets for Building goes before the tier's, each by
+  itself.
+- orthanc writes the tier as the first line of the plan comment, below the header,
+  and reads the line back when the build launches. So a person changes the tier by
+  editing a word, with no new planning run. The plan's marker records that orthanc
+  wrote such a line, and only the first text below the header can be it: a plan can
+  say "Build tier:" itself. The line is left out of `plan.md`. A new Planning run is
+  told the current tier, so that a person's edit isn't lost.
+- Whatever can't be read is `normal`: no plan, a plan from before tiers, a ticket of a
+  split, no tier named, a name that isn't one, or a line that an edit broke or
+  removed. The plan comment or the build's start comment says so when something was
+  wrong. A bad name never fails a run.
+- The name and the reason are the agent's text. They are cut to one line and a
+  length, and escaped so that they can't hold a marker.
+- The retry of a failed build runs one tier up, and `hard` stays `hard`. Nothing is
+  carried over from the failed Job, which is deleted before the next one starts. At
+  each launch the tier is the plan's, plus a step if orthanc's own `retry` marker for
+  Building is newer than the card's last move. So a crash in between loses nothing, a
+  relaunch after a usage-limit hold keeps its tier, and a new move starts again from
+  the plan's.
+- The Job carries both tiers, as `orthanc.dev/tier` (what it runs at) and
+  `orthanc.dev/plan-tier` (what the plan chose).
+
+**Why.** Some builds are small and fully specified, and some are hard. The planner has
+read the issue and the code by then, so it can tell. The mapping is out of an agent's
+reach, because an agent's pull request can change the repo's file. The retry moves up
+because a build that failed may have had too little model. That also makes the retry of
+a lost pod dearer, which is the price of a simple rule.
+
+**Rules out.** A separate run that classifies cards: it would judge before anyone had
+read the code, and add a Job to every card. Also a model named by a plan, a label for the
+tier, and a tier for each ticket of a split, for now.
 
 ## Every run starts a fresh session
 
@@ -451,7 +494,7 @@ needs only a different secret.
   The file is at most 256 KiB, or less if the rest leaves less room. A
   description that doesn't fit is left out whole, and the index says so.
 - The plan comes back whole, whatever it contains. orthanc removes only its own
-  header, its own marker (the comment's last plan marker) and its footer, and
+  header, its tier line, its own marker (the comment's last plan marker) and its footer, and
   the footer only where it ends the comment. A `---` line or a quoted footer
   inside the plan stays. A footer that orthanc doesn't recognise, or one with a
   note added below it, stays too, and so does the note.
@@ -746,7 +789,8 @@ copying or restating them.
 ## Config and prompts come from the default branch
 
 - Each target repo can carry `.github/orthanc.yaml`, which sets the agent
-  lanes' models, efforts, timeouts and prompt files, and an `agentImage`. It does not
+  lanes' models, efforts, timeouts and prompt files, and an `agentImage`. It can't
+  define build tiers, which are the controller's setting. It does not
   list lanes: they are built in, and later come from the board (#15). orthanc
   reads it, and the prompts, only from the default branch, at the head commit,
   with conditional requests. Built-in defaults apply when the file or a prompt
@@ -1084,7 +1128,8 @@ downgrades Docusaurus.
 
 - The controller serves Prometheus metrics on `--metrics-addr` (default
   `:9090`): runs by lane and outcome, run duration, queue time, and the tokens
-  and cost Claude reported.
+  and cost Claude reported. All but the queue time have the tier that a build ran
+  at. It is empty for other lanes, which Prometheus treats as no label.
 - A run is counted once, right after its Job is deleted. A Job is deleted only
   after its result is handled, and `Launcher.All` skips Jobs already being
   deleted, so a post or move that is retried on a later poll can't count the
@@ -1121,11 +1166,11 @@ downgrades Docusaurus.
   `rate` and `increase` allow for that. They are telemetry, not state, so
   "GitHub is the only state" still holds: nothing reads them back.
 
-- Cards have counters of their own, by result and building model, with no issue
+- Cards have counters of their own, by result, building model and tier, with no issue
   number. They are counted when the card's report is posted, not at a delete. A crash
   between the two loses the card from the counters, but never counts it twice.
-- Each poll makes the card series exist at zero for each repo's Building model and
-  for `mixed`. `increase` misses a series whose first sample is already 1, and
+- Each poll makes the card series exist at zero for every tier, on the model each repo
+  builds it with, and for `mixed`. `increase` misses a series whose first sample is already 1, and
   with a few cards a day and a reset at each restart, most would be missed.
 
 **Why.** Run details mostly stay out of GitHub, and a dashboard needs numbers over
@@ -1137,7 +1182,8 @@ anything.
 ## A card's total comes from its runs' start comments
 
 - Every run in an agent lane has a comment from its start. Its hidden `launch`
-  marker holds the run's ID, lane, model and branch. When the run ends, orthanc
+  marker holds the run's ID, lane, model and branch, and for a build the tier it runs
+  at and the one its plan chose. When the run ends, orthanc
   edits the marker to add the outcome, the time it took, its time limit, whether it
   pushed, whether its last commit holds changes that were saved for it, and the
   usage Claude reported. A failed run also gets one fixed word for why, chosen from
@@ -1179,6 +1225,10 @@ anything.
   requests, at most five cards per poll.
 - A card's model is the one that all its Building runs used, failed ones included.
   Several are `mixed`, so no model gets credit for a card it only finished.
+- A card's tier is the one its plan chose, not the one that finished it. A `small`
+  build that fails and is retried at `normal` counts as `small`, so that a tier that is
+  too low gets the blame for its failures. The comment says that a retry raised it. If
+  the choice changed between builds, by an edit or a new plan, the tier is `mixed`.
 - Retros aren't counted. They start after the merge.
 
 **Why.** The total has to survive a restart, and GitHub is the only state. No other

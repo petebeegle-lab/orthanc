@@ -22,14 +22,17 @@ A run is counted once its result is handled and its Job deleted.
 
 | Metric | Type | Labels |
 |---|---|---|
-| `orthanc_runs_total` | counter | `lane`, `outcome` |
-| `orthanc_run_duration_seconds` | histogram | `lane`, `outcome` |
+| `orthanc_runs_total` | counter | `lane`, `tier`, `outcome` |
+| `orthanc_run_duration_seconds` | histogram | `lane`, `tier`, `outcome` |
 | `orthanc_run_queue_seconds` | histogram | `lane` |
-| `orthanc_run_tokens_total` | counter | `lane`, `model`, `kind` |
-| `orthanc_run_cost_usd_total` | counter | `lane`, `model` |
+| `orthanc_run_tokens_total` | counter | `lane`, `tier`, `model`, `kind` |
+| `orthanc_run_cost_usd_total` | counter | `lane`, `tier`, `model` |
 | `orthanc_run_start_timestamp_seconds` | gauge | `repo`, `issue`, `lane`, `job_name` |
 | `orthanc_run_deadline_timestamp_seconds` | gauge | `repo`, `issue`, `lane`, `job_name` |
 
+- `tier` is the [build tier](lanes.md#the-build-tier) the run ran at, so a retry has a
+  higher one than its plan chose. Only `Building` has it: for other lanes it is empty,
+  which Prometheus treats as no label.
 - `outcome` is `plan`, `tickets`, `refinement`, `summary`, `question`,
   `no_changes`, `failed`, `timed_out`, `usage_limit` or `cancelled`.
 - `kind` is `input`, `output`, `cache_read` or `cache_creation`.
@@ -44,11 +47,11 @@ time as orthanc [comments with its total](lanes.md#what-a-card-cost).
 
 | Metric | Type | Labels |
 |---|---|---|
-| `orthanc_cards_total` | counter | `result`, `model`, `usage` |
-| `orthanc_card_runs_total` | counter | `result`, `model`, `usage`, `phase` |
-| `orthanc_card_run_seconds_total` | counter | `result`, `model`, `usage`, `phase` |
-| `orthanc_card_cost_usd_total` | counter | `result`, `model`, `usage`, `phase` |
-| `orthanc_card_tokens_total` | counter | `result`, `model`, `usage`, `phase`, `kind` |
+| `orthanc_cards_total` | counter | `result`, `model`, `tier`, `usage` |
+| `orthanc_card_runs_total` | counter | `result`, `model`, `tier`, `usage`, `phase` |
+| `orthanc_card_run_seconds_total` | counter | `result`, `model`, `tier`, `usage`, `phase` |
+| `orthanc_card_cost_usd_total` | counter | `result`, `model`, `tier`, `usage`, `phase` |
+| `orthanc_card_tokens_total` | counter | `result`, `model`, `tier`, `usage`, `phase`, `kind` |
 
 - `result` is `merged` if a pull request from one of the card's branches was
   merged, else `closed`.
@@ -56,6 +59,11 @@ time as orthanc [comments with its total](lanes.md#what-a-card-cost).
   failed ones too. It is `mixed` if there were several, `none` if the card was
   never built, and `unknown` if one of them can't be told. The card's plans may
   have used another model, and their cost is included.
+- `tier` is the build tier the plan chose, not the one that finished the card. A `small`
+  build that fails and is retried at `normal` counts as `small`, though its `model` may be
+  `mixed`. The tier is `mixed` if it changed between builds, by an edit or a new plan,
+  `none` if the card was never built, and `unknown` if one of its builds didn't record a
+  tier.
 - `usage` is `complete`, or `partial` if what any of the card's runs used is
   unknown. The unknown part isn't in the cost and tokens.
 - `phase` is one of these:
@@ -69,23 +77,37 @@ time as orthanc [comments with its total](lanes.md#what-a-card-cost).
 Retros aren't part of a card's total. They are in the run metrics, with the lane
 `retro`.
 
-### Compare the models that build
+### Compare the tiers
 
-The average cost of a merged card, by the model that built it:
+The average cost of a merged card, by the build tier its plan chose, with
+its failed builds and retries:
 
 ```promql
-sum by (model) (increase(orthanc_card_cost_usd_total{result="merged", usage="complete"}[30d]))
+sum by (tier) (increase(orthanc_card_cost_usd_total{result="merged", usage="complete"}[30d]))
 /
-(sum by (model) (increase(orthanc_cards_total{result="merged", usage="complete"}[30d])) > 0)
+(sum by (tier) (increase(orthanc_cards_total{result="merged", usage="complete"}[30d])) > 0)
+```
+
+To compare the models that built, use `model` in place of `tier`, or `tier, model` for
+both. After you change what a tier runs on, use both.
+
+How many retries each merged card needed, by tier, which counts those of plans too:
+
+```promql
+sum by (tier) (increase(orthanc_card_runs_total{result="merged", phase="retry"}[30d]))
+/
+(sum by (tier) (increase(orthanc_cards_total{result="merged"}[30d])) > 0)
 ```
 
 Read it with care:
 
-- **It doesn't prove that a model is better.** Cards differ in size, and a few big
-  ones move the average.
+- **It doesn't prove that a tier or a model is better.** Cards differ in size, and a few
+  big ones move the average. A `small` card is meant to cost less than a `hard` one.
 - **A cancelled run's usage is always unknown,** because Claude reports it only at
   the end. The card is then `partial`, and the query leaves it out. That favours a
-  model whose runs are cancelled less often. To see how many cards are left out,
+  tier or model whose runs are cancelled less often. A run that crashed without
+  reporting its usage does the same, so a tier that fails often can look cheap here:
+  check its retries too. To see how many cards are left out,
   compare `orthanc_cards_total` by `usage`.
 - **A card can be missing here and still have its comment,** if the controller
   stopped between the two, or restarted and counted the card before Prometheus's
@@ -99,7 +121,7 @@ Read it with care:
 
 No label holds an issue number. For one card's exact figures, read its comment or
 the controller's `card finished` log line. That line has the repository, issue,
-result, model, runs, runs with unknown usage, seconds, cost and tokens. If a card
+result, model, tier, runs, runs with unknown usage, seconds, cost and tokens. If a card
 is reopened and closed again after more runs, there is a second line, which
 replaces the first.
 

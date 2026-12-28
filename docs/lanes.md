@@ -14,7 +14,7 @@ order.
 | `Refining` | an agent | Optional. Drag a thin issue here, and an agent proposes a fuller description in a comment. See [Refining](#refining-a-thin-issue). |
 | `Ready` | you | Drag a card here to start work. orthanc moves it to `Planning`. |
 | `Planning` | an agent | An agent reads the issue and posts a plan comment. For an issue too big for one pull request, it may propose [smaller tickets](#splitting-a-big-issue) instead. |
-| `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
+| `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. You can change its [build tier](#the-build-tier) first. |
 | `Building` | an agent | An agent builds the change, and orthanc opens a pull request. If the plan is a split, orthanc creates its tickets instead. |
 | `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's comments, reviews, inline comments and diff. |
 | `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing, or GitHub [refused](#when-github-refuses-a-ticket) part of a split. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
@@ -28,7 +28,8 @@ is on the allowlist.
 
 orthanc comments on the issue each time a run starts in an agent lane, retries
 included. The comment gives the lane, the run's ID, its time limit, about when it
-will end at the latest, and a link to its logs. With
+will end at the latest, and a link to its logs. For a build it also gives the
+[tier](#the-build-tier), and the model and effort it runs at. With
 [`liveURL`](configuration.md#liveurl) set, the link follows the run while it
 works. Without it, the comment names the Job and its namespace. If the comment
 can't be posted, the run goes on without it.
@@ -63,6 +64,40 @@ it may be out of date.
 The agent is given only issues and milestones opened by people on the allowlist.
 In a large backlog, some descriptions are cut or left out to fit, and the agent
 is told which.
+
+## The build tier
+
+A plan says how much model its build needs, by naming a tier. The plan comment shows it
+first, with the reason:
+
+> **Build tier:** small. The plan names every file and test.
+
+| Tier | For | Runs on, by default |
+| --- | --- | --- |
+| `hard` | Risky or wide-reaching work, or a plan that leaves real design decisions to the build. | Opus 5.6, high effort |
+| `normal` | Most builds. | Opus 5.6, medium effort |
+| `small` | A small change, where the plan already names the files, the behaviour and the tests. | Sonnet 5.6, medium effort |
+| `mechanical` | Edits that need no judgement, such as a rename or a version bump. | Haiku 5.5, medium effort |
+
+- **To change the tier,** edit the word after "Build tier:" in the plan comment to one of
+  the four names, then drag the card to `Building`. No new plan is needed. The line is
+  read each time a build starts. If you drag the card back to `Planning` instead, the
+  agent is told the tier as you left it.
+- **A build is `normal`** if its plan names no tier or one that doesn't exist, if you
+  mistyped or deleted the line, and if the card has no plan. So is the build of a
+  [ticket](#splitting-a-big-issue) from its description. When something was wrong with the
+  name or the line, a comment says so.
+- **A retry goes one tier up.** When a build fails and orthanc [retries
+  it](#failed-runs-and-blocked), a `small` build is retried at `normal`, and a `normal` one
+  at `hard`. `hard` stays `hard`. A run that starts again after the Claude usage limit keeps
+  its tier. When you drag the card back into `Building`, it starts from the plan's tier
+  again.
+- **A tier that is too low may not fail.** It can also give you a poor pull request. Raise the
+  tier before you send the card back.
+
+What a tier runs on is set in the controller's [`tiers`](configuration.md#tiers). A model
+or effort that the repository sets for `Building` [goes before
+it](config.md#how-the-settings-are-used).
 
 ## Splitting a big issue
 
@@ -163,6 +198,8 @@ together:
 > This card was merged after 4 runs: 31m, about $1.12, 2.1M tokens. **The usage of
 > 1 run is unknown and isn't included.**
 >
+> Build tier: normal. A retry raised a build to hard.
+>
 > | | Runs | Time | Cost | Tokens |
 > |---|---|---|---|---|
 > | Planning | 1 | 4m | $0.21 | 0.4M |
@@ -174,6 +211,9 @@ together:
   unknown, because Claude reports it only at the end.
 - If GitHub refuses to save a run's numbers in its start comment, the run's time and
   usage are unknown. Its result is posted all the same.
+- The build tier is the one the plan chose, even if a retry ran at a higher one. It is
+  mixed if it changed between builds, and unknown if a build started before orthanc
+  recorded tiers. A card that was never built has none.
 - A retry is the run orthanc starts by itself after a failure. A rebuild is a run in
   `Building` after an earlier one pushed commits.
 - The cost is Claude Code's estimate at API prices, not money spent on a
@@ -185,7 +225,7 @@ together:
 - A card whose runs all started before orthanc recorded them gets no comment. If only
   some did, they count as unknown.
 
-[Metrics](metrics.md#cards) compare cards by the model that built them.
+[Metrics](metrics.md#cards) compare cards by build tier, and by the model that built them.
 
 ## The retro
 
@@ -280,7 +320,7 @@ belongs to another lane, such as a plan from `Refining`, is a failure too, and s
 is a split with an empty ticket, too many, or a blocker that isn't an earlier
 ticket. After
 any of these but a timeout, orthanc retries the first failure in a lane at once, and says
-why in a comment. The second failure posts the error and moves the card to
+why in a comment. A build is retried [one tier up](#the-build-tier). The second failure posts the error and moves the card to
 `Blocked`. Dragging the card back into the lane is a new move, so you get a
 fresh retry.
 
