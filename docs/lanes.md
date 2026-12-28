@@ -35,7 +35,8 @@ can't be posted, the run goes on without it.
 
 When the run ends, orthanc adds how it ended and what it used to the comment, in a
 hidden marker. You see no change. The [card's total](#what-a-card-cost) is added up
-from these comments, so deleting one leaves its run out.
+from these comments. If you delete one, its run counts with its time and usage
+unknown, or is left out if it posted no result.
 
 ## Refining a thin issue
 
@@ -149,9 +150,8 @@ together:
 
 - Failed, held and cancelled runs count too. What a cancelled run used is always
   unknown, because Claude reports it only at the end.
-- The numbers of a run are kept in the comment from its start. If GitHub refuses to
-  save them there, or you delete that comment later, the run's time and usage are
-  unknown. The run's result is posted all the same.
+- If GitHub refuses to save a run's numbers in its start comment, the run's time and
+  usage are unknown. Its result is posted all the same.
 - A retry is the run orthanc starts by itself after a failure. A rebuild is a run in
   `Building` after an earlier one pushed commits.
 - The cost is Claude Code's estimate at API prices, not money spent on a
