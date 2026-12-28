@@ -299,7 +299,7 @@ what to leave out and drag it to `Planning` for a smaller plan, or back to
 `Refining` if it timed out there. To run it again
 as it is, drag it back into the lane it timed out in.
 
-Each run is told its time limit and how many CPUs it has. Claude is stopped a few
+Each run in these lanes is told its time limit and how many CPUs it has. Claude is stopped a few
 minutes before the limit, so that a `Building` run
 can still push its work to the card's branch. Changes the agent hadn't committed
 go in one last commit, `chore: save unfinished work`, which may not build. No pull

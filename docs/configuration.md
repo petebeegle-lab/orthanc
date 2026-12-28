@@ -43,7 +43,7 @@ A list. Each entry is one Projects board.
 | `agent.image` | none (required) | The agent image each run uses. |
 | `agent.claudeTokenSecret` | none (required) | The Secret that holds the Claude OAuth token. |
 | `agent.claudeTokenKey` | `token` | The key in that Secret. |
-| `agent.cpu` | `2` | The CPU limit for the step that runs Claude. Each run is told how many CPUs it has. |
+| `agent.cpu` | `2` | The CPU limit for the step that runs Claude. Each run in an agent lane is told it. |
 | `agent.memory` | `4Gi` | The memory limit for that step. The memory request equals it. |
 | `agent.affinity` | none | A Kubernetes [affinity](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/#affinity-and-anti-affinity) for the agent pods, to choose which nodes runs may use. Empty leaves the choice to the scheduler. A misspelt field stops the controller at startup. |
 
