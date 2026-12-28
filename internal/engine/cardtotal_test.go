@@ -297,6 +297,7 @@ func TestAReportNeverShowsUnknownAsZero(t *testing.T) {
 		"nothing is known":         {[]map[string]any{nil}, []string{"after 1 run: time unknown, cost and tokens unknown. **The time and usage of 1 run are unknown and aren't included.**", "| Building | 1 | unknown | unknown | unknown |"}},
 		"no usage":                 {[]map[string]any{ended("failed", 3, false, 0)}, []string{"after 1 run: 3m, cost and tokens unknown. **The usage of 1 run", "| Building | 1 | 3m | unknown | unknown |"}},
 		"part of a row":            {[]map[string]any{ended("question", 3, false, 0.5), nil}, []string{"after 2 runs: 3m, about $0.50, 1k tokens. **The time and usage of 1 run are", "| Building | 2 | 3m + 1 unknown | $0.50 + 1 unknown | 1k + 1 unknown |"}},
+		"tokens without a cost":    {[]map[string]any{{"outcome": "failed", "seconds": 180, "usage": map[string]any{"input": 1000}}}, []string{"3m, cost and tokens unknown. **The usage of 1 run"}},
 		"more usage than time":     {[]map[string]any{ended("failed", 3, false, 0), nil}, []string{"**The usage of 2 runs is unknown and isn't included, nor is the time of 1 of them.**"}},
 		"a cost under half a cent": {[]map[string]any{ended("question", 0, false, 0.001)}, []string{"0s, under $0.01, 1k tokens.", "| under $0.01 |"}},
 	}
@@ -421,8 +422,9 @@ func TestSettledCardsAreNotReadAgainAndFiveAreReadPerPoll(t *testing.T) {
 		views = append(views, controller.View{Card: gh.Card{Lane: string(lane.Done), LastMove: &gh.Move{Actor: "petebeegle", At: t0.Add(time.Duration(n) * time.Minute)},
 			Issue: gh.Issue{Repo: repo, Number: n, Title: "Add the thing", State: "CLOSED", CommentCount: 1}}})
 	}
-	// The two that moved last wait for their pull requests.
-	for _, n := range []int{6, 7} {
+	// The five that moved last wait for their pull requests. They must not keep the
+	// others out.
+	for _, n := range []int{3, 4, 5, 6, 7} {
 		w.gh.lists[branchOf(n)] = []gh.PR{{Number: 40 + n, State: "open"}}
 	}
 	poll := func() (reported []int, reads int) {
@@ -435,14 +437,14 @@ func TestSettledCardsAreNotReadAgainAndFiveAreReadPerPoll(t *testing.T) {
 		}
 		return reported, w.gh.reads - before
 	}
-	if got, reads := poll(); !slices.Equal(got, []int{3, 4, 5}) || reads != 5 {
-		t.Errorf("first poll reported %v with %d reads, want 3 to 5 with 5", got, reads)
+	if got, reads := poll(); len(got) != 0 || reads != 5 {
+		t.Errorf("first poll reported %v with %d reads, want none with 5", got, reads)
 	}
-	if got, _ := poll(); !slices.Equal(got, []int{1, 2, 3, 4, 5}) {
-		t.Errorf("after the second poll %v are reported, want 1 to 5", got)
+	if got, reads := poll(); !slices.Equal(got, []int{1, 2}) || reads != 5 {
+		t.Errorf("after the second poll %v are reported with %d reads, want 1 and 2 with 5", got, reads)
 	}
-	if _, reads := poll(); reads != 2 {
-		t.Errorf("a later poll made %d reads, want 2 for the cards that wait", reads)
+	if _, reads := poll(); reads != 5 {
+		t.Errorf("a later poll made %d reads, want 5 for the cards that wait", reads)
 	}
 	w.gh.lists = nil
 	poll()
@@ -459,5 +461,23 @@ func TestEachPollExpectsCardsOnTheBuildingModel(t *testing.T) {
 	w.poll()
 	if !slices.Equal(w.metrics.expected, []string{metrics.Mixed, "sonnet"}) {
 		t.Errorf("expected cards on %v, want mixed and sonnet", w.metrics.expected)
+	}
+}
+
+func TestACardIsReportedOnceItsLastRunIsHandled(t *testing.T) {
+	w := newCardWorld(t)
+	id := w.start(lane.Building)
+	w.merges()
+	w.ends(id, 12, outcome(agentrun.Summary, "done", true), spent(0.55, 400_000))
+	w.runs.cancelErr = errFault // so the Job is still there after the poll
+	w.poll()
+	if len(w.reports()) != 0 {
+		t.Fatalf("reported while the run still had a Job:\n%s", w.report())
+	}
+	w.runs.cancelErr = nil
+	w.poll()
+	w.poll()
+	if got := w.report(); !strings.Contains(got, "after 1 run: 12m, about $0.55") {
+		t.Errorf("report = %s", got)
 	}
 }

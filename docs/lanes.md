@@ -33,6 +33,10 @@ will end at the latest, and a link to its logs. With
 works. Without it, the comment names the Job and its namespace. If the comment
 can't be posted, the run goes on without it.
 
+When the run ends, orthanc adds how it ended and what it used to the comment, in a
+hidden marker. You see no change. The [card's total](#what-a-card-cost) is added up
+from these comments, so deleting one leaves its run out.
+
 ## Refining a thin issue
 
 Drag a card from `Backlog` into `Refining` when its issue says too little to plan
@@ -127,6 +131,36 @@ At most `maxConcurrentRuns` runs are active at once, across every board. A card
 dragged into `Ready` stays there until a slot is free, and then moves to
 `Planning` as the run starts. Waiting cards start in the order they entered
 their lane. Nothing is written to GitHub while a card waits.
+
+## What a card cost
+
+When a card's issue closes, orthanc comments with what all of its runs took
+together:
+
+> This card was merged after 4 runs: 31m, about $1.12, 2.1M tokens. **The usage of
+> 1 run is unknown and isn't included.**
+>
+> | | Runs | Time | Cost | Tokens |
+> |---|---|---|---|---|
+> | Planning | 1 | 4m | $0.21 | 0.4M |
+> | Building | 1 | 3m | unknown | unknown |
+> | Retries | 1 | 12m | $0.55 | 1.1M |
+> | Rebuilds | 1 | 12m | $0.36 | 0.6M |
+
+- Failed, held and cancelled runs count too. What a cancelled run used is always
+  unknown, because Claude reports it only at the end.
+- A retry is the run orthanc starts by itself after a failure. A rebuild is a run in
+  `Building` after an earlier one pushed commits.
+- The cost is Claude Code's estimate at API prices, not money spent on a
+  subscription. A [retro](#the-retro) isn't included.
+- A card closed without a merged pull request gets the comment too, and it says so.
+  While a pull request from the card is still open, orthanc waits.
+- If you reopen the issue and it closes again after more runs, orthanc edits the
+  comment to the new total.
+- A card whose runs all started before orthanc recorded them gets no comment. If only
+  some did, they count as unknown.
+
+[Metrics](metrics.md#cards) compare cards by the model that built them.
 
 ## The retro
 

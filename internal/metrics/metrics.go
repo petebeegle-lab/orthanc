@@ -95,6 +95,17 @@ func (r *Registry) Histogram(name, help string, buckets []float64, labels ...str
 	return &Histogram{r, r.add(&family{name: name, help: help, kind: "histogram", labels: labels, buckets: buckets})}
 }
 
+// Names returns the registered metrics' names, in order.
+func (r *Registry) Names() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, f := range r.metrics {
+		out = append(out, f.name)
+	}
+	return out
+}
+
 func (r *Registry) get(f *family, values []string) *series {
 	if len(values) != len(f.labels) {
 		panic(fmt.Sprintf("metrics: %s takes %d label values, got %d", f.name, len(f.labels), len(values)))
