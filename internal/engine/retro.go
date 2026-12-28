@@ -275,7 +275,12 @@ func (e *Engine) retroReady(ctx context.Context, repo string) bool {
 // prepareRetro returns the retro run a Done card is owed, or nil when it is owed
 // none now. The transcripts of a card that never will be are deleted.
 func (e *Engine) prepareRetro(ctx context.Context, c gh.Card, trs []runner.Transcript) (*runner.Run, error) {
-	merged, open, err := e.cardPRs(ctx, c, trs)
+	var used []string
+	for _, t := range trs {
+		used = append(used, t.Branch)
+	}
+	prs, err := e.cardPRs(ctx, c, used)
+	merged, open := mergedOf(prs)
 	switch {
 	case err != nil:
 		return nil, err
@@ -294,42 +299,43 @@ func (e *Engine) prepareRetro(ctx context.Context, c gh.Card, trs []runner.Trans
 	return e.retroRun(ctx, c, trs, merged, comments)
 }
 
-// cardPRs returns the card's merged pull requests, newest first, and whether one
-// is open. The branch name comes from the issue's title, so a renamed issue has
-// several: the transcripts say which its runs used.
-func (e *Engine) cardPRs(ctx context.Context, c gh.Card, trs []runner.Transcript) (merged []gh.PR, open bool, err error) {
+// cardPRs returns the card's pull requests, newest first. The branch name comes from the issue's title, so a renamed issue has
+// several: used holds those its runs had, and can repeat them or hold empty ones.
+func (e *Engine) cardPRs(ctx context.Context, c gh.Card, used []string) ([]gh.PR, error) {
 	branches := []string{BranchName(c.Issue.Number, c.Issue.Title)}
-	for _, t := range trs {
-		if t.Branch != "" && !slices.Contains(branches, t.Branch) {
-			branches = append(branches, t.Branch)
+	for _, b := range used {
+		if b != "" && !slices.Contains(branches, b) {
+			branches = append(branches, b)
 		}
 	}
+	var all []gh.PR
 	for _, branch := range branches {
 		prs, err := e.GitHub.FindPRs(ctx, c.Issue.Repo, branch)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		for _, pr := range prs {
-			if pr.Merged {
-				merged = append(merged, pr)
-			}
-			open = open || pr.State == "open"
-		}
+		all = append(all, prs...)
 	}
-	slices.SortFunc(merged, func(a, b gh.PR) int { return cmp.Compare(b.Number, a.Number) })
-	return merged, open, nil
+	slices.SortFunc(all, func(a, b gh.PR) int { return cmp.Compare(b.Number, a.Number) })
+	return all, nil
+}
+
+// mergedOf returns the merged ones of prs, and whether one of prs is open.
+func mergedOf(prs []gh.PR) (merged []gh.PR, open bool) {
+	for _, pr := range prs {
+		if pr.Merged {
+			merged = append(merged, pr)
+		}
+		open = open || pr.State == "open"
+	}
+	return merged, open
 }
 
 // hadRetro reports whether orthanc ended a retro on the issue. Its marker is the
 // comment's last: a plan can quote one.
 func (e *Engine) hadRetro(comments []gh.Comment) bool {
 	return slices.ContainsFunc(comments, func(c gh.Comment) bool {
-		i := strings.LastIndex(c.Body, "<!-- orthanc:")
-		if i < 0 || !e.isSelf(c.Author) {
-			return false
-		}
-		ok, _ := marker.Decode(c.Body[i:], "retro", new(retroMarker))
-		return ok
+		return e.decodeLast(c, "retro", new(retroMarker))
 	})
 }
 

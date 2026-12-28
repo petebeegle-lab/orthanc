@@ -95,6 +95,17 @@ func (r *Registry) Histogram(name, help string, buckets []float64, labels ...str
 	return &Histogram{r, r.add(&family{name: name, help: help, kind: "histogram", labels: labels, buckets: buckets})}
 }
 
+// Names returns the registered metrics' names, in order.
+func (r *Registry) Names() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, f := range r.metrics {
+		out = append(out, f.name)
+	}
+	return out
+}
+
 func (r *Registry) get(f *family, values []string) *series {
 	if len(values) != len(f.labels) {
 		panic(fmt.Sprintf("metrics: %s takes %d label values, got %d", f.name, len(f.labels), len(values)))
@@ -235,6 +246,7 @@ type Recorder struct {
 	cfgValid *Gauge
 	started  *Gauge
 	deadline *Gauge
+	card     cardCounters
 }
 
 // ActiveRun is a run that has not finished.
@@ -265,6 +277,7 @@ func NewRecorder() *Recorder {
 		cfgValid: r.Gauge("orthanc_repo_config_valid", "1 if the repo's .github/orthanc.yaml is valid or absent, 0 if it is invalid and new runs wait.", "repo"),
 		started:  r.Gauge("orthanc_run_start_timestamp_seconds", "When each active run started, as a Unix time. The series goes when the run ends.", activeLabels...),
 		deadline: r.Gauge("orthanc_run_deadline_timestamp_seconds", "When each active run reaches its time limit, as a Unix time. The series goes when the run ends.", activeLabels...),
+		card:     newCardCounters(r),
 	}
 }
 
@@ -278,7 +291,7 @@ func (m *Recorder) RunFinished(l lane.Lane, outcome, model string, d time.Durati
 	if u == nil {
 		return
 	}
-	for kind, n := range map[string]int64{"input": u.InputTokens, "output": u.OutputTokens, "cache_read": u.CacheReadTokens, "cache_creation": u.CacheCreationTokens} {
+	for kind, n := range tokensByKind(*u) {
 		if n > 0 {
 			m.tokens.Add(float64(n), ln, model, kind)
 		}

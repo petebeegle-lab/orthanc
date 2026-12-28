@@ -36,7 +36,13 @@ type fakeMetrics struct {
 	queued   []queuedRun
 	valid    []configValid
 	active   [][]metrics.ActiveRun // one report per poll
+	cards    []metrics.Card
+	expected []string // the models passed to ExpectCards
 }
+
+func (m *fakeMetrics) CardFinished(c metrics.Card) { m.cards = append(m.cards, c) }
+
+func (m *fakeMetrics) ExpectCards(model string) { m.expected = append(m.expected, model) }
 
 func (m *fakeMetrics) ActiveRuns(runs []metrics.ActiveRun) { m.active = append(m.active, runs) }
 

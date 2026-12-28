@@ -1,7 +1,7 @@
 ---
 id: decisions
 title: Decisions
-sidebar_position: 9
+sidebar_position: 10
 ---
 
 # Decisions
@@ -25,7 +25,9 @@ these come from is in issue #1.
 - Saved transcripts, which only the cluster holds, can start a retro. They never
   move a card or start one of its runs (see "A retro writes to the lab's context
   repository").
-- Run details stay out of GitHub. Each run's transcript goes to the Job's logs,
+- Run details stay out of GitHub, apart from the few numbers a card's total needs
+  (see "A card's total comes from its runs' start comments"). Each run's transcript
+  goes to the Job's logs,
   which reach Loki, and with `retro.enabled` on it is also kept in the cluster
   (see "Transcripts are kept in the cluster for the retro"). Metrics go to
   Prometheus. Every comment and PR body links to
@@ -42,6 +44,7 @@ these come from is in issue #1.
   - The comment has its own marker, `launch`. With the `run` marker that ending
     comments carry, it would count as the run's one comment, and the result, the
     failure and the `retry` marker would never be posted.
+  - The marker also records the run, and is edited when the run ends.
   - It is tried once. A failure is logged and the launch still counts, because
     otherwise the same poll could start a run over the limit. Trying again would
     mean reading every active card's comments on every poll.
@@ -988,11 +991,66 @@ downgrades Docusaurus.
   `rate` and `increase` allow for that. They are telemetry, not state, so
   "GitHub is the only state" still holds: nothing reads them back.
 
-**Why.** Run details stay out of GitHub, and a dashboard needs numbers over
+- Cards have counters of their own, by result and building model, with no issue
+  number. They are counted when the card's report is posted, not at a delete. A crash
+  between the two loses the card from the counters, but never counts it twice.
+- Each poll makes the card series exist at zero for each repo's Building model and
+  for `mixed`. `increase` misses a series whose first sample is already 1, and
+  with a few cards a day and a reset at each restart, most would be missed.
+
+**Why.** Run details mostly stay out of GitHub, and a dashboard needs numbers over
 time. Recording at the delete gives each run exactly one count without storing
 anything.
 
 **Rules out.** Persisting metrics, and a metrics library for three metric types.
+
+## A card's total comes from its runs' start comments
+
+- Every run in an agent lane has a comment from its start. Its hidden `launch`
+  marker holds the run's ID, lane, model and branch. When the run ends, orthanc
+  edits the marker to add the outcome, the time it took, whether it pushed, and the
+  usage Claude reported. The visible text stays the same, and an edit notifies
+  nobody.
+- A finished run is recorded before its result is posted, its card moved, or its Job
+  held or deleted. If the write fails in a way that can pass, such as a server error
+  or a rate limit, nothing else has happened, and the next poll repeats it. A recorded
+  end is never overwritten: a held run's outcome goes when its pod does.
+- If GitHub refuses the write (a 403 that isn't a rate limit, 404, 410 or 422), orthanc
+  logs it and handles the run without a record. Trying again wouldn't help, and a
+  finished run's result matters more than its numbers. The run counts as unknown.
+- A cancelled run is stopped first and recorded after, once. A GitHub error must not
+  keep it running. Its usage is unknown, because Claude reports it only at the end.
+- A run whose start comment is missing gets a new comment with the record. A run
+  whose end was never recorded counts, with its time and usage unknown. Unknown is
+  never shown as zero. A build after it isn't called a rebuild on its account, because
+  whether it pushed is unknown too.
+- If that new comment is refused as well, the run is found by its result: the `run`,
+  `retry` or `plan` marker on the issue, or the `run` marker on the card's pull
+  requests. It is missed only if it posted no result, or only the comment that it is
+  on hold, which doesn't name a lane.
+- A record counts only if orthanc wrote the comment and the marker is the comment's
+  last. A plan comment holds the agent's text, which could quote a marker, but it
+  ends in a `plan` marker.
+- When the issue has closed and no run has a Job, orthanc posts the total in one new
+  comment. Its `card-total` marker holds the result and the number of runs, so a
+  restart doesn't post it again. More runs or another result edit it.
+- The card is `merged` if a pull request from one of its runs' branches was merged,
+  else `closed`. While one is open and none is merged, orthanc waits.
+- It works from closed cards, not from the move to Done, because a person or a board
+  workflow can make that move first. Which cards are settled is remembered only to
+  save reads: after a restart each closed card is read once more, with its pull
+  requests, at most five cards per poll.
+- A card's model is the one that all its Building runs used, failed ones included.
+  Several are `mixed`, so no model gets credit for a card it only finished.
+- Retros aren't counted. They start after the merge.
+
+**Why.** The total has to survive a restart, and GitHub is the only state. No other
+record would do. The next plan overwrites the plan comment, build summaries go on
+the pull request, and a run dropped because its issue closed gets no comment.
+Transcripts are off by default and get deleted. Prometheus can't hold issue numbers.
+
+**Rules out.** Adding up a card from metrics, logs or transcripts, and an issue
+number as a label on a counter.
 
 ## The live dashboard ships as a file
 

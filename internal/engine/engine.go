@@ -98,6 +98,11 @@ type Metrics interface {
 	// RepoConfigValid reports whether repo's .github/orthanc.yaml lets runs
 	// launch: true when it is valid or absent, false when it is invalid.
 	RepoConfigValid(repo string, valid bool)
+	// CardFinished reports a closed card, once for each result it closes with.
+	CardFinished(c metrics.Card)
+	// ExpectCards says that cards built by model may finish, so that their series
+	// begin at zero. It is called on every poll.
+	ExpectCards(model string)
 }
 
 // LabContexts reads the lab's context repo for the repo a run is in.
@@ -150,6 +155,8 @@ type Engine struct {
 
 	logMu  sync.Mutex
 	logged map[string]string // what was last logged per repo and kind, by config SHA
+
+	cardsSeen map[string]bool // see reportCards
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.
@@ -213,6 +220,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 	}
 	ctx = context.WithValue(ctx, cfgKey{}, e.loadConfigs(ctx, views))
 	ctx = context.WithValue(ctx, labKey{}, e.loadLabs(ctx, views))
+	e.expectCards(ctx, views)
 	saver := e.newSaver(ctx, b, board)
 	now := e.now()
 	// Retros are taken out before runs are matched to cards: a retro's card is in
@@ -344,6 +352,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 	if len(retros) == 0 && !cardOwed && !holdUntil.After(now) && active < limit {
 		e.startRetro(ctx, views, saver, latest)
 	}
+	e.reportCards(ctx, views, latest)
 }
 
 // reportActive reports the unfinished runs among runs, for the dashboard.
@@ -386,6 +395,18 @@ func (e *Engine) act(ctx context.Context, board gh.Board, saver *saver, c gh.Car
 func key(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLower(repo), n) }
 
 func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh.Card, run *runner.State, actions []Action) error {
+	// Before anything else, so that if it fails the next poll repeats it with the
+	// card and the Job as they were. A write that GitHub refuses would hold up the
+	// result for good, so that run goes on without its record.
+	if run != nil && run.Done() {
+		err := e.recordEnd(ctx, run, false)
+		switch {
+		case gh.IsRefused(err):
+			e.Log.ErrorContext(ctx, "GitHub refused to record how the run ended; the card's total will count it as unknown", "issue", run.Issue, "run", run.ID, "err", err)
+		case err != nil:
+			return fmt.Errorf("record how the run ended: %w", err)
+		}
+	}
 	for _, a := range actions {
 		var err error
 		switch a.Kind {
@@ -405,6 +426,12 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh
 				err = nil // already gone, and counted when it went
 			case err == nil:
 				e.recordFinished(run, a.Kind == CancelRun)
+			}
+			if err == nil && a.Kind == CancelRun {
+				// After the stop, so that a GitHub error can't keep the run going.
+				if err := e.recordEnd(ctx, run, true); err != nil {
+					e.Log.ErrorContext(ctx, "record how the run ended; the card's total will count it as unknown", "issue", run.Issue, "run", run.ID, "err", err)
+				}
 			}
 		case Post:
 			err = e.post(ctx, c, run, a.Post)
@@ -510,10 +537,6 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if err := prompts.ExecuteTemplate(&prompt, strings.ToLower(string(l))+".md", data); err != nil {
 		return err
 	}
-	models := e.Models
-	if models == nil {
-		models = DefaultModels
-	}
 	efforts := e.Efforts
 	if efforts == nil {
 		efforts = DefaultEfforts
@@ -537,7 +560,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		}
 	}
 	r, err := e.Runs.Launch(ctx, runner.Run{
-		Repo: repo, Issue: n, Lane: l, Model: cfg.Settings.Model(l, models[l]), Effort: cfg.Settings.Effort(l, efforts[l]),
+		Repo: repo, Issue: n, Lane: l, Model: e.modelFor(ctx, repo, l), Effort: cfg.Settings.Effort(l, efforts[l]),
 		Deadline:    cfg.Settings.Deadline(l, e.deadline(l)),
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		LabSHA: labLoaded.SHA, Lab: lab,
@@ -564,9 +587,11 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 // postLaunch says on the issue that r has just started, and where to watch it.
 func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
 	now := e.now()
-	return e.postOnce(ctx, r.Repo, r.Issue, "launch", r.ID, fmt.Sprintf(
-		"The %s run `%s` started. Its time limit is %s, so it ends by %s.\n\n%s",
-		strings.ToLower(string(r.Lane)), r.ID, formatDuration(r.Deadline), now.Add(r.Deadline).UTC().Format(time.RFC3339), e.liveLink(r, now)))
+	_, err := e.GitHub.CreateComment(ctx, r.Repo, r.Issue, fmt.Sprintf(
+		"The %s run `%s` started. Its time limit is %s, so it ends by %s.\n\n%s\n\n%s",
+		strings.ToLower(string(r.Lane)), r.ID, formatDuration(r.Deadline), now.Add(r.Deadline).UTC().Format(time.RFC3339), e.liveLink(r, now),
+		marker.MustEncode("launch", launchMarker{ID: r.ID, Lane: r.Lane, Model: r.Model, Branch: r.Branch})))
+	return err
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
@@ -928,9 +953,9 @@ type runMarker struct {
 }
 
 // postOnce comments on issue or PR n unless orthanc already posted a comment of
-// this kind for this run. The kind is that of the marker it leaves: "launch" for
-// the comment when a run starts, "run" for the one when it ends. Each has its
-// own, or the first would stop the second.
+// this kind for this run. The kind is that of the marker it leaves. The comment
+// when a run starts has a kind of its own, "launch", or it would stop the "run"
+// one when it ends.
 func (e *Engine) postOnce(ctx context.Context, repo string, n int, kind, runID, body string, extra ...string) error {
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {
@@ -1102,32 +1127,44 @@ func (e *Engine) recordFinished(run *runner.State, cancelled bool) {
 	if run == nil {
 		return
 	}
-	outcome := "cancelled"
-	if !cancelled {
-		outcome = outcomeLabel(run)
-	}
+	outcome := endLabel(run, cancelled)
 	e.Log.Info("run finished", "job_name", runner.JobName(run.Issue, run.ID), "lane", strings.ToLower(string(run.Lane)), "outcome", outcome)
 	if e.Metrics == nil {
 		return
-	}
-	start := startOf(run)
-	end := run.Finished
-	if cancelled || end.IsZero() {
-		end = e.now()
 	}
 	var usage *agentrun.Usage
 	if run.Outcome != nil {
 		usage = run.Outcome.Usage
 	}
-	e.Metrics.RunFinished(run.Lane, outcome, run.Model, max(end.Sub(start), 0), usage)
+	e.Metrics.RunFinished(run.Lane, outcome, run.Model, e.lengthOf(run, cancelled), usage)
 }
+
+// lengthOf is how long run took. A cancelled one ends now.
+func (e *Engine) lengthOf(run *runner.State, cancelled bool) time.Duration {
+	end := run.Finished
+	if cancelled || end.IsZero() {
+		end = e.now()
+	}
+	return max(end.Sub(startOf(run)), 0)
+}
+
+// endLabel is outcomeLabel, or cancelled for a run that was stopped.
+func endLabel(run *runner.State, cancelled bool) string {
+	if cancelled {
+		return "cancelled"
+	}
+	return outcomeLabel(run)
+}
+
+// outcomeUsageLimit is the outcome of a run that hit the Claude usage limit.
+const outcomeUsageLimit = "usage_limit"
 
 // outcomeLabel names how a finished run ended, for the metrics and the log.
 func outcomeLabel(r *runner.State) string {
 	o := r.Outcome
 	switch {
 	case o != nil && o.UsageLimit:
-		return "usage_limit"
+		return outcomeUsageLimit
 	case r.TimedOut:
 		return "timed_out"
 	case isFailure(r):
@@ -1215,6 +1252,15 @@ func configOf(ctx context.Context, repo string) repoconfig.Loaded {
 		return repoconfig.Loaded{SHA: st.loaded.SHA}
 	}
 	return st.loaded
+}
+
+// modelFor is the model for a run in l on repo.
+func (e *Engine) modelFor(ctx context.Context, repo string, l lane.Lane) string {
+	models := e.Models
+	if models == nil {
+		models = DefaultModels
+	}
+	return configOf(ctx, repo).Settings.Model(l, models[l])
 }
 
 // configBlocks says why no run may start in repo, or "" when one may.

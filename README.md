@@ -16,35 +16,9 @@ Status: being designed and built. See the issues.
 
 ## Metrics and logs
 
-The controller serves Prometheus metrics on `:9090/metrics` (`--metrics-addr`,
-Helm value `metrics.port`). They are counted in memory and start again at zero
-when the controller restarts.
-
-| Metric | Type | Labels |
-|---|---|---|
-| `orthanc_runs_total` | counter | `lane`, `outcome` |
-| `orthanc_run_duration_seconds` | histogram | `lane`, `outcome` |
-| `orthanc_run_queue_seconds` | histogram | `lane` |
-| `orthanc_run_tokens_total` | counter | `lane`, `model`, `kind` |
-| `orthanc_run_cost_usd_total` | counter | `lane`, `model` |
-
-`outcome` is `plan`, `tickets`, `refinement`, `summary`, `question`, `no_changes`, `failed`,
-`timed_out`, `usage_limit` or `cancelled`. `kind` is `input`, `output`,
-`cache_read` or `cache_creation`. The cost is Claude Code's estimate at API
-prices, not money spent on a subscription.
-
-The chart's pod annotations (`prometheus.io/scrape`, `port`, `path`) make the
-controller discoverable. Set `metrics.podMonitor.enabled` for a `PodMonitor`,
-and `metrics.scrapeFrom` to the endpoints allowed past the default-deny
-network policy.
-
-`orthanc_repo_config_valid{repo}` is a gauge: 1 when the repo's settings file is
-valid or absent, 0 when it is invalid and new runs wait.
-
-`orthanc_run_start_timestamp_seconds{repo,issue,lane,job_name}` and
-`orthanc_run_deadline_timestamp_seconds`, with the same labels, are gauges with
-one series for each run that hasn't finished. The Grafana dashboard for watching
-runs, [docs/dashboard.md](docs/dashboard.md), reads them.
+The controller serves Prometheus metrics on `:9090/metrics`, about runs and about
+what each finished card cost. [docs/metrics.md](docs/metrics.md) lists them. The
+Grafana dashboard for watching runs is in [docs/dashboard.md](docs/dashboard.md).
 
 Per-repo settings are in `.github/orthanc.yaml`; see [docs/config.md](docs/config.md).
 
