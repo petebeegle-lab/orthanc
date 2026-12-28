@@ -476,6 +476,7 @@ type promptData struct {
 	Base                            string
 	RepoName                        string
 	Budget                          string // see budget
+	LastRun                         string // see lastRunNote
 }
 
 // budget tells a run how long it has and how many CPUs.
@@ -560,6 +561,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	// The Job gets the same value, so the prompt can't promise another.
 	limit := cfg.Settings.Deadline(l, e.deadline(l))
 	data.Budget = budget(limit, e.CPUs)
+	data.LastRun = e.lastRunNote(comments, l, branch, base)
 	labLoaded := labOf(ctx, repo).loaded
 	var lab []runner.LabFile
 	for _, f := range labLoaded.Files {
@@ -1195,8 +1197,12 @@ func endLabel(run *runner.State, cancelled bool) string {
 	return outcomeLabel(run)
 }
 
-// outcomeUsageLimit is the outcome of a run that hit the Claude usage limit.
-const outcomeUsageLimit = "usage_limit"
+// The outcomes of a run that ended without a result to handle.
+const (
+	outcomeUsageLimit = "usage_limit" // it hit the Claude usage limit
+	outcomeTimedOut   = "timed_out"
+	outcomeFailed     = "failed"
+)
 
 // outcomeLabel names how a finished run ended, for the metrics and the log.
 func outcomeLabel(r *runner.State) string {
@@ -1205,9 +1211,9 @@ func outcomeLabel(r *runner.State) string {
 	case o != nil && o.UsageLimit:
 		return outcomeUsageLimit
 	case r.TimedOut:
-		return "timed_out"
+		return outcomeTimedOut
 	case isFailure(r):
-		return "failed"
+		return outcomeFailed
 	case o.Result.Kind == agentrun.Question:
 		return "question"
 	case r.Lane == lane.Refining:

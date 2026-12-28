@@ -22,6 +22,9 @@ type record struct {
 		Outcome string
 		Seconds int
 		Pushed  bool
+		Limit   int
+		Saved   bool
+		Why     string
 		Usage   *agentrun.Usage
 	}
 }

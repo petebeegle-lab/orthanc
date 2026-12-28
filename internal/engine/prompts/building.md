@@ -4,7 +4,9 @@ The issue and the trusted discussion are in /context/issue.md. {{if .HasPlan}}Th
 
 This branch has an open pull request. /context/pr.md holds what trusted people wrote on it: its comments, reviews and inline review comments. /context/pr.diff is its diff; if that was cut, its first line says so. Answer every point in /context/pr.md in your summary: fixed, or not and why. Points older than the latest commits may already be handled: check, and say so.{{end}}{{if .HasQuestion}}
 
-/context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work. Earlier commits may already act on the answer: check before you redo it.{{end}}
+/context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work. Earlier commits may already act on the answer: check before you redo it.{{end}}{{if .LastRun}}
+
+{{.LastRun}}{{end}}
 
 {{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in commits and pull requests. Never quote it, link to it or name its paths. Dated retro pages, in `retros/`, are not part of it: if a page links to one, carry on without it.
 

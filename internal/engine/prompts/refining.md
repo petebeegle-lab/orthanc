@@ -8,7 +8,9 @@ The issue and the trusted discussion are in /context/issue.md.{{if .HasRefinemen
 
 /context/plan.md is an earlier Planning run's plan for this issue. It may be out of date, and may never have been approved. Some comments may be about it. The issue's description and newer comments win over it. Check anything you take from it against the default branch, and don't turn its approach into requirements: a choice it made that still matters goes under "To settle in the plan".{{end}}{{if .HasQuestion}}
 
-/context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work.{{end}}
+/context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work.{{end}}{{if .LastRun}}
+
+{{.LastRun}}{{end}}
 
 /context/issues.md lists the repository's other open issues, with their descriptions where they fit. /context/milestones.md lists the open milestones. Both leave out anything by people orthanc doesn't trust, and say how many.
 
