@@ -20,6 +20,7 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // ContentType is the exposition format's media type.
@@ -267,13 +268,13 @@ func NewRecorder() *Recorder {
 	r := NewRegistry()
 	return &Recorder{
 		Registry: r,
-		runs:     r.Counter("orthanc_runs_total", "Agent runs that have ended and been handled, by lane and outcome.", "lane", "outcome"),
+		runs:     r.Counter("orthanc_runs_total", "Agent runs that have ended and been handled, by lane and outcome. The tier is that of a build, and empty for other lanes.", "lane", "tier", "outcome"),
 		duration: r.Histogram("orthanc_run_duration_seconds", "How long agent runs took, from their Job's start to its end.",
-			[]float64{60, 120, 300, 600, 900, 1200, 1800, 2400, 3000}, "lane", "outcome"),
+			[]float64{60, 120, 300, 600, 900, 1200, 1800, 2400, 3000}, "lane", "tier", "outcome"),
 		queue: r.Histogram("orthanc_run_queue_seconds", "How long a card waited in its lane before its first run started.",
 			[]float64{10, 30, 60, 300, 900, 1800, 3600, 7200, 21600}, "lane"),
-		tokens:   r.Counter("orthanc_run_tokens_total", "Tokens Claude reported for finished runs; kind is input, output, cache_read or cache_creation.", "lane", "model", "kind"),
-		cost:     r.Counter("orthanc_run_cost_usd_total", "Claude Code's estimate of finished runs' cost at API prices, in USD. Not money spent on a subscription.", "lane", "model"),
+		tokens:   r.Counter("orthanc_run_tokens_total", "Tokens Claude reported for finished runs; kind is input, output, cache_read or cache_creation.", "lane", "tier", "model", "kind"),
+		cost:     r.Counter("orthanc_run_cost_usd_total", "Claude Code's estimate of finished runs' cost at API prices, in USD. Not money spent on a subscription.", "lane", "tier", "model"),
 		cfgValid: r.Gauge("orthanc_repo_config_valid", "1 if the repo's .github/orthanc.yaml is valid or absent, 0 if it is invalid and new runs wait.", "repo"),
 		started:  r.Gauge("orthanc_run_start_timestamp_seconds", "When each active run started, as a Unix time. The series goes when the run ends.", activeLabels...),
 		deadline: r.Gauge("orthanc_run_deadline_timestamp_seconds", "When each active run reaches its time limit, as a Unix time. The series goes when the run ends.", activeLabels...),
@@ -283,21 +284,22 @@ func NewRecorder() *Recorder {
 
 func laneLabel(l lane.Lane) string { return strings.ToLower(string(l)) }
 
-// RunFinished records one run that has ended and been handled.
-func (m *Recorder) RunFinished(l lane.Lane, outcome, model string, d time.Duration, u *agentrun.Usage) {
-	ln := laneLabel(l)
-	m.runs.Add(1, ln, outcome)
-	m.duration.Observe(d.Seconds(), ln, outcome)
+// RunFinished records one run that has ended and been handled. Its tier is empty
+// if it isn't a build.
+func (m *Recorder) RunFinished(l lane.Lane, outcome, model string, t tier.Tier, d time.Duration, u *agentrun.Usage) {
+	ln, tl := laneLabel(l), string(t)
+	m.runs.Add(1, ln, tl, outcome)
+	m.duration.Observe(d.Seconds(), ln, tl, outcome)
 	if u == nil {
 		return
 	}
 	for kind, n := range tokensByKind(*u) {
 		if n > 0 {
-			m.tokens.Add(float64(n), ln, model, kind)
+			m.tokens.Add(float64(n), ln, tl, model, kind)
 		}
 	}
 	if u.CostUSD > 0 {
-		m.cost.Add(u.CostUSD, ln, model)
+		m.cost.Add(u.CostUSD, ln, tl, model)
 	}
 }
 

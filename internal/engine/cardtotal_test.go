@@ -13,8 +13,8 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
-	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 const cardBranch = "orthanc/7-add-the-thing"
@@ -72,6 +72,8 @@ func ended(outcome string, minutes int, pushed bool, usd float64) map[string]any
 }
 
 const wholeReport = `This card was merged after 4 runs: 31m, about $1.12, 2.1M tokens. **The usage of 1 run is unknown and isn't included.**
+
+Build tier: normal. A retry raised a build to hard.
 
 | | Runs | Time | Cost | Tokens |
 |---|---|---|---|---|
@@ -150,13 +152,13 @@ func TestAMergedCardReportsWhatAllItsRunsCost(t *testing.T) {
 				t.Fatalf("metrics counted %d cards, want 1", len(w.metrics.cards))
 			}
 			c := w.metrics.cards[0]
-			if tot := c.Total(); c.Result != "merged" || c.Model != "claude-opus-5-6" || tot.Runs != 4 || tot.NoUsage != 1 || tot.NoTime != 0 || tot.Time != 31*time.Minute {
+			if tot := c.Total(); c.Result != "merged" || c.Model != "claude-opus-5-6" || c.Tier != "normal" || tot.Runs != 4 || tot.NoUsage != 1 || tot.NoTime != 0 || tot.Time != 31*time.Minute {
 				t.Errorf("metrics got %+v", c)
 			}
 			if n := strings.Count(w.log.String(), `msg="card finished"`); n != 1 {
 				t.Errorf("logged %d times, want once", n)
 			}
-			for _, want := range []string{"issue=7", "result=merged", "model=claude-opus-5-6", "runs=4", "unknown_runs=1", "seconds=1860", "cost_usd=1.12", "tokens=2100000"} {
+			for _, want := range []string{"issue=7", "result=merged", "model=claude-opus-5-6", "tier=normal", "runs=4", "unknown_runs=1", "seconds=1860", "cost_usd=1.12", "tokens=2100000"} {
 				if !strings.Contains(w.log.String(), want) {
 					t.Errorf("the log lacks %q", want)
 				}
@@ -505,14 +507,15 @@ func TestSettledCardsAreNotReadAgainAndFiveAreReadPerPoll(t *testing.T) {
 	}
 }
 
-func TestEachPollExpectsCardsOnTheBuildingModel(t *testing.T) {
+func TestEachPollExpectsCardsAtEveryTierOnItsModel(t *testing.T) {
 	w := newCardWorld(t)
-	w.models = map[lane.Lane]string{lane.Planning: "opus", lane.Building: "sonnet"}
+	w.tiers = tier.Settings{tier.Hard: {Model: "opus"}, tier.Normal: {Model: "opus"}, tier.Small: {Model: "sonnet"}, tier.Mechanical: {Model: "haiku"}}
 	w.restart()
 	w.at(lane.Backlog, "petebeegle")
 	w.poll()
-	if !slices.Equal(w.metrics.expected, []string{metrics.Mixed, "sonnet"}) {
-		t.Errorf("expected cards on %v, want mixed and sonnet", w.metrics.expected)
+	want := []string{"haiku mechanical", "mixed hard", "mixed mechanical", "mixed mixed", "mixed normal", "mixed small", "opus hard", "opus mixed", "opus normal", "sonnet small"}
+	if got := slices.Sorted(slices.Values(w.metrics.expected)); !slices.Equal(got, want) {
+		t.Errorf("expected cards on\n%q, want\n%q", got, want)
 	}
 }
 

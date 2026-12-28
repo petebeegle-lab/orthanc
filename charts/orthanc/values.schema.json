@@ -13,6 +13,16 @@
       "additionalProperties": false,
       "properties": { "enabled": { "type": "boolean" } }
     },
+    "tiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hard": { "$ref": "#/definitions/tier" },
+        "normal": { "$ref": "#/definitions/tier" },
+        "small": { "$ref": "#/definitions/tier" },
+        "mechanical": { "$ref": "#/definitions/tier" }
+      }
+    },
     "metrics": {
       "type": "object",
       "additionalProperties": false,
@@ -88,6 +98,14 @@
     }
   },
   "definitions": {
+    "tier": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "model": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._\\[\\]-]*$" },
+        "effort": { "enum": ["low", "medium", "high", "xhigh", "max"] }
+      }
+    },
     "image": {
       "type": "object",
       "additionalProperties": false,

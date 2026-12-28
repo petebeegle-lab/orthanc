@@ -17,6 +17,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/labcontext"
 	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // notWired names the settings that don't reach the controller on purpose, and
@@ -50,6 +51,7 @@ func wiredConfig() config.Config {
 		LiveURL:    "https://live.example/{job}",
 		LabContext: "acme/lab",
 		Retro:      config.Retro{Enabled: true},
+		Tiers:      tier.Defaults(),
 	}
 }
 

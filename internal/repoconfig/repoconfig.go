@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +17,7 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // Path is where a repo keeps its settings, on its default branch.
@@ -26,7 +26,7 @@ const Path = ".github/orthanc.yaml"
 // LaneSettings are one agent lane's settings. A zero field means unset.
 type LaneSettings struct {
 	Model   string
-	Effort  string        // one of efforts
+	Effort  string        // one of Claude Code's levels
 	Timeout time.Duration // already clamped to runner.MaxDeadline
 	Prompt  string        // a repo-relative path
 }
@@ -76,13 +76,7 @@ type laneJSON struct {
 	Prompt  string `json:"prompt"`
 }
 
-var (
-	modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._\[\]-]*$`)
-	imageRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
-)
-
-// efforts are the levels `claude --effort` takes.
-var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+var imageRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/:-]*@sha256:[0-9a-f]{64}$`)
 
 // laneKeys are the only lanes the file may configure; lanes stay built in.
 var laneKeys = map[string]lane.Lane{"refining": lane.Refining, "planning": lane.Planning, "building": lane.Building}
@@ -104,11 +98,15 @@ func Parse(data []byte) (Settings, error) {
 			return Settings{}, fmt.Errorf("%s: lanes.%s: only refining, planning and building can be configured", Path, key)
 		}
 		ls := LaneSettings{Model: lj.Model, Effort: lj.Effort, Prompt: lj.Prompt}
-		if lj.Model != "" && !modelRE.MatchString(lj.Model) {
-			return Settings{}, fmt.Errorf("%s: lanes.%s.model %q: use letters, digits and . _ [ ] - only", Path, key, lj.Model)
+		if lj.Model != "" {
+			if err := tier.CheckModel(lj.Model); err != nil {
+				return Settings{}, fmt.Errorf("%s: lanes.%s.model %w", Path, key, err)
+			}
 		}
-		if lj.Effort != "" && !slices.Contains(efforts, lj.Effort) {
-			return Settings{}, fmt.Errorf("%s: lanes.%s.effort %q: want one of %s", Path, key, lj.Effort, strings.Join(efforts, ", "))
+		if lj.Effort != "" {
+			if err := tier.CheckEffort(lj.Effort); err != nil {
+				return Settings{}, fmt.Errorf("%s: lanes.%s.effort %w", Path, key, err)
+			}
 		}
 		if lj.Timeout != "" {
 			d, err := time.ParseDuration(lj.Timeout)

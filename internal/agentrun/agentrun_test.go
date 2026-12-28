@@ -190,3 +190,24 @@ func TestUsageRoundTripsThroughLogsAndOldLinesStillParse(t *testing.T) {
 		t.Errorf("old line = %+v, %v", old, err)
 	}
 }
+
+func TestAPlansTierIsReadAndABadOneNeverFailsTheResult(t *testing.T) {
+	for in, want := range map[string][2]string{
+		`"tier":"small","tierReason":"The plan names every file."`: {"small", "The plan names every file."},
+		`"tier":"tiny"`:                 {"tiny", ""},
+		`"tier":3,"tierReason":["x"]`:   {"(not text)", ""},
+		`"tier":null,"tierReason":null`: {"", ""},
+		`"note":"x"`:                    {"", ""},
+	} {
+		var r agentrun.Result
+		if err := json.Unmarshal([]byte(`{"kind":"plan","body":"1. do",`+in+`}`), &r); err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		// The outcome line carries it from the Job to the controller.
+		out, err := agentrun.ParseOutcome(strings.NewReader(agentrun.Outcome{Result: &r}.Line() + "\n"))
+		if err != nil || r.Validate() != nil || out.Result.Tier != want[0] || out.Result.TierReason != want[1] || out.Result.Body != "1. do" {
+			t.Errorf("%s: result = %+v, %v, want %q", in, out.Result, err, want)
+		}
+	}
+}

@@ -87,6 +87,10 @@ type Result struct {
 	Tickets []Ticket `json:"tickets,omitempty"` // only for the kind Tickets
 	// Proposals are the changes a retro proposes. Nothing else reads them.
 	Proposals []Proposal `json:"proposals,omitempty"`
+	// Tier is how much model the build needs, and TierReason why, for the kind
+	// Plan. Both are the agent's text: Tier may name no tier.
+	Tier       string `json:"tier,omitempty"`
+	TierReason string `json:"tierReason,omitempty"`
 }
 
 // Proposal is a change a retro proposes to a repository, as an issue to open.
@@ -110,9 +114,12 @@ type Ticket struct {
 	BlockedBy []int `json:"blockedBy,omitempty"`
 }
 
+// tierNotText is the Tier of a result whose tier isn't a string.
+const tierNotText = "(not text)"
+
 // UnmarshalJSON decodes a result. A bad blockedBy gives an error that names its
 // ticket and doesn't quote the value, because it reaches a public comment. A bad
-// proposal gives an Unreadable one.
+// proposal gives an Unreadable one. A bad tier is no error: it must not cost a plan.
 func (r *Result) UnmarshalJSON(b []byte) error {
 	type plain Result
 	var v struct {
@@ -121,12 +128,20 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 			Ticket
 			BlockedBy json.RawMessage `json:"blockedBy"`
 		} `json:"tickets"`
-		Proposals json.RawMessage `json:"proposals"`
+		Proposals  json.RawMessage `json:"proposals"`
+		Tier       json.RawMessage `json:"tier"`
+		TierReason json.RawMessage `json:"tierReason"`
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
 	*r = Result(v.plain)
+	if len(v.Tier) > 0 && json.Unmarshal(v.Tier, &r.Tier) != nil {
+		r.Tier = tierNotText
+	}
+	if len(v.TierReason) > 0 && json.Unmarshal(v.TierReason, &r.TierReason) != nil {
+		r.TierReason = ""
+	}
 	for i, t := range v.Tickets {
 		if len(t.BlockedBy) > 0 && json.Unmarshal(t.BlockedBy, &t.Ticket.BlockedBy) != nil {
 			return fmt.Errorf("ticket %d has a blockedBy that isn't a list of ticket numbers", i+1)

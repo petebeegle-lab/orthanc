@@ -26,23 +26,23 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/repoconfig"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
 )
 
-// DefaultModels are the Claude models for the agent lanes and the retro (docs/decisions.md,
-// "Claude Code headless, on a subscription token").
+// DefaultModels are the Claude models for the retro and the agent lanes, apart from
+// Building, whose model comes from its tier (docs/decisions.md, "The plan picks the
+// build's tier").
 var DefaultModels = map[lane.Lane]string{
 	lane.Refining: "claude-opus-5-6",
 	lane.Planning: "claude-opus-5-6",
-	lane.Building: "claude-opus-5-6",
 	lane.Retro:    "claude-opus-5-6",
 }
 
-// DefaultEfforts are the Claude Code effort levels for the agent lanes and the retro.
+// DefaultEfforts are the Claude Code effort levels for the same lanes.
 var DefaultEfforts = map[lane.Lane]string{
 	lane.Refining: "medium",
 	lane.Planning: "medium",
-	lane.Building: "medium",
 	lane.Retro:    "medium",
 }
 
@@ -94,8 +94,9 @@ type Runs interface {
 type Metrics interface {
 	// RunFinished reports a run that has ended and whose Job was deleted. The
 	// outcome is plan, tickets, refinement, summary, question, no_changes, failed,
-	// timed_out, usage_limit or cancelled. usage is nil when Claude reported none.
-	RunFinished(l lane.Lane, outcome, model string, d time.Duration, usage *agentrun.Usage)
+	// timed_out, usage_limit or cancelled. The tier is empty if it wasn't a build.
+	// usage is nil when Claude reported none.
+	RunFinished(l lane.Lane, outcome, model string, t tier.Tier, d time.Duration, usage *agentrun.Usage)
 	// Queued reports how long a card waited before its first run in l started.
 	Queued(l lane.Lane, wait time.Duration)
 	// ActiveRuns reports every run that has not finished, once per poll. A run
@@ -106,9 +107,9 @@ type Metrics interface {
 	RepoConfigValid(repo string, valid bool)
 	// CardFinished reports a closed card, once for each result it closes with.
 	CardFinished(c metrics.Card)
-	// ExpectCards says that cards built by model may finish, so that their series
-	// begin at zero. It is called on every poll.
-	ExpectCards(model string)
+	// ExpectCards says that cards built by model, whose plan chose buildTier, may
+	// finish, so that their series begin at zero. It is called on every poll.
+	ExpectCards(model, buildTier string)
 }
 
 // LabContexts reads the lab's context repo for the repo a run is in.
@@ -130,6 +131,7 @@ type Engine struct {
 	Log     *slog.Logger
 	Models  map[lane.Lane]string // defaults to DefaultModels
 	Efforts map[lane.Lane]string // defaults to DefaultEfforts
+	Tiers   tier.Settings        // what each build tier runs on; nil means tier.Defaults
 	Limit   int                  // most runs at once; 0 means DefaultLimit
 	Backoff time.Duration        // how long a usage-limited run waits when Claude gave no reset time; 0 means DefaultBackoff
 	Now     func() time.Time     // defaults to time.Now
@@ -475,6 +477,7 @@ type promptData struct {
 	HasTickets                      bool
 	Base                            string
 	RepoName                        string
+	Tier                            tier.Tier // for Planning, the current plan's; empty if it has none
 	Budget                          string // see budget
 	LastRun                         string // see lastRunNote
 }
@@ -543,6 +546,10 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 			return fmt.Errorf("read the tickets of earlier splits: %w", err)
 		}
 	}
+	var build buildTier
+	if l == lane.Building {
+		build = e.buildTierOf(c, comments)
+	}
 	branch := BranchName(n, c.Issue.Title)
 	var pr *gh.PR
 	if l == lane.Building {
@@ -557,6 +564,9 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	var prompt bytes.Buffer
 	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, Base: base}
+	if t, _, ok := e.planTier(comments); ok && l == lane.Planning {
+		data.Tier = t
+	}
 	cfg := configOf(ctx, repo)
 	// The Job gets the same value, so the prompt can't promise another.
 	limit := cfg.Settings.Deadline(l, e.deadline(l))
@@ -572,10 +582,6 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	if err := prompts.ExecuteTemplate(&prompt, strings.ToLower(string(l))+".md", data); err != nil {
 		return err
-	}
-	efforts := e.Efforts
-	if efforts == nil {
-		efforts = DefaultEfforts
 	}
 	if text := cfg.Prompts[l]; text != "" {
 		trimmed := strings.TrimRight(prompt.String(), "\n")
@@ -594,8 +600,9 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 			return err
 		}
 	}
+	model, effort := e.modelFor(ctx, repo, l, build.run)
 	r, err := e.Runs.Launch(ctx, runner.Run{
-		Repo: repo, Issue: n, Lane: l, Model: e.modelFor(ctx, repo, l), Effort: cfg.Settings.Effort(l, efforts[l]),
+		Repo: repo, Issue: n, Lane: l, Model: model, Effort: effort, Tier: build.run, PlanTier: build.plan,
 		Deadline:    limit,
 		ClaudeImage: cfg.Settings.AgentImage, ConfigSHA: cfg.SHA,
 		LabSHA: labLoaded.SHA, Lab: lab,
@@ -613,19 +620,23 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	// The run is going, so a comment that fails must not fail the launch: the
 	// poll would count a free slot too many. It isn't tried again.
-	if err := e.postLaunch(ctx, &r); err != nil {
+	if err := e.postLaunch(ctx, &r, build.about); err != nil {
 		e.Log.ErrorContext(ctx, "comment that the run started; it gets no live link", "issue", n, "run", r.ID, "err", err)
 	}
 	return nil
 }
 
 // postLaunch says on the issue that r has just started, and where to watch it.
-func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
+// aboutTier is what to say of a build's tier.
+func (e *Engine) postLaunch(ctx context.Context, r *runner.Run, aboutTier string) error {
 	now := e.now()
+	if aboutTier != "" {
+		aboutTier += fmt.Sprintf(" It runs `%s` at %s effort.\n\n", r.Model, r.Effort)
+	}
 	_, err := e.GitHub.CreateComment(ctx, r.Repo, r.Issue, fmt.Sprintf(
-		"The %s run `%s` started. Its time limit is %s, so it ends by %s.\n\n%s\n\n%s",
-		strings.ToLower(string(r.Lane)), r.ID, formatDuration(r.Deadline), now.Add(r.Deadline).UTC().Format(time.RFC3339), e.liveLink(r, now),
-		marker.MustEncode("launch", launchMarker{ID: r.ID, Lane: r.Lane, Model: r.Model, Branch: r.Branch})))
+		"The %s run `%s` started. Its time limit is %s, so it ends by %s.\n\n%s%s\n\n%s",
+		strings.ToLower(string(r.Lane)), r.ID, formatDuration(r.Deadline), now.Add(r.Deadline).UTC().Format(time.RFC3339), aboutTier, e.liveLink(r, now),
+		marker.MustEncode("launch", launchMarker{ID: r.ID, Lane: r.Lane, Model: r.Model, Branch: r.Branch, Tier: r.Tier, PlanTier: r.PlanTier})))
 	return err
 }
 
@@ -659,6 +670,9 @@ type planMarker struct {
 	Run string `json:"run"`
 	// Split is how many tickets the run proposed in place of a plan, 0 for a plan.
 	Split int `json:"split,omitempty"`
+	// Tier means that orthanc wrote a tier line below the header. Plans from before
+	// tiers have none.
+	Tier bool `json:"tier,omitempty"`
 }
 
 // planMarkerOpen is how the marker on a plan comment starts.
@@ -702,6 +716,16 @@ func (e *Engine) plan(comments []gh.Comment) (string, bool) {
 		// An edit broke it. The run gets the comment as it is.
 		return strings.TrimSpace(c.Body[:strings.LastIndex(c.Body, planMarkerOpen)]), true
 	}
+	body := planBody(c)
+	if m.Tier {
+		_, body, _ = cutTierLine(body)
+	}
+	return strings.TrimSpace(body), true
+}
+
+// planBody is a plan comment without its marker, footer and header. The tier line,
+// if it has one, comes first.
+func planBody(c gh.Comment) string {
 	i := strings.LastIndex(c.Body, planMarkerOpen)
 	_, below, _ := strings.Cut(c.Body[i:], "-->")
 	// GitHub's web editor can save a comment with CRLF line endings.
@@ -709,8 +733,7 @@ func (e *Engine) plan(comments []gh.Comment) (string, bool) {
 	body = strings.TrimSpace(body)
 	body = strings.TrimSpace(planFooterAtEnd.ReplaceAllLiteralString(body, ""))
 	body = strings.TrimPrefix(body, planHeader)
-	body = strings.TrimPrefix(body, legacyPlanHeader)
-	return strings.TrimSpace(body), true
+	return strings.TrimPrefix(body, legacyPlanHeader)
 }
 
 // questionMarker opens a question in orthanc's comment: the lane that asked,
@@ -812,8 +835,9 @@ func (e *Engine) postResult(ctx context.Context, c gh.Card, run *runner.State, k
 		if run.Outcome.Result.Kind == agentrun.Tickets {
 			return e.upsertPlan(ctx, repo, n, e.splitComment(run, run.Outcome.Result))
 		}
-		return e.upsertPlan(ctx, repo, n, fmt.Sprintf("%s\n\n%s\n%s and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n%s\n\n%s",
-			planHeader, body, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID})))
+		return e.upsertPlan(ctx, repo, n, fmt.Sprintf("%s\n\n%s\n\n%s\n%s and drag the card back to **Planning**. To approve it, drag the card to **Building**. "+
+			"To change only the build tier, edit the word after \"Build tier:\" to hard, normal, small or mechanical, then drag the card to **Building**.\n\n%s\n\n%s",
+			planHeader, tierLine(run.Outcome.Result), body, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID, Tier: true})))
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostRefinement:
@@ -1081,18 +1105,23 @@ func (e *Engine) retried(ctx context.Context, c gh.Card, run *runner.State) (boo
 	if err != nil {
 		return false, err
 	}
+	return e.retriedSince(c, run.Lane, run.ID, comments), nil
+}
+
+// retriedSince reports whether orthanc has retried a failure in l since the card
+// last moved, other than that of the run except.
+func (e *Engine) retriedSince(c gh.Card, l lane.Lane, except string, comments []gh.Comment) bool {
 	var since time.Time
 	if c.LastMove != nil {
 		since = c.LastMove.At
 	}
 	for _, cm := range comments {
 		var m retryMarker
-		if ok, _ := marker.Decode(cm.Body, "retry", &m); ok && e.isSelf(cm.Author) &&
-			m.Lane == run.Lane && m.Run != run.ID && cm.CreatedAt.After(since) {
-			return true, nil
+		if e.decodeLast(cm, "retry", &m) && m.Lane == l && m.Run != except && cm.CreatedAt.After(since) {
+			return true
 		}
 	}
-	return false, nil
+	return false
 }
 
 // deadline is the time limit for a run in l: its setting, else the default,
@@ -1177,7 +1206,7 @@ func (e *Engine) recordFinished(run *runner.State, cancelled bool) {
 	if run.Outcome != nil {
 		usage = run.Outcome.Usage
 	}
-	e.Metrics.RunFinished(run.Lane, outcome, run.Model, e.lengthOf(run, cancelled), usage)
+	e.Metrics.RunFinished(run.Lane, outcome, run.Model, run.Tier, e.lengthOf(run, cancelled), usage)
 }
 
 // lengthOf is how long run took. A cancelled one ends now.
@@ -1299,13 +1328,22 @@ func configOf(ctx context.Context, repo string) repoconfig.Loaded {
 	return st.loaded
 }
 
-// modelFor is the model for a run in l on repo.
-func (e *Engine) modelFor(ctx context.Context, repo string, l lane.Lane) string {
-	models := e.Models
+// modelFor is the model and effort for a run in l on repo. The repo's settings go
+// first, each by itself. A build's others come from its tier t.
+func (e *Engine) modelFor(ctx context.Context, repo string, l lane.Lane, t tier.Tier) (model, effort string) {
+	models, efforts := e.Models, e.Efforts
 	if models == nil {
 		models = DefaultModels
 	}
-	return configOf(ctx, repo).Settings.Model(l, models[l])
+	if efforts == nil {
+		efforts = DefaultEfforts
+	}
+	def := tier.Setting{Model: models[l], Effort: efforts[l]}
+	if l == lane.Building {
+		def = e.tiers()[t]
+	}
+	s := configOf(ctx, repo).Settings
+	return s.Model(l, def.Model), s.Effort(l, def.Effort)
 }
 
 // configBlocks says why no run may start in repo, or "" when one may.

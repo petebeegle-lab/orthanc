@@ -18,6 +18,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/marker"
 	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // What a card cost is added up from markers on its issue: each run's start
@@ -32,7 +33,11 @@ type launchMarker struct {
 	Lane   lane.Lane `json:"lane,omitempty"`
 	Model  string    `json:"model,omitempty"`
 	Branch string    `json:"branch,omitempty"`
-	Ended  *runEnd   `json:"ended,omitempty"` // nil until the run's end is recorded
+	// Tier is what a build ran at, and PlanTier what its plan chose. Both are empty
+	// for other runs, and for builds from before tiers.
+	Tier     tier.Tier `json:"tier,omitempty"`
+	PlanTier tier.Tier `json:"planTier,omitempty"`
+	Ended    *runEnd   `json:"ended,omitempty"` // nil until the run's end is recorded
 
 	// Not in the marker: when the run started, or if its start comment is missing,
 	// when the first comment about it was posted.
@@ -70,7 +75,7 @@ func (e *Engine) recordEnd(ctx context.Context, run *runner.State, cancelled boo
 	if err != nil {
 		return err
 	}
-	m := launchMarker{ID: run.ID, Lane: run.Lane, Model: run.Model, Branch: run.Branch, Ended: e.endOf(run, cancelled)}
+	m := launchMarker{ID: run.ID, Lane: run.Lane, Model: run.Model, Branch: run.Branch, Tier: run.Tier, PlanTier: run.PlanTier, Ended: e.endOf(run, cancelled)}
 	for _, c := range comments {
 		var was launchMarker
 		if !e.decodeLast(c, "launch", &was) || was.ID != run.ID {
@@ -205,7 +210,8 @@ func cardTotal(result string, runs []launchMarker, retried map[string]bool) metr
 	last := map[lane.Lane]earlier{}
 	byPhase := map[string]*metrics.CardPhase{}
 	pushed := false
-	model := metrics.NoModel
+	model, planned := metrics.None, metrics.None
+	raised := map[tier.Tier]bool{}
 	for _, r := range runs {
 		var phase string
 		switch before, again := last[r.Lane]; {
@@ -231,11 +237,9 @@ func cardTotal(result string, runs []launchMarker, retried map[string]bool) metr
 		last[r.Lane] = earlier{r.ID, phase, outcome}
 		if r.Lane == lane.Building {
 			pushed = pushed || r.Ended != nil && r.Ended.Pushed
-			switch m := cmp.Or(r.Model, metrics.UnknownModel); {
-			case model == metrics.NoModel || m == metrics.UnknownModel:
-				model = m
-			case model != m && model != metrics.UnknownModel:
-				model = metrics.Mixed
+			model, planned = oneOf(model, r.Model), oneOf(planned, string(r.PlanTier))
+			if r.Tier != r.PlanTier {
+				raised[r.Tier] = true
 			}
 		}
 		if byPhase[phase] == nil {
@@ -243,13 +247,28 @@ func cardTotal(result string, runs []launchMarker, retried map[string]bool) metr
 		}
 		byPhase[phase].Add(one)
 	}
-	card := metrics.Card{Result: result, Model: model}
+	card := metrics.Card{Result: result, Model: model, Tier: planned}
+	if i := slices.IndexFunc(tier.All, func(t tier.Tier) bool { return raised[t] }); i >= 0 {
+		card.Raised = tier.All[i]
+	}
 	for _, name := range metrics.Phases {
 		if p := byPhase[name]; p != nil {
 			card.Phases = append(card.Phases, *p)
 		}
 	}
 	return card
+}
+
+// oneOf adds what a build had, or "" if that isn't known, to what the card's
+// earlier builds had.
+func oneOf(earlier, build string) string {
+	switch {
+	case build == "" || earlier == metrics.Unknown:
+		return metrics.Unknown
+	case earlier == metrics.None || earlier == build:
+		return build
+	}
+	return metrics.Mixed
 }
 
 // maxCardChecks is how many closed cards one poll reads. It spreads out the
@@ -351,7 +370,7 @@ func (e *Engine) reportCard(ctx context.Context, c gh.Card) (settled bool, err e
 	if err != nil {
 		return false, err
 	}
-	e.Log.InfoContext(ctx, "card finished", "repo", repo, "issue", n, "result", result, "model", card.Model,
+	e.Log.InfoContext(ctx, "card finished", "repo", repo, "issue", n, "result", result, "model", card.Model, "tier", card.Tier,
 		"runs", total.Runs, "unknown_runs", total.NoUsage, "seconds", int64(total.Time.Seconds()),
 		"cost_usd", math.Round(total.Usage.CostUSD*1e4)/1e4, "tokens", tokensOf(total))
 	// A card that was closed, reopened and closed again is counted once for each
@@ -362,17 +381,30 @@ func (e *Engine) reportCard(ctx context.Context, c gh.Card) (settled bool, err e
 	return true, nil
 }
 
-// expectCards has the metrics ready for cards on the models that build now.
+// expectCards has the metrics ready for cards at each tier, on the model that it
+// builds with now. A retry, or a change of settings, can add a second model.
 func (e *Engine) expectCards(ctx context.Context, views []controller.View) {
 	if e.Metrics == nil || len(views) == 0 {
 		return
 	}
-	e.Metrics.ExpectCards(metrics.Mixed)
-	done := map[string]bool{}
+	done := map[[2]string]bool{}
+	expect := func(model, t string) {
+		if k := [2]string{model, t}; !done[k] {
+			done[k] = true
+			e.Metrics.ExpectCards(model, t)
+		}
+	}
+	expect(metrics.Mixed, metrics.Mixed)
 	for _, v := range views {
-		if m := e.modelFor(ctx, v.Card.Issue.Repo, lane.Building); !done[m] {
-			done[m] = true
-			e.Metrics.ExpectCards(m)
+		seen := map[string]bool{}
+		for _, t := range tier.All {
+			model, _ := e.modelFor(ctx, v.Card.Issue.Repo, lane.Building, t)
+			expect(model, string(t))
+			expect(metrics.Mixed, string(t))
+			if seen[model] { // a card can change between two tiers and keep its model
+				expect(model, metrics.Mixed)
+			}
+			seen[model] = true
 		}
 	}
 }
@@ -411,7 +443,7 @@ func cardReport(card metrics.Card) string {
 	default:
 		fmt.Fprintf(&b, " **The usage of %s is unknown and isn't included, nor is the time of %d of them.**", countRuns(t.NoUsage), t.NoTime)
 	}
-	b.WriteString("\n\n| | Runs | Time | Cost | Tokens |\n|---|---|---|---|---|\n")
+	b.WriteString(tierReport(card) + "\n\n| | Runs | Time | Cost | Tokens |\n|---|---|---|---|---|\n")
 	for _, p := range card.Phases {
 		cell := func(known string, missing int) string {
 			switch missing {
@@ -427,6 +459,26 @@ func cardReport(card metrics.Card) string {
 	}
 	b.WriteString("\nCosts are Claude Code's estimates at API prices, not money spent on a subscription. Tokens include cache reads and writes.")
 	return b.String()
+}
+
+// tierReport says which build tier a card's plan chose. It is empty if the card
+// was never built.
+func tierReport(card metrics.Card) string {
+	if card.Tier == metrics.None {
+		return ""
+	}
+	s := "\n\nBuild tier: " + card.Tier
+	switch card.Tier {
+	case metrics.Mixed:
+		s += ", because it changed between builds"
+	case metrics.Unknown:
+		s += ", because a build didn't record it"
+	}
+	s += "."
+	if card.Raised != "" {
+		s += fmt.Sprintf(" A retry raised a build to %s.", card.Raised)
+	}
+	return s
 }
 
 func tokensOf(p metrics.CardPhase) int64 {

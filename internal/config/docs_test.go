@@ -9,6 +9,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/petebeegle-lab/orthanc/internal/docscheck"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // jsonKeys lists the JSON key of each field of v, prefixed.
@@ -31,6 +32,7 @@ func configKeys() []string {
 	keys = append(keys, jsonKeys(agentFile{}, "agent.")...)
 	keys = append(keys, jsonKeys(Board{}, "boards[].")...)
 	keys = append(keys, jsonKeys(retroFile{}, "retro.")...)
+	keys = append(keys, jsonKeys(tier.Setting{}, "tiers.<tier>.")...)
 	return keys
 }
 

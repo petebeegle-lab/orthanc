@@ -13,6 +13,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // MinPollInterval keeps polling well inside GitHub's rate limits.
@@ -45,6 +47,8 @@ type Config struct {
 	// empty turns it off.
 	LabContext string
 	Retro      Retro
+	// Tiers is what each build tier runs on, with the defaults filled in.
+	Tiers tier.Settings
 }
 
 // Retro is the retro on a finished card's runs. It needs their transcripts,
@@ -87,18 +91,19 @@ type Board struct {
 }
 
 type file struct {
-	AppID             int64     `json:"appID"`
-	PrivateKeyPath    string    `json:"privateKeyPath"`
-	PollInterval      string    `json:"pollInterval"`
-	MaxConcurrentRuns *int      `json:"maxConcurrentRuns"`
-	UsageLimitBackoff string    `json:"usageLimitBackoff"`
-	Allowlist         []string  `json:"allowlist"`
-	Boards            []Board   `json:"boards"`
-	Agent             agentFile `json:"agent"`
-	LogsURL           string    `json:"logsURL"`
-	LiveURL           string    `json:"liveURL"`
-	LabContext        string    `json:"labContext"`
-	Retro             retroFile `json:"retro"`
+	AppID             int64                   `json:"appID"`
+	PrivateKeyPath    string                  `json:"privateKeyPath"`
+	PollInterval      string                  `json:"pollInterval"`
+	MaxConcurrentRuns *int                    `json:"maxConcurrentRuns"`
+	UsageLimitBackoff string                  `json:"usageLimitBackoff"`
+	Allowlist         []string                `json:"allowlist"`
+	Boards            []Board                 `json:"boards"`
+	Agent             agentFile               `json:"agent"`
+	LogsURL           string                  `json:"logsURL"`
+	LiveURL           string                  `json:"liveURL"`
+	LabContext        string                  `json:"labContext"`
+	Retro             retroFile               `json:"retro"`
+	Tiers             map[string]tier.Setting `json:"tiers"`
 }
 
 // Load reads and validates the config file at path.
@@ -209,6 +214,9 @@ func Parse(r io.Reader) (Config, error) {
 	if f.Retro.Enabled && f.LabContext == "" {
 		errs = append(errs, errors.New("retro.enabled needs labContext: a retro opens its pull request there"))
 	}
+	tiers, err := tier.Merge(f.Tiers)
+	c.Tiers = tiers
+	errs = append(errs, err)
 	agent, agentErrs := parseAgent(f.Agent)
 	c.Agent = agent
 	errs = append(errs, agentErrs...)

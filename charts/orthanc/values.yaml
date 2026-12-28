@@ -100,6 +100,17 @@ labContext: ""
 retro:
   enabled: false
 
+# What each build tier runs on. A plan names a tier for its build: hard, normal,
+# small or mechanical. A field you don't set keeps its default, and a model or
+# effort in a repository's .github/orthanc.yaml goes before both:
+#   hard:       claude-opus-5-6, high
+#   normal:     claude-opus-5-6, medium
+#   small:      claude-sonnet-5-6, medium
+#   mechanical: claude-haiku-5-5, medium
+# To compare Opus at low effort for small builds:
+#   tiers: {small: {model: claude-opus-5-6, effort: low}}
+tiers: {}
+
 pollInterval: 45s
 
 # The most agent Jobs running at once, across every board. Cards past the limit
