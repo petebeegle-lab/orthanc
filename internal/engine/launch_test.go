@@ -65,7 +65,7 @@ func TestALaunchPostsALinkToItsLiveLogsOnce(t *testing.T) {
 				"{from}", fmt.Sprint(now.Add(-time.Minute).UnixMilli()),
 			).Replace(liveTemplate)
 			want := "The " + strings.ToLower(string(l)) + " run `run1` started. Its time limit is 30m, so it ends by 2026-12-27T14:30:00Z.\n\n" +
-				"[Live logs](" + link + ")\n\n" + marker.MustEncode("launch", map[string]string{"id": "run1"})
+				"[Live logs](" + link + ")\n\n" + `<!-- orthanc:launch {"id":"run1","lane":"` + string(l) + `","model":"claude-opus-5-6","branch":"orthanc/7-add-the-thing"} -->`
 			if got := w.gh.comments[7][0].Body; got != want {
 				t.Errorf("comment =\n%s\nwant\n%s", got, want)
 			}

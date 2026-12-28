@@ -126,7 +126,7 @@ func (e *Engine) endRetro(ctx context.Context, st *runner.State) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if err := e.postOnce(ctx, run.Repo, run.Issue, "run", run.ID, said+"\n\n"+e.logsLink(&run),
+		if err := e.postOnce(ctx, run.Repo, run.Issue, run.ID, said+"\n\n"+e.logsLink(&run),
 			marker.MustEncode("retro", retroMarker{Run: run.ID})); err != nil {
 			return false, fmt.Errorf("comment on the issue: %w", err)
 		}
@@ -324,12 +324,7 @@ func (e *Engine) cardPRs(ctx context.Context, c gh.Card, trs []runner.Transcript
 // comment's last: a plan can quote one.
 func (e *Engine) hadRetro(comments []gh.Comment) bool {
 	return slices.ContainsFunc(comments, func(c gh.Comment) bool {
-		i := strings.LastIndex(c.Body, "<!-- orthanc:")
-		if i < 0 || !e.isSelf(c.Author) {
-			return false
-		}
-		ok, _ := marker.Decode(c.Body[i:], "retro", new(retroMarker))
-		return ok
+		return e.decodeLast(c, "retro", new(retroMarker))
 	})
 }
 

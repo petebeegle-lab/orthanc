@@ -192,7 +192,7 @@ func (f *fakeRuns) Launch(_ context.Context, r runner.Run) (runner.Run, error) {
 		return r, f.launchErr
 	}
 	r.ID = fmt.Sprintf("run%d", len(f.launched)+1)
-	st := &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Branch: r.Branch, PushRepo: r.PushRepo, Phase: runner.Pending, Created: time.Now(), Deadline: r.Deadline}
+	st := &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Model: r.Model, Branch: r.Branch, PushRepo: r.PushRepo, Phase: runner.Pending, Created: time.Now(), Deadline: r.Deadline}
 	// A crash part way through leaves the Job suspended.
 	if err := f.faults.do(func() { f.states[r.ID] = st }); err != nil {
 		return r, err
@@ -846,6 +846,7 @@ func TestAUsageLimitPutsTheRunOnHoldWithoutFailingIt(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
 			heldJob(w, "held", nil)
+			w.gh.commentAt(7, self, marker.MustEncode("launch", map[string]string{"id": "held"}), t0)
 			w.runs.states["held"].Outcome.ResetsAt = tc.resetsAt
 			w.observe(w.engine(2), [3]int{7, laneIndex(t, lane.Building), 0})
 
@@ -855,13 +856,13 @@ func TestAUsageLimitPutsTheRunOnHoldWithoutFailingIt(t *testing.T) {
 			if len(w.gh.moves) != 0 || len(w.runs.deleted) != 0 || len(w.runs.launched) != 0 {
 				t.Errorf("moves %v, deleted %v, launched %v: a hold changes none of these", w.gh.moves, w.runs.deleted, w.runs.launched)
 			}
-			cs := w.gh.comments[7]
+			cs := w.gh.others(7)
 			if len(cs) != 1 || !strings.Contains(cs[0].Body, "usage limit") || !strings.Contains(cs[0].Body, tc.want.Format(time.RFC3339)) || strings.Contains(cs[0].Body, "failed") {
 				t.Errorf("comments = %+v", cs)
 			}
 			// The next poll, with the hold recorded, says nothing more.
 			w.observe(w.engine(2), [3]int{7, laneIndex(t, lane.Building), 0})
-			if len(w.gh.comments[7]) != 1 || len(w.runs.launched) != 0 {
+			if len(w.gh.comments[7]) != 2 || len(w.runs.launched) != 0 {
 				t.Errorf("a second poll changed things: %+v, launched %v", w.gh.comments[7], launchedIssues(w))
 			}
 		})

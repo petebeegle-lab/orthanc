@@ -386,6 +386,13 @@ func (e *Engine) act(ctx context.Context, board gh.Board, saver *saver, c gh.Car
 func key(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLower(repo), n) }
 
 func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh.Card, run *runner.State, actions []Action) error {
+	// Before anything else, so that if it fails the next poll repeats it with the
+	// card and the Job as they were.
+	if run != nil && run.Done() {
+		if err := e.recordEnd(ctx, run, false); err != nil {
+			return fmt.Errorf("record how the run ended: %w", err)
+		}
+	}
 	for _, a := range actions {
 		var err error
 		switch a.Kind {
@@ -405,6 +412,12 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh
 				err = nil // already gone, and counted when it went
 			case err == nil:
 				e.recordFinished(run, a.Kind == CancelRun)
+			}
+			if err == nil && a.Kind == CancelRun {
+				// After the stop, so that a GitHub error can't keep the run going.
+				if err := e.recordEnd(ctx, run, true); err != nil {
+					e.Log.ErrorContext(ctx, "record how the run ended; the card's total will count it as unknown", "issue", run.Issue, "run", run.ID, "err", err)
+				}
 			}
 		case Post:
 			err = e.post(ctx, c, run, a.Post)
@@ -564,9 +577,11 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 // postLaunch says on the issue that r has just started, and where to watch it.
 func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
 	now := e.now()
-	return e.postOnce(ctx, r.Repo, r.Issue, "launch", r.ID, fmt.Sprintf(
-		"The %s run `%s` started. Its time limit is %s, so it ends by %s.\n\n%s",
-		strings.ToLower(string(r.Lane)), r.ID, formatDuration(r.Deadline), now.Add(r.Deadline).UTC().Format(time.RFC3339), e.liveLink(r, now)))
+	_, err := e.GitHub.CreateComment(ctx, r.Repo, r.Issue, fmt.Sprintf(
+		"The %s run `%s` started. Its time limit is %s, so it ends by %s.\n\n%s\n\n%s",
+		strings.ToLower(string(r.Lane)), r.ID, formatDuration(r.Deadline), now.Add(r.Deadline).UTC().Format(time.RFC3339), e.liveLink(r, now),
+		marker.MustEncode("launch", launchMarker{ID: r.ID, Lane: r.Lane, Model: r.Model, Branch: r.Branch})))
+	return err
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
@@ -743,26 +758,26 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostRefinement:
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf("**Proposed description** from the refining run:\n\n%s\n\n%s\n\n%s",
 			markRefinement(run, body), refinementFooter, e.logsLink(run)))
 	case PostQuestion:
 		body, err := e.markQuestion(ctx, repo, n, run.Lane, body)
 		if err != nil {
 			return err
 		}
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"**The %s run has a question** and stopped until it's answered:\n\n%s\n\nAnswer in a comment, then drag the card back to **%s**.\n\n%s",
 			strings.ToLower(string(run.Lane)), body, run.Lane, e.logsLink(run)))
 	case PostNoChanges:
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", escapeMarkers(body), e.logsLink(run)))
 	case PostRetry:
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\nRetrying once. %s",
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run)),
 			marker.MustEncode("retry", retryMarker{Run: run.ID, Lane: run.Lane}))
 	case PostFailure:
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\n%s\n\nDrag the card back to **%s** to try again.",
 			strings.ToLower(string(run.Lane)), e.failureReason(run), e.logsLink(run), run.Lane))
 	case PostTimeout:
@@ -773,7 +788,7 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 		case lane.Building:
 			smaller = "comment with what to leave out and drag it to **Planning** for a smaller plan. To run it again as it is, drag it back to **Building**."
 		}
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run timed out after %s. It isn't retried, because another run would get the same time limit.%s\n\nThe card is probably too big for one run. Split it into smaller cards, or %s\n\n%s",
 			strings.ToLower(string(run.Lane)), e.timeLimit(run), prefixed("\n\n", savedWork(c, run)), smaller, e.logsLink(run)))
 	case PostLate:
@@ -792,14 +807,14 @@ func (e *Engine) post(ctx context.Context, c gh.Card, run *runner.State, kind Po
 			what = escapeMarkers(splitText(body, number(run.Outcome.Result.Tickets))) +
 				"\n\nThis split can't be approved. For one that can, drag the card back to **Planning**."
 		}
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
 			strings.ToLower(string(run.Lane)), c.Lane, what, e.logsLink(run)))
 	case PostHeld:
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"Hit the Claude usage limit. The run is on hold and will retry at %s.\n\n%s", e.retryAt(run.Outcome).UTC().Format(time.RFC3339), e.logsLink(run)))
 	case PostCancelled:
-		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
+		return e.postOnce(ctx, repo, n, run.ID, fmt.Sprintf(
 			"Stopped the %s run: the card moved to **%s**.\n\n%s", strings.ToLower(string(run.Lane)), c.Lane, e.logsLink(run)))
 	}
 	return fmt.Errorf("unknown post kind %d", kind)
@@ -869,22 +884,21 @@ type runMarker struct {
 	ID string `json:"id"`
 }
 
-// postOnce comments on issue or PR n unless orthanc already posted a comment of
-// this kind for this run. The kind is that of the marker it leaves: "launch" for
-// the comment when a run starts, "run" for the one when it ends. Each has its
-// own, or the first would stop the second.
-func (e *Engine) postOnce(ctx context.Context, repo string, n int, kind, runID, body string, extra ...string) error {
+// postOnce comments on issue or PR n about a run's end, unless orthanc already
+// did. It knows by the comment's "run" marker. The comment when a run starts has
+// a marker of its own, or it would stop this one.
+func (e *Engine) postOnce(ctx context.Context, repo string, n int, runID, body string, extra ...string) error {
 	comments, err := e.GitHub.Comments(ctx, repo, n)
 	if err != nil {
 		return err
 	}
 	for _, c := range comments {
 		var m runMarker
-		if ok, _ := marker.Decode(c.Body, kind, &m); ok && m.ID == runID && e.isSelf(c.Author) {
+		if ok, _ := marker.Decode(c.Body, "run", &m); ok && m.ID == runID && e.isSelf(c.Author) {
 			return nil
 		}
 	}
-	_, err = e.GitHub.CreateComment(ctx, repo, n, strings.Join(append([]string{body, marker.MustEncode(kind, runMarker{ID: runID})}, extra...), "\n\n"))
+	_, err = e.GitHub.CreateComment(ctx, repo, n, strings.Join(append([]string{body, marker.MustEncode("run", runMarker{ID: runID})}, extra...), "\n\n"))
 	return err
 }
 
@@ -921,7 +935,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		if !run.Outcome.Pushed {
 			lead = "The building run made no new commits, so this pull request is unchanged. It said:"
 		}
-		return e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
+		return e.postOnce(ctx, repo, pr.Number, run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
 	}
 	if !run.Outcome.Pushed {
 		// It was open when the lane was decided. The next poll decides again.
@@ -1044,24 +1058,33 @@ func (e *Engine) recordFinished(run *runner.State, cancelled bool) {
 	if run == nil {
 		return
 	}
-	outcome := "cancelled"
-	if !cancelled {
-		outcome = outcomeLabel(run)
-	}
+	outcome := endLabel(run, cancelled)
 	e.Log.Info("run finished", "job_name", runner.JobName(run.Issue, run.ID), "lane", strings.ToLower(string(run.Lane)), "outcome", outcome)
 	if e.Metrics == nil {
 		return
-	}
-	start := startOf(run)
-	end := run.Finished
-	if cancelled || end.IsZero() {
-		end = e.now()
 	}
 	var usage *agentrun.Usage
 	if run.Outcome != nil {
 		usage = run.Outcome.Usage
 	}
-	e.Metrics.RunFinished(run.Lane, outcome, run.Model, max(end.Sub(start), 0), usage)
+	e.Metrics.RunFinished(run.Lane, outcome, run.Model, e.lengthOf(run, cancelled), usage)
+}
+
+// lengthOf is how long run took. A cancelled one ends now.
+func (e *Engine) lengthOf(run *runner.State, cancelled bool) time.Duration {
+	end := run.Finished
+	if cancelled || end.IsZero() {
+		end = e.now()
+	}
+	return max(end.Sub(startOf(run)), 0)
+}
+
+// endLabel is outcomeLabel, or cancelled for a run that was stopped.
+func endLabel(run *runner.State, cancelled bool) string {
+	if cancelled {
+		return "cancelled"
+	}
+	return outcomeLabel(run)
 }
 
 // outcomeLabel names how a finished run ended, for the metrics and the log.
