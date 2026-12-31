@@ -16,7 +16,7 @@ order.
 | `Planning` | an agent | An agent reads the issue and posts a plan comment. For an issue too big for one pull request, it may propose [smaller tickets](#splitting-a-big-issue) instead. |
 | `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
 | `Building` | an agent | An agent builds the change, and orthanc opens a pull request. If the plan is a split, orthanc creates its tickets instead. |
-| `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's comments, reviews, inline comments and diff. |
+| `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's description, comments, reviews, inline comments and diff. It treats the description as an earlier run's claims to check, not as feedback, so put what you want changed in a comment or review. |
 | `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing, or GitHub [refused](#when-github-refuses-a-ticket) part of a split. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
 | `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
 

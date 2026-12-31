@@ -428,9 +428,16 @@ needs only a different secret.
   from GitHub: the issue, its comments, the plan comment and the last question.
 - A Building run whose branch has an open pull request also gets
   `/context/pr.md` and `/context/pr.diff`. The first holds the PR's comments,
-  reviews and inline review comments, resolved threads included. The PR's
-  description is left out, because orthanc wrote it.
-- Only allowlisted authors' text goes into the context, and orthanc's own
+  reviews and inline review comments, resolved threads included.
+- `pr.md` also quotes the PR's description, when orthanc's App or an allowlisted
+  person opened the PR. It is usually the summary of the run that opened it: its
+  test evidence, its departures from the plan and its open points. The file and
+  the prompt call it claims to check, not feedback, because an agent wrote it and
+  later commits may have outdated it. Every line is quoted and any `<!--` is
+  escaped, so a heading in it can't pass for a person's comment, nor a copied
+  marker for orthanc's. A retro's `pr.md` holds it too.
+- Apart from that description and the issues orthanc created, only allowlisted
+  authors' text goes into the context, and orthanc's own
   comments never do, even if the App is on the allowlist. The plan, the
   last question and, for Refining only, the last proposal are the exceptions, and
   each has its own file. All are found by
@@ -479,7 +486,9 @@ needs only a different secret.
 
 **Why.** It keeps GitHub as the only memory. Context stays bounded instead of
 growing with every round. A run that starts without the review finds nothing
-to do and blocks the card, so a missing review must not pass unnoticed. An
+to do and blocks the card, so a missing review must not pass unnoticed. A
+rebuild that didn't see the PR's description repeated checks already done and
+dropped a departure from the plan that the first run had reported. An
 answer such as "the second one" means nothing without its question. A person
 approves the plan they see in the comment, so the run must build from all of
 it: an extra footer does no harm, and a missing half does.
@@ -717,8 +726,11 @@ would make the board untrustworthy.
   that one merged. The check is on the issue's author, which no edit changes. A marker or a
   parent link doesn't count: anyone can copy the first, and removing the second
   would hide the ticket's text.
-- That lets the text in. It doesn't make it an approved plan: only a split's record does
-  (see "A split is created only once a person approves it").
+- The description of a pull request that orthanc's App opened counts too, by the
+  same check on the author. An agent wrote it, so it reaches a later run only as quoted
+  claims to check (see "Every run starts a fresh session").
+- For an issue, that lets the text in. It doesn't make it an approved plan: only a
+  split's record does (see "A split is created only once a person approves it").
 - orthanc takes an issue, a comment, a pull request or a card move as its own only
   when GitHub says a bot did it and the login is its App's. A person can have a
   login like the App's name. They are treated like anyone else: markers in their
@@ -726,7 +738,8 @@ would make the board untrustworthy.
   allowlist. GitHub gives the account's type on every read, so orthanc stores
   nothing about it.
 - Edits aren't attributed. Someone with write access can edit an allowlisted
-  person's text, a plan or a ticket, and orthanc doesn't check who did.
+  person's text, a plan, a ticket or a pull request's description, and orthanc
+  doesn't check who did. Each of them can reach a run that way.
 
 **Why.** Text is the only way to steer an agent, so text from strangers is
 prompt injection. The rule holds even if a repo becomes public.
