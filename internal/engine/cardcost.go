@@ -34,7 +34,10 @@ type launchMarker struct {
 	Branch string    `json:"branch,omitempty"`
 	Ended  *runEnd   `json:"ended,omitempty"` // nil until the run's end is recorded
 
-	at time.Time // when the comment was posted; not in the marker
+	// Not in the marker: when the run started, or if its start comment is missing,
+	// when the first comment about it was posted.
+	at       time.Time
+	recorded bool // whether it was found by its start comment
 }
 
 // runEnd is how a run ended. Its outcome is one of orthanc_runs_total's.
@@ -42,6 +45,9 @@ type runEnd struct {
 	Outcome string          `json:"outcome"`
 	Seconds int64           `json:"seconds"`
 	Pushed  bool            `json:"pushed,omitempty"`
+	Limit   int64           `json:"limit,omitempty"` // the time limit it had, in seconds
+	Saved   bool            `json:"saved,omitempty"` // the last commit it pushed is agentrun.UnfinishedSubject
+	Why     string          `json:"why,omitempty"`   // for a failed run; see whyFailed
 	Usage   *agentrun.Usage `json:"usage,omitempty"` // nil when it isn't known
 }
 
@@ -84,11 +90,14 @@ func (e *Engine) recordEnd(ctx context.Context, run *runner.State, cancelled boo
 }
 
 func (e *Engine) endOf(run *runner.State, cancelled bool) *runEnd {
-	end := &runEnd{Outcome: endLabel(run, cancelled), Seconds: int64(e.lengthOf(run, cancelled).Round(time.Second).Seconds())}
+	end := &runEnd{Outcome: endLabel(run, cancelled), Seconds: int64(e.lengthOf(run, cancelled).Round(time.Second).Seconds()), Limit: int64(run.Deadline.Seconds())}
 	if o := run.Outcome; o != nil {
-		end.Pushed, end.Usage = o.Pushed, o.Usage
+		end.Pushed, end.Saved, end.Usage = o.Pushed, o.Saved, o.Usage
 	} else if run.RetryAt != nil && !cancelled {
 		end.Outcome = outcomeUsageLimit // the outcome went with the pod during the hold
+	}
+	if end.Outcome == outcomeFailed {
+		end.Why = whyFailed(run)
 	}
 	return end
 }
@@ -121,11 +130,21 @@ func (e *Engine) runRecords(comments, onPRs []gh.Comment) (runs []launchMarker, 
 		m.at = c.CreatedAt
 		// A run can have several comments. One can also be there twice, if GitHub
 		// took it but didn't confirm.
-		if i := slices.IndexFunc(runs, func(o launchMarker) bool { return o.ID == m.ID }); i < 0 {
+		i := slices.IndexFunc(runs, func(o launchMarker) bool { return o.ID == m.ID })
+		if i < 0 {
 			runs = append(runs, m)
-		} else if m.Ended != nil {
-			runs[i] = m
+			return
 		}
+		was := runs[i]
+		if !m.recorded || was.Ended != nil && m.Ended == nil {
+			return
+		}
+		// Its start comment tells when it ran. A revised plan is in the first plan's
+		// comment, which is older than the run.
+		if was.recorded {
+			m.at = was.at
+		}
+		runs[i] = m
 	}
 	for _, c := range comments {
 		var (
@@ -139,6 +158,7 @@ func (e *Engine) runRecords(comments, onPRs []gh.Comment) (runs []launchMarker, 
 			full = full || started.Lane != ""
 			// The marker is from before it held the lane if it has none.
 			started.Lane = cmp.Or(started.Lane, laneIn(c.Body))
+			started.recorded = true
 			add(started, c)
 		case e.decodeLast(c, "retry", &again):
 			retried[again.Run] = true

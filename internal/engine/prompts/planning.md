@@ -2,11 +2,15 @@ You are planning GitHub issue #{{.Number}} in {{.Repo}}: "{{.Title}}".
 
 The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan or split, and comments after it in issue.md are the human's feedback on it: revise it to answer them.{{if .HasQuestion}}
 
-/context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work.{{end}}
+/context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work.{{end}}{{if .LastRun}}
+
+{{.LastRun}}{{end}}
 
 {{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in plans, commits and pull requests. Never quote it, link to it or name its paths. Dated retro pages, in `retros/`, are not part of it: if a page links to one, carry on without it.
 
 {{end}}Read the repository's AGENTS.md (or CLAUDE.md) and the code the issue touches before you plan. Change no files: this run's commits are discarded. Long command output is cut, and a failed command's is cut to about 10,000 characters. Read large files in parts, and send the output of a long check to a file in /tmp, so that you can search it without running it again.
+
+{{.Budget}}
 
 If you have the `codebase-design` and `tdd` skills, use them to choose where to test. With or without them, list those places in the plan, each with what a test there catches and misses. Nobody can answer during this run: where a skill says to confirm a choice with the user, put your choice in the plan. Approving the plan approves it.
 

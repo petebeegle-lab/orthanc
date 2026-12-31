@@ -360,9 +360,9 @@ need a person, and retrying again would burn subscription quota on a run that
 keeps failing. Keeping the count in a comment keeps GitHub the only state.
 
 A timeout isn't transient. The retry gets the same time limit. A Building retry
-would start from the pushed commits, but without knowing why the first run ran
-out of time, and a Planning retry would start from nothing, so either is likely
-to time out too. The fix is a smaller card, and choosing how to split it needs a
+would start from the pushed commits, and would be told that the first run ran out
+of time, but not which steps used it up. A Planning retry would start from nothing.
+Either is likely to time out too. The fix is a smaller card, and choosing how to split it needs a
 person. The cost is that a run that was only unlucky, on a slow node for
 example, waits for someone to drag it back.
 
@@ -464,6 +464,13 @@ needs only a different secret.
 - `/context/refinement.md` holds the last proposal, and when it was posted. Only
   Refining gets it (see "Refining proposes a description in a comment"). If an
   edit removed its end marker, all that follows is kept.
+- The prompt says how long the run has, when Claude is stopped, and how many CPUs it
+  has. The limit is the one its Job gets.
+- If the lane's last run on the issue failed, timed out or hit the usage limit, the
+  prompt has a short note: how that run ended, where its work is, and what to do
+  differently. It comes only from that run's record (see "A card's total comes from
+  its runs' start comments"), in fixed sentences. The failure's reason is left out,
+  because it can hold text the agent wrote. Without a recorded end there is no note.
 - The agent's question, like a proposal, sits between two markers, and any `<!--` in it is
   escaped, so text that quotes a marker can't be read as one.
 - The diff is at most 256 KiB, and less when the rest of the context leaves
@@ -482,7 +489,9 @@ growing with every round. A run that starts without the review finds nothing
 to do and blocks the card, so a missing review must not pass unnoticed. An
 answer such as "the second one" means nothing without its question. A person
 approves the plan they see in the comment, so the run must build from all of
-it: an extra footer does no harm, and a missing half does.
+it: an extra footer does no harm, and a missing half does. A run that doesn't know
+its time limit, or how the last one ended, can spend its time on the same slow
+steps. A few fixed sentences tell it that without bringing the old session back.
 
 **Rules out.** `--resume` and storing transcripts on a volume.
 
@@ -1129,9 +1138,16 @@ anything.
 
 - Every run in an agent lane has a comment from its start. Its hidden `launch`
   marker holds the run's ID, lane, model and branch. When the run ends, orthanc
-  edits the marker to add the outcome, the time it took, whether it pushed, and the
-  usage Claude reported. The visible text stays the same, and an edit notifies
+  edits the marker to add the outcome, the time it took, its time limit, whether it
+  pushed, whether its last commit holds changes that were saved for it, and the
+  usage Claude reported. A failed run also gets one fixed word for why, chosen from
+  which parts of its outcome are there and never from their text. The visible text stays the same, and an edit notifies
   nobody.
+- The next run in the lane is told how the last one ended from this record alone (see
+  "Every run starts a fresh session").
+- Runs are put in order by their start comments. A result comment's time is used only
+  when there is none: a revised plan is in the first plan's comment, which is older
+  than its run.
 - A finished run is recorded before its result is posted, its card moved, or its Job
   held or deleted. If the write fails in a way that can pass, such as a server error
   or a rate limit, nothing else has happened, and the next poll repeats it. A recorded

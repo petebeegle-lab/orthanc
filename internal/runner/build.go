@@ -34,6 +34,12 @@ const MaxDeadline = 50 * time.Minute
 // short limit gives finish half of it instead.
 const FinishMargin = 3 * time.Minute
 
+// StopAfter is how long after its launch a run with the given time limit has
+// Claude stopped.
+func StopAfter(limit time.Duration) time.Duration {
+	return limit - min(FinishMargin, limit/2)
+}
+
 // Labels on every object of a run.
 const (
 	LabelManagedBy   = "app.kubernetes.io/managed-by"
@@ -260,7 +266,7 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 	if !r.Launched.IsZero() {
 		// A time, not a duration: the steps before claude, and the wait for a
 		// node, use up the Job's deadline too.
-		stop := r.Launched.Add(deadline - min(FinishMargin, deadline/2))
+		stop := r.Launched.Add(StopAfter(deadline))
 		claudeEnv = append(claudeEnv, corev1.EnvVar{Name: agentrun.EnvStopAt, Value: stop.UTC().Format(time.RFC3339)})
 	}
 	claudeMounts := []corev1.VolumeMount{workspace,
