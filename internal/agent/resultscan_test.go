@@ -35,6 +35,9 @@ func TestFinishDropsAResultThatHoldsACredential(t *testing.T) {
 	ticket := func(title, body string) string {
 		return `{"kind":"tickets","body":"x","tickets":[{"title":"One","body":"x"},{"title":"` + title + `","body":"` + body + `"}]}`
 	}
+	tiered := func(tier, reason string) string {
+		return `{"kind":"tickets","body":"x","tickets":[{"title":"One","body":"x"},{"title":"Two","body":"x","tier":"` + tier + `","tierReason":"` + reason + `"}]}`
+	}
 	proposal := func(repo, title, body string) string {
 		return `{"kind":"summary","body":"x","proposals":[{"repo":"o/r","title":"One","body":"x"},{"repo":"` + repo + `","title":"` + title + `","body":"` + body + `"}]}`
 	}
@@ -52,6 +55,10 @@ func TestFinishDropsAResultThatHoldsACredential(t *testing.T) {
 		"in a ticket's body":                 ticket("Two", claudeCred),
 		"JSON-escaped in a ticket's title":   ticket(jsonEscaped(claudeCred), "x"),
 		"JSON-escaped in a ticket's body":    ticket("Two", jsonEscaped(claudeCred)),
+		"in a ticket's tier":                 tiered(claudeCred, "x"),
+		"in a ticket's tier reason":          tiered("small", claudeCred),
+		"JSON-escaped in a ticket's tier":    tiered(jsonEscaped(claudeCred), "x"),
+		"JSON-escaped in its tier's reason":  tiered("small", jsonEscaped(claudeCred)),
 		"in a proposal's title":              proposal("o/r", claudeCred, "x"),
 		"JSON-escaped in a proposal's repo":  proposal(jsonEscaped(claudeCred), "Two", "x"),
 		"JSON-escaped in a proposal's title": proposal("o/r", jsonEscaped(claudeCred), "x"),

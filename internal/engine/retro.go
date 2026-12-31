@@ -409,7 +409,7 @@ func (e *Engine) retroRun(ctx context.Context, c gh.Card, trs []runner.Transcrip
 		return nil, err
 	}
 	if hasPlan {
-		files["plan.md"] = plan
+		files["plan.md"] = plan.text
 	}
 	pr := merged[0]
 	text, err := e.prContext(ctx, repo, &pr)

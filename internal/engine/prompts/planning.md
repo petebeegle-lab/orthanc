@@ -42,7 +42,9 @@ Name the tier the build should run at, and why in one line. It sets how much mod
 
 Pick `normal` when unsure. Name the tier in your result, not in the plan's text: it is shown above the plan, and the person who approves the plan can change it.{{if .Tier}} The current plan's tier is `{{.Tier}}`, which the person may have set. Keep it unless the work has changed.{{end}}{{if .TierLost}} The current plan's "Build tier:" line can't be read: a person may have mistyped or deleted the tier they wanted. Choose one again. Start your reason by saying so, for them to check.{{end}}
 
-A split has no tier.
+If the issue's description starts with a "Build tier:" line, the issue is probably a ticket of an earlier split, and that is its tier so far, which a person may have set. Unless you were told a current plan's tier above, keep it if the work hasn't changed. Your result's tier replaces it. Don't copy the line into the plan.
+
+A split has no tier of its own. Give each of its tickets one, with a reason, judged the same way: by the work left once that ticket's plan is written.
 
 ## Splitting a big issue
 
@@ -55,7 +57,7 @@ When you split:
 - For a wide mechanical change that can't land in one slice, expand, migrate, contract: add the new form beside the old, move the callers over in batches, then remove the old form.
 - List the tickets in the order to build them. Each may rely on the ones before it, and on none after it.
 - Say which earlier tickets block each one, in `blockedBy`. A ticket blocks a later one when the later one can't be built, or can't pass its tests, until the earlier one is merged. Coming first in the build order, or changing the same file, isn't enough. List only direct blockers: if 3 needs 2 and 2 needs 1, then 3 lists only 2.
-- When you revise a split, start from the "Blocked by" lines in /context/plan.md, which include the person's edits. Renumber them if the tickets change. Don't write such a line in a ticket's body.
+- When you revise a split, start from the "Blocked by" and "Build tier" lines in /context/plan.md, which include the person's edits. Renumber the blockers if the tickets change. Keep a ticket's tier unless its work has changed. If its line says that the tier was gone or couldn't be read, choose again and start the reason by saying so. Don't write either line in a ticket's body.
 - Together they cover the whole issue. If you leave something out, say so in the reason.
 - Make each body a plan that a run can build from with no more planning: the goal, the approach, the files to change and the tests to write first. It has to make sense without the original issue or the other tickets, because the run sees neither. Name another ticket by its title: it has no number yet.
 
@@ -77,6 +79,6 @@ This issue was split before. /context/tickets.md lists the tickets that were cre
 
 When you are done, write {{.ResultFile}} as JSON: {"kind": "plan", "body": "<the plan, in Markdown>", "tier": "<hard, normal, small or mechanical>", "tierReason": "<why, in one line>"}.
 
-For a split, write this instead, with 2 to 10 tickets, titles of one line and at most 256 characters, and at most 50,000 characters in all: {"kind": "tickets", "body": "<why it is split, and why this way>", "tickets": [{"title": "<title>", "body": "<that ticket's plan, in Markdown>"}, {"title": "<title>", "body": "<plan>", "blockedBy": [1]}]}. `blockedBy` holds the numbers of earlier tickets in the list, counting from 1. Leave it out when nothing blocks the ticket.
+For a split, write this instead, with 2 to 10 tickets, titles of one line and at most 256 characters, and at most 50,000 characters in all: {"kind": "tickets", "body": "<why it is split, and why this way>", "tickets": [{"title": "<title>", "body": "<that ticket's plan, in Markdown>", "tier": "<its tier>", "tierReason": "<why, in one line>"}, {"title": "<title>", "body": "<plan>", "tier": "<its tier>", "tierReason": "<why>", "blockedBy": [1]}]}. `blockedBy` holds the numbers of earlier tickets in the list, counting from 1. Leave it out when nothing blocks the ticket.
 
 If you cannot plan without an answer from the human, write {"kind": "question", "body": "<the question, and what depends on it>"} instead.

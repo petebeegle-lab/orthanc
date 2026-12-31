@@ -116,9 +116,12 @@ type Ticket struct {
 	// BlockedBy is the tickets to merge before this one, by their place in the
 	// split, from 1. Only earlier tickets count, so there can't be a cycle.
 	BlockedBy []int `json:"blockedBy,omitempty"`
+	// Tier and TierReason are for this ticket's own build, as in Result.
+	Tier       string `json:"tier,omitempty"`
+	TierReason string `json:"tierReason,omitempty"`
 }
 
-// tierNotText is the Tier of a result whose tier isn't a string.
+// tierNotText is the Tier of a result or a ticket whose tier isn't a string.
 const tierNotText = "(not text)"
 
 // UnmarshalJSON decodes a result. A bad blockedBy gives an error that names its
@@ -131,7 +134,9 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 		plain
 		Tickets []struct {
 			Ticket
-			BlockedBy json.RawMessage `json:"blockedBy"`
+			BlockedBy  json.RawMessage `json:"blockedBy"`
+			Tier       json.RawMessage `json:"tier"`
+			TierReason json.RawMessage `json:"tierReason"`
 		} `json:"tickets"`
 		Proposals  json.RawMessage `json:"proposals"`
 		Tier       json.RawMessage `json:"tier"`
@@ -142,22 +147,29 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	*r = Result(v.plain)
-	if len(v.Tier) > 0 && json.Unmarshal(v.Tier, &r.Tier) != nil {
-		r.Tier = tierNotText
-	}
-	if len(v.TierReason) > 0 && json.Unmarshal(v.TierReason, &r.TierReason) != nil {
-		r.TierReason = ""
-	}
+	r.Tier, r.TierReason = decodeTier(v.Tier, v.TierReason)
 	for i, t := range v.Tickets {
 		if len(t.BlockedBy) > 0 && json.Unmarshal(t.BlockedBy, &t.Ticket.BlockedBy) != nil {
 			return fmt.Errorf("ticket %d has a blockedBy that isn't a list of ticket numbers", i+1)
 		}
 		t.Ticket.BlockedBy = SortBlockers(t.Ticket.BlockedBy)
+		t.Ticket.Tier, t.Ticket.TierReason = decodeTier(t.Tier, t.TierReason)
 		r.Tickets = append(r.Tickets, t.Ticket)
 	}
 	r.Proposals = decodeProposals(v.Proposals)
 	r.RemainingChecks = decodeChecks(v.Checks)
 	return nil
+}
+
+// decodeTier reads a tier and its reason, either of which can be missing or no string.
+func decodeTier(name, reason json.RawMessage) (t, why string) {
+	if len(name) > 0 && json.Unmarshal(name, &t) != nil {
+		t = tierNotText
+	}
+	if len(reason) > 0 && json.Unmarshal(reason, &why) != nil {
+		why = ""
+	}
+	return t, why
 }
 
 // UnusableChecks stands for a list of remaining checks that can't be used. With no

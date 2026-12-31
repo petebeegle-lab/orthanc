@@ -216,7 +216,7 @@ func TestApprovingASplitCreatesItsTicketsInOrder(t *testing.T) {
 
 			w.wantCreated("Read the file", "Show the file", "Write the file")
 			for i, tk := range w.gh.tickets {
-				if tk.Body != threeTickets[i].Body || tk.Milestone != milestone {
+				if tk.Body != unnamedLine+"\n\n"+threeTickets[i].Body || tk.Milestone != milestone {
 					t.Errorf("ticket %d = %+v, want the proposal's text and milestone %q", i+1, tk, milestone)
 				}
 			}
@@ -268,8 +268,8 @@ func TestATicketIsBuiltFromItsDescriptionAsItReadsNow(t *testing.T) {
 			r := w.start(lane.Building)
 
 			wantAll(t, r.Context["issue.md"], tk.Title, tk.Body)
-			if r.Context["plan.md"] != tk.Body {
-				t.Errorf("plan.md = %q, want %q", r.Context["plan.md"], tk.Body)
+			if want := strings.TrimPrefix(tk.Body, unnamedLine+"\n\n"); r.Context["plan.md"] != want {
+				t.Errorf("plan.md = %q, want %q", r.Context["plan.md"], want)
 			}
 			wantAll(t, r.Prompt, "The approved plan is in /context/plan.md")
 		})
@@ -648,12 +648,12 @@ func TestALateSplitIsReportedAndCannotBeApproved(t *testing.T) {
 func TestATicketsRetroGetsItsDescriptionAsThePlan(t *testing.T) {
 	w := newRetroWorld(t)
 	is := &w.cards[0].Issue
-	is.Author, is.Body, is.Number = app, "Read it.", 200
+	is.Author, is.Body, is.Number = app, unnamedLine+"\n\nRead it.", 200
 	for i := range w.saved.kept {
 		w.saved.kept[i].Issue = 200
 	}
 	w.gh.tickets = []*fakeTicket{{SubIssue: gh.SubIssue{Number: 200}}}
-	w.gh.human(7, self, `<!-- orthanc:split {"run":"x","created":[{"n":1,"issue":200,"id":"I"}],"done":true} -->`)
+	w.gh.human(7, self, `<!-- orthanc:split {"run":"x","created":[{"n":1,"issue":200,"id":"I","tier":true}],"done":true} -->`)
 	w.poll()
 	if len(w.runs.launched) != 1 || w.runs.launched[0].Context["plan.md"] != "Read it." {
 		t.Errorf("launched %+v, want a retro with the description as its plan", w.runs.launched)

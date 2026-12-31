@@ -500,10 +500,23 @@ needs only a different secret.
   unreadable, the run is told that instead, and says so in its reason: the new plan
   replaces the line, so nothing else would. It is told nothing of a `normal` that
   orthanc wrote because the plan named no tier, since nobody chose that.
-- Whatever can't be read is `normal`: no plan, a plan from before tiers, a ticket of a
-  split, no tier named, a name that isn't one, or a line that an edit broke or
-  removed. The plan comment or the build's start comment says so when something was
-  wrong. A bad name never fails a run.
+- **Each ticket of a split has a tier of its own,** in the same kind of line. In the split
+  it is below the ticket's blockers, or above them if a person swapped the two. Approving
+  the split makes it the first line of the ticket's description, as the person left it.
+  The ticket's build reads it from there and leaves it out of `plan.md`. The
+  description is already the ticket's plan, and a person can see and edit the tier in it.
+  Once the ticket has a plan comment, that comment's tier counts instead, even if it
+  names none.
+- The split's plan marker, and each ticket's entry in the record on the parent, say that
+  orthanc wrote the line. Without that, a description that starts with "Build tier:" is
+  only text, and the build is `normal`, as for tickets from before this.
+- A ticket's line that an edit of the split broke or removed doesn't stop the approval.
+  orthanc writes `normal` in the description, with what the line said. By the time of the
+  build that is a line like any other, so the finished record comment lists these tickets too.
+  Their entries in the record hold what to say, so a restart doesn't lose it.
+- Whatever can't be read is `normal`: no plan, a plan or a ticket from before tiers, no
+  tier named, a name that isn't one, or a line that an edit broke or removed. The plan
+  comment or the build's start comment says so when something was wrong. A bad name never fails a run or a split.
 - The name and the reason are the agent's text. They are cut to one line and a
   length, and escaped so that they can't hold a marker.
 - The retry of a failed build runs one tier up, and `hard` stays `hard`. Nothing is
@@ -523,7 +536,7 @@ a lost pod dearer, which is the price of a simple rule.
 
 **Rules out.** A separate run that classifies cards: it would judge before anyone had
 read the code, and add a Job to every card. Also a model named by a plan, a label for the
-tier, and a tier for each ticket of a split, for now.
+tier, and a ticket's tier kept only in the parent's record, where nobody would see it.
 
 ## Every run starts a fresh session
 
@@ -555,8 +568,8 @@ tier, and a tier for each ticket of a split, for now.
 - A build of a ticket that orthanc created from a split gets the ticket's
   description as `/context/plan.md`, as it reads when the run starts, until the
   ticket has a plan comment of its own (see "A split is created only once a person
-  approves it"). So does its retro. An issue is a ticket only if a split's record on
-  its parent lists it. Planning and Refining don't: their prompts
+  approves it"). orthanc leaves out the tier line it wrote at the top. The ticket's
+  retro gets the same. An issue is a ticket only if a split's record on its parent lists it. Planning and Refining don't: their prompts
   call the plan an earlier run's.
 - A split comes back to Planning in `plan.md`, as the reason and the tickets,
   without its hidden markers.
@@ -1542,10 +1555,13 @@ place, and splitting an issue in Refining.
   cycles. The number in a ticket's heading is its identity, so deleting a ticket
   doesn't renumber the others. A `Blocked by:` line directly below the heading shows
   the blockers. Without the line there are none, as in proposals from before it.
-- The first text below the heading is that line if it starts with "Blocked by", even
-  with no colon, or after a bullet or a blank line. It is read, or it makes the proposal
-  unreadable. Taking a mistyped line for the ticket's own text would lose the blocker
+- The first text below the heading, apart from the ticket's tier line, is that line if it
+  starts with "Blocked by", even with no colon, or after a bullet or a blank line. It is
+  read, or it makes the proposal unreadable. Taking a mistyped line for the ticket's own text would lose the blocker
   silently. Anything below that first line is the ticket's own.
+- Below the blockers is the ticket's `Build tier:` line (see "The plan picks the build's
+  tier"). A mistyped one doesn't make the proposal unreadable, because a bad tier never
+  fails anything.
 - A blocker that was deleted from the proposal makes it unreadable. Dropping the
   blocker silently could lose an order the person wanted.
 - **The "blocked by" links are added after every ticket exists.** The record holds
@@ -1598,7 +1614,8 @@ work that an earlier ticket covers: comparing titles would miss a rewording and 
 block work the person wants. Comments on the tickets aren't given to the run.
 
 **Rules out.** Holding back a blocked ticket, an agent that writes to the tracker, tickets created without
-approval, and a record kept in the tickets' own descriptions.
+approval, and a record kept in the tickets' own descriptions. The tier line there is only
+the ticket's tier: it doesn't show that orthanc created the issue from a split.
 
 ## An issue stays open while a check remains
 
