@@ -140,3 +140,9 @@ func (c *Client) CreatePR(ctx context.Context, repo string, p NewPR) (PR, error)
 	}
 	return resp.pr(), nil
 }
+
+// UpdatePR replaces a pull request's description, and nothing else of it.
+func (c *Client) UpdatePR(ctx context.Context, repo string, number int, body string) error {
+	_, err := c.rest(ctx, "PATCH", "/repos/"+repo+"/pulls/"+strconv.Itoa(number), map[string]string{"body": body}, nil)
+	return err
+}

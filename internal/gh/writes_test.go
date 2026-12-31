@@ -139,3 +139,27 @@ func TestCreatePR(t *testing.T) {
 		t.Errorf("request = %v", got)
 	}
 }
+
+func TestUpdatePRSendsOnlyTheDescription(t *testing.T) {
+	f := newFake(t)
+	var sent map[string]any
+	f.route("PATCH /repos/petebeegle-lab/orthanc/pulls/21", func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&sent)
+		writeJSON(w, obj{"number": 21})
+	})
+	f.route("PATCH /repos/petebeegle-lab/orthanc/pulls/22", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		writeJSON(w, obj{"message": "Resource not accessible by integration"})
+	})
+	c := gh.NewClient(f.srv.Client(), f.srv.URL)
+
+	if err := c.UpdatePR(t.Context(), "petebeegle-lab/orthanc", 21, "new text"); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || sent["body"] != "new text" {
+		t.Errorf("sent %v, want only the body", sent)
+	}
+	if err := c.UpdatePR(t.Context(), "petebeegle-lab/orthanc", 22, "x"); !gh.IsRefused(err) {
+		t.Errorf("a 403 gave %v, want a refusal", err)
+	}
+}
