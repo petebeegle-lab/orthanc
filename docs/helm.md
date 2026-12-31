@@ -109,8 +109,9 @@ controller first copies the transcript into a ConfigMap named
   removed from the board or archived for 80 usable reads in a row, about an hour at
   the default `pollInterval`. A read isn't usable if it fails, the board changes
   while it is read, or it holds items the App can't see. The count starts again when
-  the controller restarts. Transcripts also go when a card in Done has no merged pull
-  request and none open.
+  the controller restarts. Transcripts also go when 80 lookups in a row find that a
+  card in Done has no merged pull request and none open. That takes about an hour if
+  slots are free, and this count starts again after a restart too.
 
 A run that times out usually leaves only a record that its log is missing. The
 [decision](decisions.md#transcripts-are-kept-in-the-cluster-for-the-retro) lists

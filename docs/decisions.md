@@ -660,8 +660,20 @@ steps. A few fixed sentences tell it that without bringing the old session back.
   match the board's item count: a card dragged between pages while the board is
   read can be on neither. The list asks for metadata only, so the logs aren't
   downloaded.
-- A card's transcripts are also deleted once its retro has ended, or when it is in
-  Done and none of its pull requests is merged or open.
+- A card's transcripts are also deleted once its retro has ended. That needs a merged
+  pull request and orthanc's own marker, so an empty answer can't cause it.
+- They are deleted too when the card is in Done and 80 lookups in a row found none of
+  its pull requests merged or open. One lookup isn't enough, for the same reason as
+  one board read: a single wrong answer would cost a merged card its retro.
+  - A lookup that finds a merged or an open one starts the count again, and so does a
+    board read that shows the card in another lane. Otherwise a card that went back to
+    Building could lose its new transcripts to one wrong answer. A failed lookup
+    changes nothing.
+  - The count is in memory, for each board and card. A restart starts it again, which
+    only delays the delete. A controller that restarts more often than every 80
+    lookups never gets to it.
+  - Cards are looked up only while a retro could start, so 80 lookups can take longer
+    than an hour.
 - **What is lost.** A run that hits its time limit usually leaves only a record
   that its log is missing, because Kubernetes deletes the pod of a Job past its
   deadline. A transcript is also lost if the controller is down, or every write
@@ -689,8 +701,13 @@ about each missing card would ask the service that had just answered wrongly.
 Waiting an hour by the clock could delete after two wrong reads with failed ones
 between them.
 
+orthanc's own record of a run doesn't overrule an empty answer about pull requests. It
+says whether the run pushed, not whether anything merged, so a card whose branch never
+got a pull request would keep its transcripts for good.
+
 **Rules out.** Reading transcripts from Loki, deleting them by age, and deleting
-one because a single read lacked its card.
+one because a single read lacked its card or a single lookup found no merged pull
+request.
 
 ## A retro writes to the lab's context repository
 
