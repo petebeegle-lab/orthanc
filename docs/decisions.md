@@ -22,6 +22,30 @@ these come from is in issue #1.
   The engine posts the result first, then moves the card, and deletes the Job
   last. If any step fails, the Job remains and the next poll repeats the steps.
   Each comment carries its run ID, so a repeated post is skipped.
+- **A write that GitHub refuses for good holds up only what depends on it.** If the
+  run's result or the next lane depends on the write, the card waits: it stays in its
+  lane with its Job, starts no other run, and each poll tries again. This covers a
+  plan, a pull request, the comment that announces a retry, and every card move but
+  the one to Done. A write that nothing depends on is logged and passed over: a run's
+  start comment, its numbers and the card's total. The summary of a build whose pull
+  request is open goes on the issue instead when the pull request refuses it, on a
+  locked one for example. If the issue refuses it too, the card waits, because the Job
+  then holds the only copy. No other card or retro waits for the refused one.
+  `TestACardWithAWriteThatIsAlwaysRefused` has the list for a card's way from Ready to
+  merged, and fails when that gains a write that isn't on it.
+  - A retro's own writes aren't covered. One whose pull request or comment is refused
+    holds back the other retros while it has a Job.
+  - A card that waits says so only in the log. A refused step of a split goes to
+    Blocked with a comment instead (see "A split is created only once a person approves
+    it"). There, a person's approval started the work, no finished run is waiting for
+    it, and moving the card to Building again goes on from the record. An ordinary card
+    that waits has a finished run, and moving it out of its lane would turn the result
+    into a late one: a comment, with no pull request. Staying put lets it finish by
+    itself once the refusal is lifted.
+  - The wait lasts about a day. Kubernetes deletes a finished Job after 24 hours, and
+    its result with it. The next poll then finds a card in an agent lane with no run,
+    and starts one. So a refusal that lasts costs the result and another run each day.
+    Commits that a build pushed stay on its branch.
 - Saved transcripts, which only the cluster holds, can start a retro. They never
   move a card or start one of its runs (see "A retro writes to the lab's context
   repository").
@@ -286,6 +310,8 @@ changes in the push step, and keeping them as a patch outside GitHub.
 - Hitting the Claude usage limit applies to the whole account, since every
   run shares one token. While any held Job's `orthanc.dev/retry-at` is in the
   future, nothing launches.
+- A launch that GitHub refuses, such as a card it won't move from Ready to Planning,
+  takes no slot and holds up no other card. Each poll tries it again.
 - The order holds within one board. With several boards, the board polled
   first gets the free slots first.
 
@@ -676,7 +702,9 @@ one because a single read lacked its card.
 - **Cards go first.** At most one retro starts in a poll, after every waiting card,
   and only when no other retro has a Job. One that is held, or that has finished
   and isn't handled yet, counts. The card that has been in Done longest goes first.
-  A card held back only by its repository's invalid config doesn't stop retros.
+  A card held back only by its repository's invalid config doesn't stop retros. Nor
+  does one whose launch GitHub refused, since that may never start. A launch that
+  failed in a way that can pass still goes first.
 - Retro Jobs are taken out before runs are matched to cards, so the rule that
   cancels runs on closed issues never sees them. A suspended retro Job is left over
   from a crash, because polls run one at a time and the Deployment uses `Recreate`,
@@ -1250,9 +1278,14 @@ anything.
 - The card is `merged` if a pull request from one of its runs' branches was merged,
   else `closed`. While one is open and none is merged, orthanc waits.
 - It works from closed cards, not from the move to Done, because a person or a board
-  workflow can make that move first. Which cards are settled is remembered only to
-  save reads: after a restart each closed card is read once more, with its pull
-  requests, at most five cards per poll.
+  workflow can make that move first. Which cards are settled is remembered in memory
+  only: after a restart each closed card is read once more, with its pull requests, at
+  most five cards per poll.
+- A card whose report GitHub refuses counts as settled, and the log says so. Tried on
+  every poll, five such cards could keep another from ever getting its report. The cost
+  is that once the cause is fixed, the report appears only after a restart, or after
+  the issue is reopened and closed. A server error or a rate limit is tried again on a
+  later poll.
 - A card's model is the one that all its Building runs used, failed ones included.
   Several are `mixed`, so no model gets credit for a card it only finished.
 - A card's tier is the one its plan chose, not the one that finished it. A `small`
