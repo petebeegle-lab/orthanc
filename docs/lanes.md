@@ -82,7 +82,8 @@ first, with the reason:
 - **To change the tier,** edit the word after "Build tier:" in the plan comment to one of
   the four names, then drag the card to `Building`. No new plan is needed. The line is
   read each time a build starts. If you drag the card back to `Planning` instead, the
-  agent is told the tier as you left it.
+  agent is told the tier as you left it. If it can't read the line, it chooses a tier
+  again and says so in the reason, so check it.
 - **A build is `normal`** if its plan names no tier or one that doesn't exist, if you
   mistyped or deleted the line, and if the card has no plan. So is the build of a
   [ticket](#splitting-a-big-issue) from its description. When something was wrong with the

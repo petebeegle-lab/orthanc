@@ -446,3 +446,44 @@ func TestARunsRecordAndMetricsHoldItsTier(t *testing.T) {
 		})
 	}
 }
+
+// A tier line that can't be read must not turn into a normal that the person seems
+// to have chosen: the new plan replaces the comment, so nothing else would tell them.
+func TestReplanningIsToldThatTheTierLineCannotBeRead(t *testing.T) {
+	const told, lost = "The current plan's tier is", "The current plan's \"Build tier:\" line can't be read"
+	for name, edited := range map[string]string{
+		"mistyped":   "**Build tier:** hrad. Easy.",
+		"no word":    "**Build tier:**",
+		"struck out": "**Build tier:** ~~small~~ hard. Easy.",
+		"deleted":    "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.planned("small", "Easy.")
+			w.edits("**Build tier:** small. Easy.", edited)
+			r := w.start(lane.Planning)
+			wantAll(t, r.Prompt, lost, "Start your reason by saying so")
+			wantNone(t, r.Prompt, told)
+		})
+	}
+}
+
+// orthanc wrote normal because the plan named no tier. Nobody chose it.
+func TestReplanningIsNotToldOfATierThatNobodyChose(t *testing.T) {
+	const told = "The current plan's tier is"
+	for name, tier := range map[string]string{"no tier": "", "an unknown tier": "huge"} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.planned(tier, "Easy.")
+			wantNone(t, w.start(lane.Planning).Prompt, "The current plan's")
+
+			w = newWorld(t)
+			w.planned(tier, "Easy.")
+			w.edits("**Build tier:** normal.", "**Build tier:** hard.")
+			wantAll(t, w.start(lane.Planning).Prompt, told+" `hard`")
+		})
+	}
+	w := newWorld(t)
+	w.planned("normal", "Easy.")
+	wantAll(t, w.start(lane.Planning).Prompt, told+" `normal`")
+}

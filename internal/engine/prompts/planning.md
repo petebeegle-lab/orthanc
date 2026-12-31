@@ -31,7 +31,7 @@ Name the tier the build should run at, and why in one line. It sets how much mod
 - `small`: a small change, where the plan already names the files, the behaviour and the tests.
 - `mechanical`: edits that need no judgement, such as a rename or a version bump.
 
-Pick `normal` when unsure. Name the tier in your result, not in the plan's text: it is shown above the plan, and the person who approves the plan can change it.{{if .Tier}} The current plan's tier is `{{.Tier}}`, which the person may have set. Keep it unless the work has changed.{{end}}
+Pick `normal` when unsure. Name the tier in your result, not in the plan's text: it is shown above the plan, and the person who approves the plan can change it.{{if .Tier}} The current plan's tier is `{{.Tier}}`, which the person may have set. Keep it unless the work has changed.{{end}}{{if .TierLost}} The current plan's "Build tier:" line can't be read: a person may have mistyped or deleted the tier they wanted. Choose one again. Start your reason by saying so, for them to check.{{end}}
 
 A split has no tier.
 

@@ -439,7 +439,10 @@ needs only a different secret.
   editing a word, with no new planning run. The plan's marker records that orthanc
   wrote such a line, and only the first text below the header can be it: a plan can
   say "Build tier:" itself. The line is left out of `plan.md`. A new Planning run is
-  told the current tier, so that a person's edit isn't lost.
+  told the current tier, so that a person's edit isn't lost. If an edit left the line
+  unreadable, the run is told that instead, and says so in its reason: the new plan
+  replaces the line, so nothing else would. It is told nothing of a `normal` that
+  orthanc wrote because the plan named no tier, since nobody chose that.
 - Whatever can't be read is `normal`: no plan, a plan from before tiers, a ticket of a
   split, no tier named, a name that isn't one, or a line that an edit broke or
   removed. The plan comment or the build's start comment says so when something was

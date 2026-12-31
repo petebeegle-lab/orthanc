@@ -478,8 +478,9 @@ type promptData struct {
 	Base                            string
 	RepoName                        string
 	Tier                            tier.Tier // for Planning, the current plan's; empty if it has none
-	Budget                          string // see budget
-	LastRun                         string // see lastRunNote
+	TierLost                        bool      // for Planning, the current plan's tier line can't be read
+	Budget                          string    // see budget
+	LastRun                         string    // see lastRunNote
 }
 
 // budget tells a run how long it has and how many CPUs.
@@ -564,8 +565,8 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	}
 	var prompt bytes.Buffer
 	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, Base: base}
-	if t, _, ok := e.planTier(comments); ok && l == lane.Planning {
-		data.Tier = t
+	if l == lane.Planning {
+		data.Tier, data.TierLost = e.currentTier(comments)
 	}
 	cfg := configOf(ctx, repo)
 	// The Job gets the same value, so the prompt can't promise another.
@@ -673,6 +674,9 @@ type planMarker struct {
 	// Tier means that orthanc wrote a tier line below the header. Plans from before
 	// tiers have none.
 	Tier bool `json:"tier,omitempty"`
+	// TierUnnamed means that the plan named no tier, or an unknown one, so orthanc
+	// wrote normal there.
+	TierUnnamed bool `json:"tierUnnamed,omitempty"`
 }
 
 // planMarkerOpen is how the marker on a plan comment starts.
@@ -837,7 +841,7 @@ func (e *Engine) postResult(ctx context.Context, c gh.Card, run *runner.State, k
 		}
 		return e.upsertPlan(ctx, repo, n, fmt.Sprintf("%s\n\n%s\n\n%s\n%s and drag the card back to **Planning**. To approve it, drag the card to **Building**. "+
 			"To change only the build tier, edit the word after \"Build tier:\" to hard, normal, small or mechanical, then drag the card to **Building**.\n\n%s\n\n%s",
-			planHeader, tierLine(run.Outcome.Result), body, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID, Tier: true})))
+			planHeader, tierLine(run.Outcome.Result), body, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID, Tier: true, TierUnnamed: !namesTier(run.Outcome.Result)})))
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostRefinement:

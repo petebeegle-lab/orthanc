@@ -78,6 +78,27 @@ func (e *Engine) planTier(comments []gh.Comment) (t tier.Tier, problem string, o
 	return tier.Normal, "The plan's \"Build tier:\" line doesn't name a tier, so this counts as normal.", true
 }
 
+// currentTier is what a new Planning run is told of the current plan's tier. lost
+// means that an edit left the line unreadable: the new plan replaces it, so only
+// that run can still say so. The tier is empty if nobody chose one.
+func (e *Engine) currentTier(comments []gh.Comment) (t tier.Tier, lost bool) {
+	t, problem, ok := e.planTier(comments)
+	_, m, _ := e.planComment(comments)
+	switch {
+	case !ok, problem == "" && t == tier.Normal && m.TierUnnamed:
+		return "", false
+	case problem != "":
+		return "", true
+	}
+	return t, false
+}
+
+// namesTier reports whether a plan's result names a tier.
+func namesTier(r *agentrun.Result) bool {
+	_, ok := tier.Parse(r.Tier)
+	return ok
+}
+
 // buildTier is the tier of one build.
 type buildTier struct {
 	plan, run tier.Tier // what the plan chose, and what the build runs at
