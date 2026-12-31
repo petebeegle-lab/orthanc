@@ -20,6 +20,7 @@ type fakeTicket struct {
 	Title, Body, Milestone string
 	Item, Lane             string // the card; Item is "" when there is none
 	Detached, Deleted      bool
+	As                     string // the title it was created with
 	Closed                 string // GitHub's reason, such as COMPLETED; "" while it is open
 }
 
@@ -56,12 +57,25 @@ func (f *fakeGitHub) ParentIssue(_ context.Context, _ string, n int) (gh.Parent,
 	return p, nil
 }
 
+// ParentOf says that a ticket is under issue 7 unless it was detached.
+func (f *fakeGitHub) ParentOf(_ context.Context, _ string, n int) (int, error) {
+	if f.parentErr != nil {
+		return 0, f.parentErr
+	}
+	for _, t := range f.tickets {
+		if t.Number == n && !t.Detached {
+			return 7, nil
+		}
+	}
+	return 0, nil
+}
+
 func (f *fakeGitHub) CreateSubIssue(_ context.Context, p gh.Parent, title, body string) (string, int, error) {
 	if p.ID != "ISSUE_7" || p.RepoID != "REPO" {
 		return "", 0, fmt.Errorf("created under %+v", p)
 	}
 	n := 200 + len(f.tickets)
-	t := &fakeTicket{Title: title, Body: body, Milestone: p.MilestoneID,
+	t := &fakeTicket{Title: title, As: title, Body: body, Milestone: p.MilestoneID,
 		SubIssue: gh.SubIssue{ID: fmt.Sprintf("ISSUE_%d", n), Number: n, Author: "orthanc-petebeegle-labs", ByBot: true, CreatedAt: time.Now()}}
 	if f.autoLane != nil {
 		t.Item, t.Lane = "CARD_"+t.ID, *f.autoLane
@@ -233,9 +247,9 @@ func TestOnlyAnAllowlistedMoveApprovesASplit(t *testing.T) {
 
 func TestATicketIsBuiltFromItsDescriptionAsItReadsNow(t *testing.T) {
 	for name, change := range map[string]func(*fakeTicket){
-		"as created":                    func(*fakeTicket) {},
-		"description replaced":          func(tk *fakeTicket) { tk.Body = "Something else entirely." },
-		"replaced, renamed and removed": func(tk *fakeTicket) { tk.Body, tk.Title, tk.Detached = "Other.", "New name", true },
+		"as created":           func(*fakeTicket) {},
+		"description replaced": func(tk *fakeTicket) { tk.Body = "Something else entirely." },
+		"replaced and renamed": func(tk *fakeTicket) { tk.Body, tk.Title = "Other.", "New name" },
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -253,6 +267,48 @@ func TestATicketIsBuiltFromItsDescriptionAsItReadsNow(t *testing.T) {
 			}
 			wantAll(t, r.Prompt, "The approved plan is in /context/plan.md")
 		})
+	}
+}
+
+// Only the parent's record shows that a person approved the description as a plan.
+func TestAnIssueThatNoSplitListsHasNoPlan(t *testing.T) {
+	for name, change := range map[string]func(w *world, tk *fakeTicket){
+		"detached":            func(_ *world, tk *fakeTicket) { tk.Detached = true },
+		"the record is gone":  func(w *world, _ *fakeTicket) { w.gh.comments[7] = w.gh.comments[7][:len(w.gh.comments[7])-1] },
+		"a stranger's record": func(w *world, _ *fakeTicket) { w.lastComment().Author = "stranger" },
+		"put under the split by hand": func(_ *world, tk *fakeTicket) {
+			tk.Number = 300
+			tk.Body += "\n<!-- orthanc:ticket {\"n\":1} --> <!-- orthanc:split {\"run\":\"run1\",\"created\":[{\"n\":1,\"issue\":300,\"id\":\"x\"}]} -->"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := splitWorld(t)
+			tk := w.gh.tickets[0]
+			change(w, tk)
+			w.openTicket(tk)
+			r := w.start(lane.Building)
+			if plan, ok := r.Context["plan.md"]; ok {
+				t.Errorf("plan.md = %q, want none", plan)
+			}
+			wantAll(t, r.Context["issue.md"], "Read it.")
+			wantNone(t, r.Prompt, "/context/plan.md")
+		})
+	}
+}
+
+func TestABuildWaitsUntilItIsKnownWhetherItHasAPlan(t *testing.T) {
+	w := splitWorld(t)
+	w.openTicket(w.gh.tickets[0])
+	before := len(w.runs.launched)
+	w.gh.parentErr = errFault
+	w.approve()
+	if len(w.runs.launched) != before {
+		t.Fatal("a build started though its parent couldn't be read")
+	}
+	w.gh.parentErr = nil
+	w.poll()
+	if len(w.runs.launched) != before+1 || w.runs.launched[before].Context["plan.md"] == "" {
+		t.Errorf("launched %+v, want a build with its plan", w.runs.launched[before:])
 	}
 }
 
@@ -586,7 +642,12 @@ func TestALateSplitIsReportedAndCannotBeApproved(t *testing.T) {
 func TestATicketsRetroGetsItsDescriptionAsThePlan(t *testing.T) {
 	w := newRetroWorld(t)
 	is := &w.cards[0].Issue
-	is.Author, is.ByBot, is.Body = "orthanc-petebeegle-labs", true, "Read it."
+	is.Author, is.ByBot, is.Body, is.Number = "orthanc-petebeegle-labs", true, "Read it.", 200
+	for i := range w.saved.kept {
+		w.saved.kept[i].Issue = 200
+	}
+	w.gh.tickets = []*fakeTicket{{SubIssue: gh.SubIssue{Number: 200}}}
+	w.gh.human(7, self, `<!-- orthanc:split {"run":"x","created":[{"n":1,"issue":200,"id":"I"}],"done":true} -->`)
 	w.poll()
 	if len(w.runs.launched) != 1 || w.runs.launched[0].Context["plan.md"] != "Read it." {
 		t.Errorf("launched %+v, want a retro with the description as its plan", w.runs.launched)

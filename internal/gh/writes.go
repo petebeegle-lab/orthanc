@@ -46,8 +46,14 @@ type PR struct {
 	URL    string
 
 	Author    string // the login, empty for a deleted user
+	ByBot     bool   // GitHub says the author is a bot
 	Body      string // may be empty
 	CreatedAt time.Time
+	UpdatedAt time.Time
+
+	Head     string // the branch it is from
+	HeadRepo string // the repository (owner/name) of that branch, empty if it is gone
+	MergedBy string // the login; only ReadPR fills it in
 }
 
 type prJSON struct {
@@ -58,11 +64,24 @@ type prJSON struct {
 	User     *login     `json:"user"`
 	Body     string     `json:"body"` // null when empty
 	Created  time.Time  `json:"created_at"`
+	Updated  time.Time  `json:"updated_at"`
+	MergedBy *login     `json:"merged_by"`
+	Head     struct {
+		Ref  string `json:"ref"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"` // null when a fork was deleted
+	} `json:"head"`
 }
 
 func (p prJSON) pr() PR {
-	return PR{Number: p.Number, State: p.State, Merged: p.MergedAt != nil, URL: p.HTMLURL,
-		Author: loginOf(p.User), Body: p.Body, CreatedAt: p.Created}
+	pr := PR{Number: p.Number, State: p.State, Merged: p.MergedAt != nil, URL: p.HTMLURL,
+		Author: loginOf(p.User), ByBot: p.User.isBot(), Body: p.Body, CreatedAt: p.Created, UpdatedAt: p.Updated,
+		Head: p.Head.Ref, MergedBy: loginOf(p.MergedBy)}
+	if p.Head.Repo != nil {
+		pr.HeadRepo = p.Head.Repo.FullName
+	}
+	return pr
 }
 
 // FindPR returns the newest pull request from branch head in repo (its own

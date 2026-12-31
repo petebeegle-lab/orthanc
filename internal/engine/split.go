@@ -29,10 +29,6 @@ type proposed struct {
 	agentrun.Ticket
 }
 
-type ticketMarker struct {
-	N int `json:"n"`
-}
-
 const (
 	splitHeader = "**Split** from the planning run:"
 	splitFooter = "---\nTo change it, edit or delete a ticket here, or comment and drag the card back to **Planning**. " +
@@ -48,15 +44,15 @@ func (e *Engine) splitComment(run *runner.State, r *agentrun.Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\n%s\n\n", splitHeader, hideMarkers(strings.TrimSpace(r.Body)))
 	for i, t := range r.Tickets {
-		fmt.Fprintf(&b, "%s\n%s\n\n", marker.MustEncode("ticket", ticketMarker{N: i + 1}), hideMarkers(ticketText(i+1, t)))
+		b.WriteString(ticketList.write(ticketEntry(i+1, t)) + "\n\n")
 	}
 	fmt.Fprintf(&b, "%s\n\n%s\n\n%s\n\n%s", ticketsEnd, splitFooter, e.logsLink(run),
 		marker.MustEncode("plan", planMarker{Run: run.ID, Split: len(r.Tickets)}))
 	return b.String()
 }
 
-func ticketText(n int, t agentrun.Ticket) string {
-	return fmt.Sprintf("## Ticket %d: %s\n**Blocked by:** %s\n\n%s", n, strings.TrimSpace(t.Title), blockersText(t.BlockedBy), strings.TrimSpace(t.Body))
+func ticketEntry(n int, t agentrun.Ticket) numberedEntry {
+	return numberedEntry{n: n, title: t.Title, text: fmt.Sprintf("**Blocked by:** %s\n\n%s", blockersText(t.BlockedBy), strings.TrimSpace(t.Body))}
 }
 
 // blockersText lists tickets for a person to edit. It avoids "#1", which GitHub
@@ -134,7 +130,7 @@ func checkBlockers(tickets []proposed) error {
 func splitText(reason string, tickets []proposed) string {
 	parts := []string{strings.TrimSpace(reason)}
 	for _, t := range tickets {
-		parts = append(parts, ticketText(t.N, t.Ticket))
+		parts = append(parts, ticketList.plain(ticketEntry(t.N, t.Ticket)))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -166,37 +162,61 @@ func showMarkers(s string) string {
 	})
 }
 
-var (
-	ticketMarkers = regexp.MustCompile(`<!-- orthanc:ticket .*?-->`)
-	ticketHeading = regexp.MustCompile(`^#{1,6}[ \t]+Ticket[ \t]+(\d+)[ \t]*:[ \t]*(.*)$`)
-)
+// numberedList is a list in GitHub that a person may edit before orthanc creates an
+// issue from each entry: a hidden marker with the entry's number, then a heading
+// with its number and title, then its text.
+type numberedList struct {
+	kind              string // the marker's
+	level, name       string // of the heading, such as "##" and "Ticket"
+	markers, headings *regexp.Regexp
+}
 
-// readSplit reads a proposal back from its comment, as a person may have edited
-// it. A ticket whose text is gone is one they deleted. The error says what stops
-// the proposal from being used, for a comment.
-func readSplit(body string, m planMarker) (reason string, tickets []proposed, err error) {
-	// GitHub's web editor can save a comment with CRLF line endings.
-	body = strings.ReplaceAll(body, "\r\n", "\n")
-	text, _, ok := strings.Cut(body, ticketsEnd)
-	if !ok {
-		return "", nil, errors.New("the hidden `orthanc:tickets-end` marker after the last ticket is gone, so orthanc can't tell where that ticket ends")
+func newNumberedList(kind, level, name string) numberedList {
+	return numberedList{kind: kind, level: level, name: name,
+		markers:  regexp.MustCompile(`<!-- orthanc:` + kind + ` .*?-->`),
+		headings: regexp.MustCompile(`^#{1,6}[ \t]+` + strings.ReplaceAll(name, " ", `[ \t]+`) + `[ \t]+(\d+)[ \t]*:[ \t]*(.*)$`)}
+}
+
+// numberedEntry is one entry of a numberedList. Its text can still hold hidden markers.
+type numberedEntry struct {
+	n           int
+	title, text string
+}
+
+type entryMarker struct {
+	N int `json:"n"`
+}
+
+// write renders one entry. text goes directly below the heading.
+func (l numberedList) write(en numberedEntry) string {
+	return marker.MustEncode(l.kind, entryMarker{N: en.n}) + "\n" + hideMarkers(l.plain(en))
+}
+
+func (l numberedList) plain(en numberedEntry) string {
+	return fmt.Sprintf("%s %s %d: %s\n%s", l.level, l.name, en.n, strings.TrimSpace(en.title), en.text)
+}
+
+// read gives back what is before the first entry, and the entries. One whose text
+// is gone is one that a person deleted. count is how many there were at first. The
+// error says what can't be read, for a comment.
+func (l numberedList) read(text string, count int) (before string, entries []numberedEntry, err error) {
+	noun := strings.ToLower(l.name)
+	at := l.markers.FindAllStringIndex(text, -1)
+	before = text
+	if len(at) > 0 {
+		before = text[:at[0][0]]
 	}
-	at := ticketMarkers.FindAllStringIndex(text, -1)
-	if len(at) == 0 {
-		return "", nil, errors.New("it has no tickets left")
-	}
-	reason = strings.TrimSpace(strings.TrimPrefix(text[:at[0][0]], splitHeader))
-	sections := []string{reason} // checked below for a ticket whose marker is gone
+	sections := []string{before} // checked below for an entry whose marker is gone
 	seen := map[int]bool{}
 	for i, span := range at {
-		var tm ticketMarker
-		if ok, err := marker.Decode(text[span[0]:span[1]], "ticket", &tm); !ok || err != nil || tm.N < 1 {
-			return "", nil, fmt.Errorf("the hidden marker of ticket %d in the list can't be read", i+1)
+		var m entryMarker
+		if ok, err := marker.Decode(text[span[0]:span[1]], l.kind, &m); !ok || err != nil || m.N < 1 {
+			return "", nil, fmt.Errorf("the hidden marker of %s %d in the list can't be read", noun, i+1)
 		}
-		if seen[tm.N] {
-			return "", nil, fmt.Errorf("two tickets have a hidden marker with the number %d", tm.N)
+		if seen[m.N] {
+			return "", nil, fmt.Errorf("two %ss have a hidden marker with the number %d", noun, m.N)
 		}
-		seen[tm.N] = true
+		seen[m.N] = true
 		end := len(text)
 		if i+1 < len(at) {
 			end = at[i+1][0]
@@ -206,32 +226,53 @@ func readSplit(body string, m planMarker) (reason string, tickets []proposed, er
 			continue
 		}
 		first, rest, _ := strings.Cut(section, "\n")
-		h := ticketHeading.FindStringSubmatch(strings.TrimSpace(first))
+		h := l.headings.FindStringSubmatch(strings.TrimSpace(first))
 		if h == nil {
-			return "", nil, fmt.Errorf("ticket %d doesn't start with a heading like `## Ticket %d: its title`", tm.N, tm.N)
+			return "", nil, fmt.Errorf("%s %d doesn't start with a heading like `%s %s %d: its title`", noun, m.N, l.level, l.name, m.N)
 		}
-		by, rest, err := readBlockers(rest)
-		if err != nil {
-			return "", nil, fmt.Errorf("ticket %d %w", tm.N, err)
-		}
-		t := proposed{N: tm.N, Ticket: agentrun.Ticket{Title: showMarkers(strings.TrimSpace(h[2])), Body: showMarkers(strings.TrimSpace(rest)), BlockedBy: by}}
-		if err := t.Validate(); err != nil {
-			return "", nil, fmt.Errorf("ticket %d can't be used: %w", tm.N, err)
-		}
-		tickets = append(tickets, t)
+		entries = append(entries, numberedEntry{n: m.N, title: strings.TrimSpace(h[2]), text: rest})
 		sections = append(sections, rest)
 	}
-	// Without its marker, a ticket would be taken for the end of the one above.
+	// Without its marker, an entry would be taken for the end of the one above.
 	for _, s := range sections {
 		for line := range strings.Lines(s) {
-			h := ticketHeading.FindStringSubmatch(strings.TrimSpace(line))
+			h := l.headings.FindStringSubmatch(strings.TrimSpace(line))
 			if h == nil {
 				continue
 			}
-			if n, err := strconv.Atoi(h[1]); err == nil && n >= 1 && n <= m.Split && !seen[n] {
-				return "", nil, fmt.Errorf("ticket %d has lost the hidden marker above its heading", n)
+			if n, err := strconv.Atoi(h[1]); err == nil && n >= 1 && n <= count && !seen[n] {
+				return "", nil, fmt.Errorf("%s %d has lost the hidden marker above its heading", noun, n)
 			}
 		}
+	}
+	return before, entries, nil
+}
+
+var ticketList = newNumberedList("ticket", "##", "Ticket")
+
+// readSplit reads a proposal back from its comment, as a person may have edited
+// it. The error says what stops the proposal from being used, for a comment.
+func readSplit(body string, m planMarker) (reason string, tickets []proposed, err error) {
+	// GitHub's web editor can save a comment with CRLF line endings.
+	body = strings.ReplaceAll(body, "\r\n", "\n")
+	text, _, ok := strings.Cut(body, ticketsEnd)
+	if !ok {
+		return "", nil, errors.New("the hidden `orthanc:tickets-end` marker after the last ticket is gone, so orthanc can't tell where that ticket ends")
+	}
+	reason, entries, err := ticketList.read(text, m.Split)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, en := range entries {
+		by, rest, err := readBlockers(en.text)
+		if err != nil {
+			return "", nil, fmt.Errorf("ticket %d %w", en.n, err)
+		}
+		t := proposed{N: en.n, Ticket: agentrun.Ticket{Title: showMarkers(en.title), Body: showMarkers(strings.TrimSpace(rest)), BlockedBy: by}}
+		if err := t.Validate(); err != nil {
+			return "", nil, fmt.Errorf("ticket %d can't be used: %w", en.n, err)
+		}
+		tickets = append(tickets, t)
 	}
 	switch n := len(tickets); {
 	case n == 0:
@@ -242,15 +283,21 @@ func readSplit(body string, m planMarker) (reason string, tickets []proposed, er
 	if err := checkBlockers(tickets); err != nil {
 		return "", nil, err
 	}
+	reason = strings.TrimSpace(strings.TrimPrefix(reason, splitHeader))
 	return showMarkers(reason), tickets, nil
 }
 
 // splitRecord is orthanc's record of what an approved split has created. It is in
 // a comment of its own on the parent, so that nothing done to a ticket changes it.
 type splitRecord struct {
-	Run     string    `json:"run"` // the run whose proposal was approved
+	Run string `json:"run"` // the run whose proposal was approved
+	progress
+}
+
+// progress is how far orthanc is with creating the issues of a list.
+type progress struct {
 	Created []created `json:"created,omitempty"`
-	// Creating is the ticket whose issue is about to be created: after a crash,
+	// Creating is the entry whose issue is about to be created: after a crash,
 	// the only one that may exist without being in Created.
 	Creating int  `json:"creating,omitempty"`
 	Done     bool `json:"done,omitempty"`
@@ -268,10 +315,10 @@ type created struct {
 	Skipped []int `json:"skipped,omitempty"`
 }
 
-func (r splitRecord) has(n int) bool { return r.issue(n) != 0 }
+func (r progress) has(n int) bool { return r.issue(n) != 0 }
 
-// issue returns the issue created for ticket n, or 0.
-func (r splitRecord) issue(n int) int {
+// issue returns the issue created for entry n, or 0.
+func (r progress) issue(n int) int {
 	for _, c := range r.Created {
 		if c.N == n {
 			return c.Issue
@@ -409,57 +456,41 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 	}
 	rec := s.record
 	if rec == nil {
-		rec = &storedRecord{splitRecord: splitRecord{Run: s.run, Creating: s.tickets[0].N}}
-		if rec.id, err = e.GitHub.CreateComment(ctx, repo, n, recordComment(rec.splitRecord, len(s.tickets))); err != nil {
-			return err
-		}
-	} else {
-		if rec.Creating != 0 {
-			if sub, ok := e.unrecorded(parent.SubIssues, rec.at, s.listed); ok {
-				rec.Created = append(rec.Created, created{N: rec.Creating, Issue: sub.Number, ID: sub.ID, By: s.blockers(rec.Creating)})
-				rec.Creating = 0
-				if err := e.saveRecord(ctx, repo, rec, len(s.tickets)); err != nil {
-					return err
-				}
-			}
-		}
-		for i := range rec.Created {
-			if err := e.place(ctx, board, &rec.Created[i]); err != nil {
+		rec = &storedRecord{splitRecord: splitRecord{Run: s.run}}
+	}
+	save := func() error {
+		return e.saveComment(ctx, repo, n, &rec.id, recordComment(rec.splitRecord, len(s.tickets)))
+	}
+	if rec.Creating != 0 {
+		if sub, ok := e.unrecorded(parent.SubIssues, rec.at, s.listed); ok {
+			rec.Created = append(rec.Created, created{N: rec.Creating, Issue: sub.Number, ID: sub.ID, By: s.blockers(rec.Creating)})
+			rec.Creating = 0
+			if err := save(); err != nil {
 				return err
 			}
 		}
 	}
-	for i, t := range s.tickets {
-		if rec.has(t.N) {
-			continue
-		}
-		if rec.Creating != t.N {
-			rec.Creating = t.N
-			if err := e.saveRecord(ctx, repo, rec, len(s.tickets)); err != nil {
-				return err
-			}
-		}
-		id, number, err := e.GitHub.CreateSubIssue(ctx, parent, t.Title, t.Body)
-		if err != nil {
-			return err
-		}
-		rec.Created = append(rec.Created, created{N: t.N, Issue: number, ID: id, By: t.BlockedBy})
-		rec.Creating = 0
-		for _, next := range s.tickets[i+1:] {
-			if !rec.has(next.N) {
-				rec.Creating = next.N
-				break
-			}
-		}
-		if err := e.saveRecord(ctx, repo, rec, len(s.tickets)); err != nil {
-			return err
-		}
-		if err := e.place(ctx, board, &rec.Created[len(rec.Created)-1]); err != nil {
-			return err
-		}
-		e.Log.InfoContext(ctx, "created a ticket from a split", "issue", n, "ticket", number)
+	var ns []int
+	for _, t := range s.tickets {
+		ns = append(ns, t.N)
 	}
-	rec.Creating = 0
+	err = rec.createAll(ns, creation{
+		create: func(i int) (created, error) {
+			t := s.tickets[i]
+			id, number, err := e.GitHub.CreateSubIssue(ctx, parent, t.Title, t.Body)
+			return created{N: t.N, Issue: number, ID: id, By: t.BlockedBy}, err
+		},
+		save: save,
+		place: func(t *created) error {
+			return e.place(ctx, board, t)
+		},
+		done: func(t created) {
+			e.Log.InfoContext(ctx, "created a ticket from a split", "issue", n, "ticket", t.Issue)
+		},
+	})
+	if err != nil {
+		return err
+	}
 	for i := range rec.Created {
 		t := &rec.Created[i]
 		if t.Linked || len(t.By) == 0 {
@@ -468,12 +499,71 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 		if err := e.link(ctx, repo, rec.splitRecord, t); err != nil {
 			return err
 		}
-		if err := e.saveRecord(ctx, repo, rec, len(s.tickets)); err != nil {
+		if err := save(); err != nil {
 			return err
 		}
 	}
 	rec.Done = true
-	return e.saveRecord(ctx, repo, rec, len(s.tickets))
+	return save()
+}
+
+// creation is how the issues of one list are created.
+type creation struct {
+	// begin, if set, is called before the record says that entry n's issue is about
+	// to be created, unless another was created just before it.
+	begin  func(n int) error
+	create func(i int) (created, error) // the issue of the i-th entry given
+	save   func() error                 // writes the record
+	place  func(*created) error
+	done   func(created)
+}
+
+// createAll creates the issues of the entries numbered ns that r lacks, in order,
+// and puts each one's card in Backlog. The record is saved before each issue is
+// created and again after it.
+func (r *progress) createAll(ns []int, c creation) error {
+	for i := range r.Created {
+		if err := c.place(&r.Created[i]); err != nil {
+			return err
+		}
+	}
+	for i, n := range ns {
+		if r.has(n) {
+			continue
+		}
+		if r.Creating != n {
+			if c.begin != nil {
+				if err := c.begin(n); err != nil {
+					return err
+				}
+			}
+			r.Creating = n
+			if err := c.save(); err != nil {
+				return err
+			}
+		}
+		t, err := c.create(i)
+		if err != nil {
+			return err
+		}
+		r.Created = append(r.Created, t)
+		r.Creating = 0
+		for _, next := range ns[i+1:] {
+			if !r.has(next) {
+				r.Creating = next
+				break
+			}
+		}
+		if err := c.save(); err != nil {
+			return err
+		}
+		if err := c.place(&r.Created[len(r.Created)-1]); err != nil {
+			return err
+		}
+		c.done(t)
+	}
+	r.Creating = 0
+	return nil
 }
 
 // link adds the "blocked by" links that t lacks on GitHub. It skips one that
@@ -559,8 +649,17 @@ func (e *Engine) place(ctx context.Context, board gh.Board, t *created) error {
 	return nil
 }
 
-func (e *Engine) saveRecord(ctx context.Context, repo string, r *storedRecord, total int) error {
-	return e.GitHub.UpdateComment(ctx, repo, r.id, recordComment(r.splitRecord, total))
+// saveComment writes body to the comment id on issue or PR n, or to a new one while
+// id is 0.
+func (e *Engine) saveComment(ctx context.Context, repo string, n int, id *int64, body string) error {
+	if *id != 0 {
+		return e.GitHub.UpdateComment(ctx, repo, *id, body)
+	}
+	made, err := e.GitHub.CreateComment(ctx, repo, n, body)
+	if err == nil {
+		*id = made
+	}
+	return err
 }
 
 // recordComment renders a record: a list of the new issues, and its marker.
@@ -617,18 +716,48 @@ func (e *Engine) postUnreadable(ctx context.Context, c gh.Card) error {
 		escapeMarkers(s.problem.Error())))
 }
 
-// isTicket reports whether orthanc created the issue, which it does only for a
-// split that an allowlisted person approved. No edit to the issue changes its
-// author. GitHub must call the author a bot: a person can have a login like the
-// App's name.
-func (e *Engine) isTicket(is gh.Issue) bool { return is.ByBot && e.isSelf(is.Author) }
+// wrote reports whether orthanc created the issue, which it does only for a split
+// that an allowlisted person approved, or a retro's proposal that one merged. So
+// its text may reach a run. That doesn't make it a plan: see planFor. No edit to the
+// issue changes its author. GitHub must call the author a bot: a person can have a
+// login like the App's name.
+func (e *Engine) wrote(is gh.Issue) bool { return is.ByBot && e.isSelf(is.Author) }
 
 // planFor returns the plan to build an issue from: orthanc's plan comment, else a
 // ticket's description, which was approved with the split.
-func (e *Engine) planFor(is gh.Issue, comments []gh.Comment) (string, bool) {
+func (e *Engine) planFor(ctx context.Context, is gh.Issue, comments []gh.Comment) (string, bool, error) {
 	if plan, ok := e.plan(comments); ok {
-		return plan, true
+		return plan, true, nil
 	}
 	body := strings.TrimSpace(is.Body)
-	return body, e.isTicket(is) && body != ""
+	if body == "" || !e.wrote(is) {
+		return "", false, nil
+	}
+	ok, err := e.isTicket(ctx, is)
+	if err != nil {
+		return "", false, fmt.Errorf("look for the split that the issue came from: %w", err)
+	}
+	if !ok {
+		return "", false, nil
+	}
+	return body, true, nil
+}
+
+// isTicket reports whether a split's record on the issue's parent lists it. That
+// record is the only proof that a person approved the description as a plan: nothing
+// on the issue itself is, because an issue from a retro could copy it or lose it.
+func (e *Engine) isTicket(ctx context.Context, is gh.Issue) (bool, error) {
+	parent, err := e.GitHub.ParentOf(ctx, is.Repo, is.Number)
+	if err != nil || parent == 0 {
+		return false, err
+	}
+	comments, err := e.GitHub.Comments(ctx, is.Repo, parent)
+	if err != nil {
+		return false, err
+	}
+	records, err := e.records(comments)
+	if err != nil {
+		return false, err
+	}
+	return listedIn(records)[is.Number], nil
 }

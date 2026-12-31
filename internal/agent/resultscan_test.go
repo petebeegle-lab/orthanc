@@ -34,23 +34,30 @@ func TestFinishDropsAResultThatHoldsACredential(t *testing.T) {
 	ticket := func(title, body string) string {
 		return `{"kind":"tickets","body":"x","tickets":[{"title":"One","body":"x"},{"title":"` + title + `","body":"` + body + `"}]}`
 	}
+	proposal := func(repo, title, body string) string {
+		return `{"kind":"summary","body":"x","proposals":[{"repo":"o/r","title":"One","body":"x"},{"repo":"` + repo + `","title":"` + title + `","body":"` + body + `"}]}`
+	}
 	results := map[string]string{
-		"plain":                            body(claudeCred),
-		"base64":                           body(claudeCredB64),
-		"base64 without padding":           body(strings.TrimRight(claudeCredB64, "=")),
-		"JSON-escaped":                     body(jsonEscaped(claudeCred)),
-		"JSON-escaped in part":             body(`\u0073` + claudeCred[1:]),
-		"JSON-escaped base64":              body(jsonEscaped(claudeCredB64)),
-		"escaped in the kind":              `{"kind":"` + jsonEscaped(claudeCred) + `","body":"x"}`,
-		"in JSON that does not parse":      `{"kind":"summary","body":"` + claudeCred,
-		"in a field nothing reads":         `{"kind":"summary","body":"x","note":"` + claudeCred + `"}`,
-		"in a ticket's title":              ticket(claudeCred, "x"),
-		"in a ticket's body":               ticket("Two", claudeCred),
-		"JSON-escaped in a ticket's title": ticket(jsonEscaped(claudeCred), "x"),
-		"JSON-escaped in a ticket's body":  ticket("Two", jsonEscaped(claudeCred)),
-		"the push token":                   body(pushCred),
-		"the push token in base64":         body(pushCredB64),
-		"the push token JSON-escaped":      body(jsonEscaped(pushCred)),
+		"plain":                              body(claudeCred),
+		"base64":                             body(claudeCredB64),
+		"base64 without padding":             body(strings.TrimRight(claudeCredB64, "=")),
+		"JSON-escaped":                       body(jsonEscaped(claudeCred)),
+		"JSON-escaped in part":               body(`\u0073` + claudeCred[1:]),
+		"JSON-escaped base64":                body(jsonEscaped(claudeCredB64)),
+		"escaped in the kind":                `{"kind":"` + jsonEscaped(claudeCred) + `","body":"x"}`,
+		"in JSON that does not parse":        `{"kind":"summary","body":"` + claudeCred,
+		"in a field nothing reads":           `{"kind":"summary","body":"x","note":"` + claudeCred + `"}`,
+		"in a ticket's title":                ticket(claudeCred, "x"),
+		"in a ticket's body":                 ticket("Two", claudeCred),
+		"JSON-escaped in a ticket's title":   ticket(jsonEscaped(claudeCred), "x"),
+		"JSON-escaped in a ticket's body":    ticket("Two", jsonEscaped(claudeCred)),
+		"in a proposal's title":              proposal("o/r", claudeCred, "x"),
+		"JSON-escaped in a proposal's repo":  proposal(jsonEscaped(claudeCred), "Two", "x"),
+		"JSON-escaped in a proposal's title": proposal("o/r", jsonEscaped(claudeCred), "x"),
+		"JSON-escaped in a proposal's body":  proposal("o/r", "Two", jsonEscaped(claudeCred)),
+		"the push token":                     body(pushCred),
+		"the push token in base64":           body(pushCredB64),
+		"the push token JSON-escaped":        body(jsonEscaped(pushCred)),
 	}
 	for name, content := range results {
 		for lane, pushes := range map[string]bool{"a lane that pushes": true, "a lane that does not push": false} {

@@ -63,12 +63,18 @@ type GitHub interface {
 	Reviews(ctx context.Context, repo string, number int) ([]gh.Review, error)
 	ReviewComments(ctx context.Context, repo string, number int) ([]gh.ReviewComment, error)
 	PRDiff(ctx context.Context, repo string, number, limit int) (gh.Diff, error)
+	ClosedPRs(ctx context.Context, repo string, since time.Time) ([]gh.PR, error)
+	ReadPR(ctx context.Context, repo string, number int) (gh.PR, error)
 	CreatePR(ctx context.Context, repo string, p gh.NewPR) (gh.PR, error)
 	OpenIssues(ctx context.Context, repo string) ([]gh.Issue, error)
 	OpenMilestones(ctx context.Context, repo string) ([]gh.Milestone, error)
 	Issue(ctx context.Context, repo string, number int) (gh.Issue, error)
 	ParentIssue(ctx context.Context, repo string, number int) (gh.Parent, error)
 	CreateSubIssue(ctx context.Context, p gh.Parent, title, body string) (id string, number int, err error)
+	ParentOf(ctx context.Context, repo string, number int) (int, error)
+	CreateIssue(ctx context.Context, repo, title, body string) (id string, number int, err error)
+	NewestIssue(ctx context.Context, repo string) (int, error)
+	IssuesAfter(ctx context.Context, repo string, number int) ([]gh.NewIssue, error)
 	AddCard(ctx context.Context, projectID, issueID string) (itemID, lane string, err error)
 	BlockedBy(ctx context.Context, repo string, number int) ([]int, error)
 	AddBlockedBy(ctx context.Context, repo string, number, blocker int) error
@@ -156,7 +162,8 @@ type Engine struct {
 	logMu  sync.Mutex
 	logged map[string]string // what was last logged per repo and kind, by config SHA
 
-	cardsSeen map[string]bool // see reportCards
+	cardsSeen map[string]bool        // see reportCards
+	retros    map[string]*retroWatch // by board; see createProposed
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.
@@ -211,7 +218,8 @@ type candidate struct {
 // Launch happens at once. Launches are queued: they start in the order the
 // cards entered their lanes, while fewer than the limit of runs are active.
 // The count comes from the Jobs and the queue from the board, so nothing is
-// kept between polls. A retro starts last, if a slot is left.
+// kept between polls. A retro starts last, if a slot is left. The issues that
+// merged retros proposed are created after that, and need no slot.
 func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, views []controller.View) {
 	runs, err := e.Runs.All(ctx)
 	if err != nil {
@@ -353,6 +361,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 		e.startRetro(ctx, views, saver, latest)
 	}
 	e.reportCards(ctx, views, latest)
+	e.createProposed(ctx, b, board)
 }
 
 // reportActive reports the unfinished runs among runs, for the dashboard.
@@ -474,11 +483,13 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	files := map[string]string{"issue.md": e.issueContext(c.Issue, comments)}
 	// Only a build takes a ticket's description for its plan. The other lanes'
 	// prompts say plan.md is an earlier run's.
-	planOf := func() (string, bool) { return e.plan(comments) }
+	plan, hasPlan := e.plan(comments)
 	if l == lane.Building {
-		planOf = func() (string, bool) { return e.planFor(c.Issue, comments) }
+		if plan, hasPlan, err = e.planFor(ctx, c.Issue, comments); err != nil {
+			return err
+		}
 	}
-	if plan, ok := planOf(); ok {
+	if hasPlan {
 		files["plan.md"] = plan
 	}
 	question, hasQuestion := e.question(comments, l)
@@ -521,7 +532,6 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 			return err
 		}
 	}
-	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
 	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, Base: base}
 	labLoaded := labOf(ctx, repo).loaded
@@ -593,12 +603,13 @@ func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
-// the allowlist, other than a ticket's own (see isTicket), and orthanc's own comments, are left out: its plan, its
-// last question and its last proposal have files of their own.
+// the allowlist is left out, unless orthanc created the issue (see wrote). So are
+// orthanc's own comments: its plan, its last question and its last proposal have
+// files of their own.
 func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (#%d)\n\n", is.Title, is.Number)
-	if e.Trust.Allows(is.Author) || e.isTicket(is) {
+	if e.Trust.Allows(is.Author) || e.wrote(is) {
 		b.WriteString(strings.TrimSpace(is.Body) + "\n")
 	} else {
 		b.WriteString("(The issue's description is left out: its author is not on orthanc's allowlist.)\n")

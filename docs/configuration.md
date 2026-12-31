@@ -89,15 +89,17 @@ The built-in prompts say when to use three skills by name, `tdd`,
 
 `retro.enabled` needs `labContext`: without it, the controller stops at startup.
 The App must be able to write to that repository's contents and pull requests, and
-the repository must hold the skills `skills/retro/` and
-`skills/writing-for-agents/`. While one is missing no retro starts, and the
-controller logs which, once.
+to issues in the card's repository. The `labContext` repository must hold the skills
+`skills/retro/` and `skills/writing-for-agents/`. While one is missing no retro starts,
+and the controller logs which, once.
 
 A retro uses the built-in model, effort and image and a 45-minute limit. The card
 repository's `.github/orthanc.yaml` doesn't apply to it.
 
 Turning it off starts no more retros and keeps the saved transcripts, but saves no
-new ones. A retro already running is still finished.
+new ones. A retro already running is still finished. No issue is created from a
+[retro's proposals](lanes.md#what-a-retro-proposes) while it is off: those in pull
+requests merged meanwhile are created once it is on again.
 
 ## `logsURL`
 

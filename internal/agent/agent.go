@@ -549,6 +549,9 @@ func readResult(path string, secrets []string) (agentrun.Result, error) {
 	for _, t := range r.Tickets {
 		decoded = append(decoded, t.Title, t.Body)
 	}
+	for _, p := range r.Proposals {
+		decoded = append(decoded, p.Repo, p.Title, p.Body)
+	}
 	for _, text := range decoded {
 		if containsSecret(text, secrets) {
 			return agentrun.Result{}, errSecretInResult

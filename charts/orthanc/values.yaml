@@ -92,6 +92,8 @@ labContext: ""
 # request is merged, one more run looks back over the card's runs and opens a
 # pull request on labContext, which must be set, and which the App must be able
 # to write to. labContext needs the skills retro and writing-for-agents.
+# When a person merges that pull request, the issues it proposes are created in the
+# card's repository, in Backlog.
 # Until the retro ends, each run's transcript is kept in a ConfigMap in this namespace.
 # Anyone who can read ConfigMaps here can read them. It also lets the controller
 # list and delete ConfigMaps here.

@@ -77,8 +77,8 @@ const (
 )
 
 // issuesContext renders the open issues other than number self that trusted
-// people opened, and the tickets orthanc created from their splits, in at most room bytes: an index of all of them, then their
-// descriptions, newest first. What doesn't fit is left out, and the index says so.
+// people opened, and those orthanc created, in at most room bytes: an index of all
+// of them, then their descriptions, newest first. What doesn't fit is left out, and the index says so.
 func (e *Engine) issuesContext(issues []gh.Issue, self, room int) string {
 	limit := max(min(room, maxIssues), 0)
 	var shown []gh.Issue
@@ -86,7 +86,7 @@ func (e *Engine) issuesContext(issues []gh.Issue, self, room int) string {
 	for _, is := range issues {
 		switch {
 		case is.Number == self:
-		case e.trusted(is.Author) || e.isTicket(is):
+		case e.trusted(is.Author) || e.wrote(is):
 			shown = append(shown, is)
 		default:
 			hidden++

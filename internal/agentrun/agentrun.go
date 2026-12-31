@@ -85,6 +85,20 @@ type Result struct {
 	Kind    Kind     `json:"kind"`
 	Body    string   `json:"body"`
 	Tickets []Ticket `json:"tickets,omitempty"` // only for the kind Tickets
+	// Proposals are the changes a retro proposes. Nothing else reads them.
+	Proposals []Proposal `json:"proposals,omitempty"`
+}
+
+// Proposal is a change a retro proposes to a repository, as an issue to open.
+type Proposal struct {
+	Repo  string `json:"repo"` // owner/name, as the agent wrote it
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// CoveredBy is the open issue in Repo that already covers it, or 0.
+	CoveredBy int `json:"coveredBy,omitempty"`
+	// Unreadable stands for one that couldn't be decoded. Failing the result
+	// instead would lose the findings, because a retro isn't retried.
+	Unreadable bool `json:"unreadable,omitempty"`
 }
 
 // Ticket is one smaller issue of a split. Its Body is the plan to build it from.
@@ -97,7 +111,8 @@ type Ticket struct {
 }
 
 // UnmarshalJSON decodes a result. A bad blockedBy gives an error that names its
-// ticket and doesn't quote the value, because it reaches a public comment.
+// ticket and doesn't quote the value, because it reaches a public comment. A bad
+// proposal gives an Unreadable one.
 func (r *Result) UnmarshalJSON(b []byte) error {
 	type plain Result
 	var v struct {
@@ -106,6 +121,7 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 			Ticket
 			BlockedBy json.RawMessage `json:"blockedBy"`
 		} `json:"tickets"`
+		Proposals json.RawMessage `json:"proposals"`
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
@@ -118,7 +134,69 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 		t.Ticket.BlockedBy = SortBlockers(t.Ticket.BlockedBy)
 		r.Tickets = append(r.Tickets, t.Ticket)
 	}
+	r.Proposals = decodeProposals(v.Proposals)
 	return nil
+}
+
+func decodeProposals(b json.RawMessage) []Proposal {
+	if len(b) == 0 {
+		return nil
+	}
+	var each []json.RawMessage
+	if json.Unmarshal(b, &each) != nil {
+		return []Proposal{{Unreadable: true}}
+	}
+	var out []Proposal
+	for _, raw := range each {
+		var p *Proposal
+		if json.Unmarshal(raw, &p) != nil || p == nil {
+			p = &Proposal{Unreadable: true}
+		}
+		out = append(out, *p)
+	}
+	return out
+}
+
+// Limits on what one retro may propose, whichever repositories it is for.
+const (
+	MaxProposals = 5
+	// maxProposalsText is in bytes. It leaves room for the findings in the
+	// description of the retro's pull request.
+	maxProposalsText = 24 << 10
+)
+
+// PickProposals returns the proposals that can be used, the first ones where there
+// are too many, and says why each of the others can't. The reasons hold nothing
+// the agent wrote.
+func PickProposals(all []Proposal) (kept []Proposal, dropped []string) {
+	size := 0
+	for i, p := range all {
+		text := len(p.Repo) + len(p.Title) + len(p.Body)
+		t := Ticket{Title: p.Title, Body: p.Body}
+		if p.CoveredBy > 0 {
+			t.Body = "covered" // only its title is shown
+		}
+		why := ""
+		if err := t.Validate(); err != nil {
+			why = "can't be used: " + err.Error()
+		}
+		switch {
+		case p.Unreadable || p.CoveredBy < 0:
+			why = "couldn't be read"
+		case why != "":
+		case len(kept) == MaxProposals:
+			why = fmt.Sprintf("is over the limit of %d", MaxProposals)
+		case size+text > maxProposalsText:
+			why = fmt.Sprintf("would take the text of them all over the limit of %d KiB", maxProposalsText>>10)
+		}
+		if why != "" {
+			dropped = append(dropped, fmt.Sprintf("proposal %d %s", i+1, why))
+			continue
+		}
+		size += text
+		kept = append(kept, p)
+	}
+	return kept, dropped
 }
 
 // SortBlockers puts ticket numbers in order and drops repeats.
