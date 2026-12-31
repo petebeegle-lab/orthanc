@@ -159,7 +159,7 @@ func TestAMergedDoneCardGetsOneRetro(t *testing.T) {
 // Every write of a retro's life fails in turn, before or after it took effect,
 // with a new Engine at each poll.
 func TestARetroSurvivesAFailureAtEveryWrite(t *testing.T) {
-	// The clean run's writes: launch, PR, comment, delete the Job, delete two transcripts.
+	// The clean run's writes: launch, PR, comment, retire the run, delete two transcripts.
 	const writes = 6
 	for at := 0; at <= writes; at++ {
 		for _, after := range []bool{false, true} {

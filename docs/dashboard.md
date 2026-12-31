@@ -22,6 +22,11 @@ The dashboard only reads. The board on GitHub still decides everything.
 
 - **Loki 3.5.3 or newer**, holding the logs of orthanc's namespace as Kubernetes
   wrote them, with the stream labels `namespace`, `pod` and `container`.
+- **A log collector that starts reading a container's log within five minutes of
+  the run's end.** orthanc handles a finished run at once, but keeps its Job and pod
+  that long so that the last step, `finish`, can be read. A collector that is down
+  for all of it misses that output. So does one that starts late on a run stopped by
+  its Job's deadline, because Kubernetes removes that pod at once.
 - **Prometheus**, scraping the controller. See `metrics` in
   [Helm values](helm.md#deployment). The table reads
   `orthanc_run_start_timestamp_seconds` and
@@ -68,8 +73,14 @@ If Grafana's first Loki data source isn't the right one, or the namespace isn't
 - **A very large event**, such as writing a big file, can be over Loki's line limit
   and missing from the feed.
 - **A run that timed out or was cancelled** may have an outcome and no result.
-- **An outcome can be late or lost.** It is logged once the run's Job is deleted. If
-  that takes more than a minute after the comment, widen the time range to see
-  it. If the controller stops in between, the line is never logged.
+- **An outcome can be late or lost.** It is logged once the run is handled: after its
+  comment is posted and its Job marked. If that takes more than a minute after the
+  comment, widen the time range to see it. If the controller stops in between, the
+  line is never logged.
+- **The `finish` step's output can be late.** It holds the run's `ORTHANC-OUTCOME`
+  line and any error from the push. It can reach Loki about a minute after the
+  comment, so if the logs link doesn't show it yet, reload.
+- **An `ORTHANC-OUTCOME` line longer than Loki's line limit** is still lost. orthanc
+  itself reads that line from Kubernetes, so the result is handled as usual.
 - **A new version of Claude Code** can change its events. The queries are tested
   against samples of them, not against Claude Code itself.

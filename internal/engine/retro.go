@@ -54,7 +54,7 @@ func splitRetros(runs []runner.State) (cards, retros []runner.State) {
 }
 
 // tendRetros clears a half-launched retro and ends or holds a finished one of
-// this board. It returns the retros that still have a Job. It works from the
+// this board. It returns the retros that are left. It works from the
 // Jobs alone, so it does the same with the retro turned off, and when the card
 // has left the board.
 func (e *Engine) tendRetros(ctx context.Context, b config.Board, retros []runner.State) []runner.State {
@@ -66,7 +66,7 @@ func (e *Engine) tendRetros(ctx context.Context, b config.Board, retros []runner
 		case st.Phase == runner.Pending:
 			// Polls run one at a time, so no launch can be going on now: a crash
 			// left this Job suspended.
-			if gone, err = e.dropRetro(ctx, st); gone {
+			if gone, err = isGone(e.Runs.Cancel(ctx, st.ID)); gone {
 				e.Log.InfoContext(ctx, "cleared a retro whose launch was cut off", "issue", st.Issue, "run", st.ID)
 			}
 		case st.Done() && holds(b, st.Repo):
@@ -87,16 +87,17 @@ func holds(b config.Board, repo string) bool {
 	return slices.ContainsFunc(b.Repos, func(name string) bool { return strings.EqualFold(b.Owner+"/"+name, repo) })
 }
 
-// dropRetro deletes a retro's Job, and reports whether it is gone.
-func (e *Engine) dropRetro(ctx context.Context, st runner.State) (bool, error) {
-	if err := e.Runs.Cancel(ctx, st.ID); err != nil && !errors.Is(err, runner.ErrNoRun) {
+// isGone reports whether err, from cancelling or retiring a run, means that the
+// run is gone. One that was gone already is no error.
+func isGone(err error) (bool, error) {
+	if err != nil && !errors.Is(err, runner.ErrNoRun) {
 		return false, err
 	}
 	return true, nil
 }
 
-// endRetro handles a finished retro, and reports whether its Job is gone. The
-// pull request comes first, then the comment with the marker, and the delete
+// endRetro handles a finished retro, and reports whether it is retired. The
+// pull request comes first, then the comment with the marker, and the retiring
 // last, so a crash repeats steps that are safe to repeat. A hold is set on st.
 func (e *Engine) endRetro(ctx context.Context, st *runner.State) (bool, error) {
 	if st.RetryAt != nil && e.now().Before(*st.RetryAt) {
@@ -133,7 +134,7 @@ func (e *Engine) endRetro(ctx context.Context, st *runner.State) (bool, error) {
 			return false, fmt.Errorf("comment on the issue: %w", err)
 		}
 	}
-	gone, err := e.dropRetro(ctx, run)
+	gone, err := isGone(e.Runs.Retire(ctx, run.ID))
 	if gone {
 		e.recordFinished(&run, false)
 	}

@@ -113,12 +113,12 @@ func TestAFinishedRunIsLoggedOnceWithTheMetricsOutcome(t *testing.T) {
 			w.poll()
 			tc.end(w)
 
-			w.runs.cancelErr = errors.New("api down")
+			w.runs.cancelErr, w.runs.retireErr = errors.New("api down"), errors.New("api down")
 			w.poll()
 			if _, lines := outcomeLines(t, w.log.String()); len(lines) != 0 {
-				t.Fatalf("logged %+v although the Job was not deleted", lines)
+				t.Fatalf("logged %+v although the Job was neither retired nor deleted", lines)
 			}
-			w.runs.cancelErr = nil
+			w.runs.cancelErr, w.runs.retireErr = nil, nil
 			w.poll()
 			w.poll()
 

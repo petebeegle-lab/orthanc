@@ -19,8 +19,10 @@ these come from is in issue #1.
   and similar bookkeeping live in hidden HTML-comment markers on the issue. A
   restarted controller rebuilds its view from these.
 - A finished run's Job is the record that its result still needs handling.
-  The engine posts the result first, then moves the card, and deletes the Job
-  last. If any step fails, the Job remains and the next poll repeats the steps.
+  The engine posts the result first, then moves the card, and marks the Job as
+  handled last, with the annotation `orthanc.dev/handled`. If any step fails, the
+  Job has no mark and the next poll repeats the steps. A marked Job stays for up to
+  five minutes, for its logs, and counts as gone.
   Each comment carries its run ID, so a repeated post is skipped.
 - Saved transcripts, which only the cluster holds, can start a retro. They never
   move a card or start one of its runs (see "A retro writes to the lab's context
@@ -176,7 +178,26 @@ account.
   `orthanc.dev/push-repo`, records the other one. Only the retro does this.
 - Kubernetes deletes a finished Job after 24 hours. A run may opt out, so that
   its outcome isn't lost while the controller is down. Whoever launches such a
-  run must delete its Job, because nothing else will. Only the retro does this.
+  run must retire or cancel it, because nothing else will. Only the retro does this.
+- **A handled run's Job stays until five minutes after the run ended.** One patch
+  sets `orthanc.dev/handled` and changes `ttlSecondsAfterFinished` to 300, and
+  Kubernetes does the delete, even if the controller is down. From then on orthanc
+  treats the run as gone: it takes no slot, is never handled again, and holds up no
+  retry, relaunch or retro. A run cancelled while it is going, and a retro whose
+  launch was cut off, are still deleted at once.
+  - The reason is the logs. Deleting the Job on the poll that handled it lost the
+    `finish` step's output for about half of all runs, and with it the error behind
+    a failure. Alloy's `loki.source.kubernetes` asks for a container's log as soon
+    as the pod exists. While `claude` is still running, `finish` hasn't started, so
+    the request fails, and the wait between tries grows to between 41 and 60
+    seconds. The pod was often gone before the next one. This comes from Alloy's
+    source and a simulation, which matched the share of runs that were lost.
+  - Five minutes gives such a collector at least four tries. It is a constant,
+    because nothing about an installation should need another value. A collector
+    that is down for all of it still misses the output.
+  - The push Secret stays as long as its Job. Its token expires within the hour.
+  - An orthanc from before this rule doesn't know the annotation. Rolling back to
+    one within five minutes of a run's end can handle that run twice.
 - The push Secret and the context ConfigMap are owned by the Job, so deleting
   the Job deletes them. The Job is created suspended and released only once
   both exist.
@@ -270,6 +291,13 @@ mislead them all.
 GitHub token to the container Claude runs in. Also rules out committing leftover
 changes in the push step, and keeping them as a patch outside GitHub.
 
+For the `finish` step's logs, it rules out three other fixes. The controller could
+log the output again, but a run's logs link selects the run's own pod, so it still
+wouldn't show it, and the agent's text would be in the controller's log. A sleep in
+`finish`, or a wait before the result is handled, delays every result. Changing
+the collector helps one installation only, and Alloy's one-minute cap is fixed in
+its code.
+
 ## Runs are limited and queued
 
 - At most `maxConcurrentRuns` agent Jobs are active at once (Helm value,
@@ -323,7 +351,7 @@ comment on each waiting card, which would add GitHub writes on every poll.
   all the work, and this one's summary says that nothing is left to do. If the
   branch's pull request was closed or merged, the card still goes to **Blocked**.
 - The first failure in a lane, unless it is a timeout, is retried at once:
-  orthanc comments the reason and a link to the logs, deletes the failed Job,
+  orthanc comments the reason and a link to the logs, retires the failed run,
   and launches a new run in the same lane on the same branch. A build's retry
   runs one tier up (see "The plan picks the build's tier"). The second
   failure posts the error and the logs link, and moves the card to **Blocked**.
@@ -391,8 +419,8 @@ timeouts, and a retry counter held in the controller's memory.
   as after a timeout, and no pull request is opened. The controller annotates the finished Job with
   `orthanc.dev/retry-at` (the reset time plus a minute, else now plus
   `usageLimitBackoff`) and keeps it as the record. When that time passes it
-  deletes the Job and launches again, through the queue. If the card moved
-  meanwhile, it just deletes the Job. If the card moved before the hold was
+  retires the run and launches again, through the queue. If the card moved
+  meanwhile, it just retires the run. If the card moved before the hold was
   recorded and work was pushed, it first comments where that work is.
 - Refining, Planning and the retro run on Opus 5.6 at medium effort, which bounds
   the cost of the subscription. A build's model and effort come from its tier (see
@@ -567,14 +595,14 @@ steps. A few fixed sentences tell it that without bringing the old session back.
   one changes nothing on the board, so "GitHub is the only state" still holds. A
   card that loses all of them gets no retro.
 - A run is saved at the first poll that sees it finished, or just before its Job
-  is deleted if it is cancelled while running. Waiting for the delete in every
-  case would lose some: a run waiting to be relaunched keeps its Job until it
+  is deleted if it is cancelled while running. Waiting until the run is retired in
+  every case would lose some: a run waiting to be relaunched keeps its Job until it
   can start, which can take longer than the 24 hours Kubernetes keeps a finished
   Job.
 - A failed save is logged and never holds up a card. Polling is single-threaded,
   so reading a log gets 10 seconds and writing the copy another 5, and a run is
-  tried once per poll. A write that failed is tried again only while the Job
-  exists.
+  tried once per poll. A write that failed is tried again only until the run is
+  retired or cancelled.
 - The first copy stays. A log that can't be read, or not to its end, is recorded
   with the reason in `orthanc.dev/transcript-error`, along with the whole lines
   that were read.
@@ -674,7 +702,7 @@ one because a single read lacked its card.
   renaming an issue changes its branch. While one is open and none is merged, the
   card waits, with no time limit.
 - **Cards go first.** At most one retro starts in a poll, after every waiting card,
-  and only when no other retro has a Job. One that is held, or that has finished
+  and only when no other retro is left. One that is held, or that has finished
   and isn't handled yet, counts. The card that has been in Done longest goes first.
   A card held back only by its repository's invalid config doesn't stop retros.
 - Retro Jobs are taken out before runs are matched to cards, so the rule that
@@ -682,7 +710,7 @@ one because a single read lacked its card.
   from a crash, because polls run one at a time and the Deployment uses `Recreate`,
   so it is deleted and the retro is started again.
 - **Ending.** The pull request is opened or found, then the issue gets its comment
-  with the marker, then the Job is deleted. A retro that fails, times out or asks a
+  with the marker, then the run is retired. A retro that fails, times out or asks a
   question isn't retried. One that hits the usage limit is held like any run, and
   then queues again. A timed-out retro may leave a branch with unfinished work: no
   pull request is opened, and the controller's log names the branch.
@@ -1154,16 +1182,18 @@ developer's machine, not a running service.
 **Rules out.** `npm audit` in `check`, and `npm audit fix --force`, which
 downgrades Docusaurus.
 
-## Metrics are in-memory counters, recorded when the Job is deleted
+## Metrics are in-memory counters, recorded when a run is retired
 
 - The controller serves Prometheus metrics on `--metrics-addr` (default
   `:9090`): runs by lane and outcome, run duration, queue time, and the tokens
   and cost Claude reported. All but the queue time have the tier that a build ran
   at. It is empty for other lanes, which Prometheus treats as no label.
-- A run is counted once, right after its Job is deleted. A Job is deleted only
-  after its result is handled, and `Launcher.All` skips Jobs already being
-  deleted, so a post or move that is retried on a later poll can't count the
-  run twice. A delete that fails records nothing; the next poll tries again.
+- A run is counted once, right after it is retired: its Job is marked as handled
+  (see "Each run is a Job, and the agent only changes code"). That happens only
+  after its result is handled, and `Launcher.All` skips Jobs that are marked or
+  being deleted, so a post or move that is retried on a later poll can't count the
+  run twice. A patch that fails records nothing; the next poll tries again. A
+  cancelled run is counted the same way, right after its Job is deleted.
 - `outcome` is `plan`, `tickets`, `refinement`, `summary`, `question`, `no_changes`, `failed`,
   `timed_out`, `usage_limit` (a held run, counted when it is relaunched or
   dropped) or `cancelled` (the card moved mid-run; the run ends at the cancel).
@@ -1186,10 +1216,11 @@ downgrades Docusaurus.
   cluster opts in.
 - When a run is counted, the controller also logs `run finished` with the Job's
   name, lane and the same `outcome`, even with metrics off. The dashboard reads
-  the outcome from there and not from the `finish` step's logs, which are often
-  missing from Loki. The line holds nothing the agent wrote. `{to}` in `logsURL`
-  is a minute after the comment, because the line follows the delete, which
-  follows the comment.
+  the outcome from there and not from the `finish` step's logs, which hold the
+  agent's text, can reach Loki a minute later, and don't exist for a cancelled run.
+  The line holds nothing the agent wrote. `{to}` in `logsURL` is a minute after the
+  comment, because the line is logged once the run is retired, which follows the
+  comment.
 - The exposition format is written by `internal/metrics` with the standard
   library: three kinds of metric don't need `client_golang` and its dependencies.
 - The counters live in memory and start at zero on a restart. Prometheus's
@@ -1197,15 +1228,16 @@ downgrades Docusaurus.
   "GitHub is the only state" still holds: nothing reads them back.
 
 - Cards have counters of their own, by result, building model and tier, with no issue
-  number. They are counted when the card's report is posted, not at a delete. A crash
+  number. They are counted when the card's report is posted, not when a run is
+  retired. A crash
   between the two loses the card from the counters, but never counts it twice.
 - Each poll makes the card series exist at zero for every tier, on the model each repo
   builds it with, and for `mixed`. `increase` misses a series whose first sample is already 1, and
   with a few cards a day and a reset at each restart, most would be missed.
 
 **Why.** Run details mostly stay out of GitHub, and a dashboard needs numbers over
-time. Recording at the delete gives each run exactly one count without storing
-anything.
+time. A run is retired or cancelled exactly once, so recording then gives it one
+count without storing anything.
 
 **Rules out.** Persisting metrics, and a metrics library for three metric types.
 
@@ -1225,7 +1257,7 @@ anything.
   when there is none: a revised plan is in the first plan's comment, which is older
   than its run.
 - A finished run is recorded before its result is posted, its card moved, or its Job
-  held or deleted. If the write fails in a way that can pass, such as a server error
+  held or retired. If the write fails in a way that can pass, such as a server error
   or a rate limit, nothing else has happened, and the next poll repeats it. A recorded
   end is never overwritten: a held run's outcome goes when its pod does.
 - If GitHub refuses the write (a 403 or 422 that isn't a rate limit, 404 or 410), orthanc
@@ -1244,7 +1276,7 @@ anything.
 - A record counts only if orthanc wrote the comment and the marker is the comment's
   last. A plan comment holds the agent's text, which could quote a marker, but it
   ends in a `plan` marker.
-- When the issue has closed and no run has a Job, orthanc posts the total in one new
+- When the issue has closed and every run is handled, orthanc posts the total in one new
   comment. Its `card-total` marker holds the result and the number of runs, so a
   restart doesn't post it again. More runs or another result edit it.
 - The card is `merged` if a pull request from one of its runs' branches was merged,

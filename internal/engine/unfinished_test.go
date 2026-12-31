@@ -204,8 +204,8 @@ func TestAHeldBuildWhoseCardMovedIsReportedOnlyIfItPushed(t *testing.T) {
 			!strings.Contains(cs[0].Body, "/tree/"+branch7) || strings.Contains(cs[0].Body, "will retry")) {
 			t.Errorf("comments:\n%s", w.gh.bodies(7))
 		}
-		if len(w.runs.deleted) != 1 || len(w.runs.launched) != 1 || len(w.runs.holds) != 0 || w.card.Lane != string(lane.Backlog) {
-			t.Errorf("deleted %v, launched %d, holds %v, lane %q", w.runs.deleted, len(w.runs.launched), w.runs.holds, w.card.Lane)
+		if len(w.runs.retired) != 1 || len(w.runs.launched) != 1 || len(w.runs.holds) != 0 || w.card.Lane != string(lane.Backlog) {
+			t.Errorf("retired %v, launched %d, holds %v, lane %q", w.runs.retired, len(w.runs.launched), w.runs.holds, w.card.Lane)
 		}
 	}
 }

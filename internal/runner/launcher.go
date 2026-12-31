@@ -170,7 +170,8 @@ func (l *Launcher) Get(ctx context.Context, id string) (State, error) {
 }
 
 // Cancel deletes a run's Job at once, for a run that is still going or never
-// started; Retire is for one that finished. Its pod, Secret and ConfigMap are deleted with it.
+// started; Retire is for one that finished. Its pod, Secret and ConfigMap are
+// deleted with it.
 func (l *Launcher) Cancel(ctx context.Context, id string) error {
 	job, err := l.job(ctx, id)
 	if err != nil {
