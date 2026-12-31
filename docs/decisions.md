@@ -1229,8 +1229,8 @@ downgrades Docusaurus.
 
 - Cards have counters of their own, by result, building model and tier, with no issue
   number. They are counted when the card's report is posted, not when a run is
-  retired. A crash
-  between the two loses the card from the counters, but never counts it twice.
+  retired. A crash between the two loses the card from the counters, but never counts
+  it twice.
 - Each poll makes the card series exist at zero for every tier, on the model each repo
   builds it with, and for `mixed`. `increase` misses a series whose first sample is already 1, and
   with a few cards a day and a reset at each restart, most would be missed.
