@@ -28,6 +28,7 @@ type Transcripts interface {
 type saver struct {
 	store   Transcripts
 	log     *slog.Logger
+	board   string // owner#project, the key of what the Engine counts
 	project int
 	done    map[string]bool     // runs saved earlier, or tried in this poll
 	listed  bool                // whether saved could be read
@@ -48,7 +49,7 @@ func (e *Engine) newSaver(ctx context.Context, b config.Board, board gh.Board) *
 	// Before anything can end the cleanup: a card that was seen is there, however
 	// little else the read is good for.
 	maps.DeleteFunc(e.missing[name], func(_ string, a absence) bool { return onBoard[a.card] })
-	s := &saver{store: e.Transcripts, log: e.Log, project: b.Project, done: map[string]bool{}}
+	s := &saver{store: e.Transcripts, log: e.Log, board: name, project: b.Project, done: map[string]bool{}}
 	saved, err := e.Transcripts.List(ctx, b.Owner, b.Project)
 	if err != nil {
 		e.Log.ErrorContext(ctx, "list transcripts; none are cleaned up this poll", "err", err)
@@ -62,9 +63,11 @@ func (e *Engine) newSaver(ctx context.Context, b config.Board, board gh.Board) *
 	return s
 }
 
-// goneAfter is how many usable reads of a board in a row must lack a card before
-// its transcripts are deleted: about an hour at the default poll interval. GitHub
-// has returned an empty board between two full ones.
+// goneAfter is how many answers in a row must agree before a card's transcripts
+// are deleted: usable reads of its board that lack it, or lookups that find it no
+// merged and no open pull request. That is about an hour at the default poll
+// interval. One answer isn't enough: GitHub has returned an empty board between
+// two full ones.
 const goneAfter = 80
 
 // absence is a saved transcript whose card is missing from its board.

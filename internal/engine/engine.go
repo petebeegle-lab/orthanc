@@ -177,6 +177,10 @@ type Engine struct {
 	// missing is the transcripts whose card is missing, by board and transcript
 	// name. It only delays a delete; see cleanTranscripts.
 	missing map[string]map[string]absence
+	// unmerged is how many lookups in a row found no merged and no open pull
+	// request for a card in Done, by board and card key. It only delays a delete;
+	// see prepareRetro.
+	unmerged map[string]map[string]int
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.

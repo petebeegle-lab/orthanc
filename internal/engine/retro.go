@@ -234,7 +234,7 @@ func (e *Engine) startRetro(ctx context.Context, views []controller.View, saver 
 			continue
 		}
 		trs := saved[key(c.Issue.Repo, c.Issue.Number)]
-		r, err := e.prepareRetro(ctx, c, trs)
+		r, err := e.prepareRetro(ctx, saver.board, c, trs)
 		if err != nil {
 			// One bad card must not keep the others from their retros.
 			e.Log.ErrorContext(ctx, "prepare the retro; will retry next poll", "issue", c.Issue.Number, "err", err)
@@ -281,21 +281,23 @@ func (e *Engine) retroReady(ctx context.Context, repo string) bool {
 }
 
 // prepareRetro returns the retro run a Done card is owed, or nil when it is owed
-// none now. The transcripts of a card that never will be are deleted.
-func (e *Engine) prepareRetro(ctx context.Context, c gh.Card, trs []runner.Transcript) (*runner.Run, error) {
+// none now. The transcripts of a card that never will be are deleted, but not on
+// one lookup's word that nothing merged: see goneAfter. board keys the count.
+func (e *Engine) prepareRetro(ctx context.Context, board string, c gh.Card, trs []runner.Transcript) (*runner.Run, error) {
 	var used []string
 	for _, t := range trs {
 		used = append(used, t.Branch)
 	}
 	prs, err := e.cardPRs(ctx, c, used)
+	if err != nil {
+		return nil, err // no answer, so it neither counts nor ends a count
+	}
 	merged, open := mergedOf(prs)
-	switch {
-	case err != nil:
-		return nil, err
-	case len(merged) == 0 && open:
+	if len(merged) == 0 && !open {
+		return nil, e.countUnmerged(ctx, board, c, trs, len(prs))
+	}
+	if len(merged) == 0 {
 		return nil, nil // it can still merge, however long that takes
-	case len(merged) == 0:
-		return nil, e.deleteTranscripts(ctx, c, trs, "no pull request was merged")
 	}
 	comments, err := e.GitHub.Comments(ctx, c.Issue.Repo, c.Issue.Number)
 	if err != nil {
@@ -305,6 +307,28 @@ func (e *Engine) prepareRetro(ctx context.Context, c gh.Card, trs []runner.Trans
 		return nil, e.deleteTranscripts(ctx, c, trs, "it had its retro")
 	}
 	return e.retroRun(ctx, c, trs, merged, comments)
+}
+
+// countUnmerged counts a lookup that found the card found pull requests, none of
+// them merged or open. The one that makes goneAfter in a row deletes the card's
+// transcripts. If that fails the count stays, so the next lookup tries again.
+func (e *Engine) countUnmerged(ctx context.Context, board string, c gh.Card, trs []runner.Transcript, found int) error {
+	if e.unmerged == nil {
+		e.unmerged = map[string]map[string]int{}
+	}
+	if e.unmerged[board] == nil {
+		e.unmerged[board] = map[string]int{}
+	}
+	counts, card := e.unmerged[board], key(c.Issue.Repo, c.Issue.Number)
+	counts[card]++
+	if counts[card] < goneAfter {
+		return nil
+	}
+	if err := e.deleteTranscripts(ctx, c, trs, "no pull request was merged"); err != nil {
+		return err
+	}
+	delete(counts, card)
+	return nil
 }
 
 // cardPRs returns the card's pull requests, newest first. The branch name comes from the issue's title, so a renamed issue has

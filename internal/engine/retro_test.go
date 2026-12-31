@@ -41,11 +41,13 @@ type retroWorld struct {
 	// one keeps one Engine for every poll once it is set, as with no restart.
 	one    bool
 	engine *engine.Engine
+	// project is the board that is polled.
+	project int
 }
 
 func newRetroWorld(t *testing.T) *retroWorld {
 	t.Helper()
-	w := &retroWorld{world: newWorld(t), limit: 2, now: t0.Add(24 * time.Hour)}
+	w := &retroWorld{world: newWorld(t), limit: 2, now: t0.Add(24 * time.Hour), project: 1}
 	w.saved = &fakeTranscripts{runs: w.runs}
 	w.lab = &fakeLab{loaded: labcontext.Loaded{SHA: "c1", Files: []labcontext.File{
 		{Path: "lab/AGENTS.md", Data: []byte(secretText)},
@@ -102,7 +104,7 @@ func (w *retroWorld) poll() {
 	for _, c := range w.cards {
 		views = append(views, controller.View{Card: c})
 	}
-	e.Observe(context.Background(), config.Board{Owner: "petebeegle-lab", Project: 1, Repos: []string{"orthanc"}}, w.board, views)
+	e.Observe(context.Background(), config.Board{Owner: "petebeegle-lab", Project: w.project, Repos: []string{"orthanc"}}, w.board, views)
 }
 
 // retros returns the launched retros' issues.
@@ -205,8 +207,8 @@ func TestWhenNoRetroStarts(t *testing.T) {
 		"the list failed":         {func(w *retroWorld) { w.saved.listErr = errors.New("api down") }, false, 2},
 		"no transcripts":          {func(w *retroWorld) { w.saved.kept = nil }, false, 0},
 		"not in Done":             {func(w *retroWorld) { w.cards[0].Lane, w.cards[0].Issue.State = string(lane.PRReview), "OPEN" }, false, 2},
-		"closed without a merge":  {func(w *retroWorld) { w.gh.lists[branchOf(7)] = []gh.PR{{Number: 1, State: "closed"}} }, false, 0},
-		"no pull request":         {func(w *retroWorld) { w.gh.lists = nil }, false, 0},
+		"closed without a merge":  {func(w *retroWorld) { w.gh.lists[branchOf(7)] = []gh.PR{{Number: 1, State: "closed"}} }, false, 2},
+		"no pull request":         {func(w *retroWorld) { w.gh.lists = nil }, false, 2},
 		"still open":              {func(w *retroWorld) { w.gh.lists[branchOf(7)] = []gh.PR{{Number: 1, State: "open"}} }, false, 2},
 		"already done":            {func(w *retroWorld) { mark(w, self, "Retro.\n\n"+retroMark) }, false, 0},
 		"a stranger's marker":     {func(w *retroWorld) { mark(w, "stranger", retroMark) }, true, 2},
@@ -668,4 +670,82 @@ func TestALaunchThatFailsStopsUntilTheNextPoll(t *testing.T) {
 	}
 	w.poll()
 	w.wantRetros(7)
+}
+
+var (
+	noPR     []gh.PR
+	closedPR = []gh.PR{{Number: 1007, State: "closed"}}
+	openPR   = []gh.PR{{Number: 1007, State: "open"}}
+	mergedPR = []gh.PR{{Number: 1007, State: "closed", Merged: true}}
+)
+
+// lookupWorld is a retroWorld with no restarts, whose card 7 has no pull request.
+func lookupWorld(t *testing.T) *retroWorld {
+	w := newRetroWorld(t)
+	w.one = true
+	w.answer(noPR)
+	return w
+}
+
+// answer sets what GitHub says from now on about card 7's pull requests.
+func (w *retroWorld) answer(prs []gh.PR) { w.gh.lists[branchOf(7)] = prs }
+
+func (w *retroWorld) polls(n int) {
+	w.t.Helper()
+	for range n {
+		w.poll()
+	}
+}
+
+func (w *retroWorld) wantKept(n int, when string) {
+	w.t.Helper()
+	if len(w.saved.kept) != n {
+		w.t.Fatalf("%d transcripts kept %s, want %d; log:\n%s", len(w.saved.kept), when, n, w.log)
+	}
+}
+
+func TestOneWrongPullRequestAnswerCostsNoRetro(t *testing.T) {
+	for name, wrong := range map[string][]gh.PR{"empty": noPR, "only a closed one": closedPR} {
+		t.Run(name, func(t *testing.T) {
+			w := lookupWorld(t)
+			for _, prs := range [][]gh.PR{openPR, wrong} {
+				w.answer(prs)
+				w.poll()
+				w.wantKept(2, "before the merged answer")
+			}
+			w.answer(mergedPR)
+			w.poll()
+			w.wantRetros(7)
+			w.wantKept(2, "for the retro")
+		})
+	}
+	t.Run("after a usage limit hold", func(t *testing.T) {
+		w := lookupWorld(t)
+		w.answer(mergedPR)
+		w.poll()
+		w.wantRetros(7)
+		w.runs.finish("run1", &agentrun.Outcome{UsageLimit: true})
+		w.poll()
+		w.now = w.runs.holds[0].Add(time.Minute)
+		w.answer(noPR)
+		w.poll()
+		w.wantKept(2, "after the wrong answer")
+		w.answer(mergedPR)
+		w.poll()
+		w.wantRetros(7, 7)
+	})
+}
+
+func TestAnUnmergedCardLosesItsTranscriptsAfter80Lookups(t *testing.T) {
+	for name, prs := range map[string][]gh.PR{"no pull request": noPR, "only a closed one": closedPR} {
+		t.Run(name, func(t *testing.T) {
+			w := lookupWorld(t)
+			w.answer(prs)
+			w.polls(79)
+			w.wantKept(2, "after 79 lookups")
+			w.poll()
+			w.wantKept(0, "after 80 lookups")
+			w.wantRetros()
+		})
+	}
 }
