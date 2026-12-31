@@ -182,8 +182,8 @@ Each finding goes to one place, the first that fits:
 | Anything else | The dated page only |
 
 The dated page, in `<repo>/retros/`, records every finding, its evidence and where
-it went. The retro also looks for the same finding in earlier dated pages. It names
-the pages that match, and says so if a fix that was merged didn't work.
+it went. The retro also looks for the same finding in the earlier dated pages of
+every repository. It names the pages that match, and says so if a fix that was merged didn't work.
 
 - It starts when no card is waiting for a slot, and one runs at a time. Expect it
   minutes or hours after the merge, not at once. It takes a slot for up to 45

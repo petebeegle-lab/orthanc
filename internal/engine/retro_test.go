@@ -568,10 +568,13 @@ func TestWhatTheRetroPromptAsksFor(t *testing.T) {
 	prompt := w.runs.launched[0].Prompt
 	for rule, wants := range map[string][]string{
 		"runs aren't given the dated pages":       {"which every later run is given to read, except `retros/`"},
-		"earlier pages are searched":              {"every earlier page in orthanc/retros/", "`Problem` line", "by cause, not wording", "Name every page that matches"},
+		"earlier pages are searched":              {"every earlier page in every repository's retros/ directory", "not only orthanc/retros/", "`Problem` line", "by cause, not wording", "Name every page that matches"},
 		"a fix that didn't work":                  {"say that the fix didn't work", "propose something other than the same fix"},
 		"a merged fix may not have reached a run": {"released and deployed", "a merge date alone doesn't prove that it failed"},
 		"a fix that isn't merged":                 {"point to its open issue", "propose it again with the new evidence"},
+		"where prompt fixes are":                  {"built-in prompts, which live in petebeegle-lab/orthanc"},
+		"a proposal names its repository":         {"which repository it is for"},
+		"proposals expose no private repository":  {"names no other repository or its cards unless that repository is public"},
 		"a fix that can't be checked":             {"don't claim that the fix failed"},
 		"one destination each":                    {"exactly one destination: the first row that fits"},
 		"a check":                                 {"| A mistake a machine can catch | A proposed test, check or setting |"},

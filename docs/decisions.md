@@ -537,12 +537,17 @@ but it changes every Job and could leave one stuck.
 - **A person merging is the control on what later runs are told.** The allowlist
   can't filter a transcript, which holds web pages and command output, so a retro
   can be misled. Nothing it writes reaches another run until a person merges it.
+- **GitHub doesn't enforce that.** `main` in a private repository can't be
+  protected on the organization's free plan. That only the named branch is pushed
+  is a rule in orthanc's code: the push step alone holds the token, and pushes
+  that one branch.
 - **Every finding gets one destination**, the first that fits: a proposed test, check
   or setting for a mistake a machine can catch; a proposed change to a prompt or the
   repository's `AGENTS.md` for a habit that at least two cards showed; a subject page
   in `<repo>/` for a fact a later run needs; the dated page only for the rest. The
   retro prompt holds the table.
-- **It looks for repeats.** It searches the earlier dated pages for the same cause.
+- **It looks for repeats.** It searches the earlier dated pages of every repository for
+  the same cause, because they share the built-in prompts.
   When a fix was merged and had reached the run, the retro says that it didn't work
   and proposes something else. When it can't tell, it says that instead.
 - **Dated pages are a record for later retros, not for other runs.** Every finding is
@@ -552,10 +557,6 @@ but it changes every Job and could leave one stuck.
   "Proposed changes", for a person to file.
 - **The rules for pages are in the prompt, not in code.** Subject pages stay under
   12 KB each. The person merging checks that, and the 256 KiB budget is the hard stop.
-- **GitHub doesn't enforce that.** `main` in a private repository can't be
-  protected on the organization's free plan. That only the named branch is pushed
-  is a rule in orthanc's code: the push step alone holds the token, and pushes
-  that one branch.
 - **What survives a restart.** Saved transcripts show that a retro is owed, its Job that
   one is under way, and a `retro` marker in orthanc's own comment on the issue that
   it is done. So a restart at any step neither loses a retro nor runs a second one.
