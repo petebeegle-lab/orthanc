@@ -38,6 +38,10 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
 ## Working on orthanc
 
 - One change, one branch, one pull request. `main` changes only by merge.
+- Pull requests merge through GitHub's merge queue, once a person has turned it
+  on (#198). It runs CI on each one combined with `main` and the pull requests
+  ahead of it, because two that pass alone can fail together. Don't update a
+  branch just to catch up with `main`: that dismisses its approval.
 - `make help` lists the commands. Run `make check` before finishing: it runs
   the tests, the chart checks, golangci-lint, the dashboard's query tests
   (`make dashboard`) and the docs build. It needs a C

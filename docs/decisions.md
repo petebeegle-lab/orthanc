@@ -1057,10 +1057,11 @@ in code, issues or logs.
   - the chart, `oci://ghcr.io/petebeegle-lab/charts/orthanc`.
   release-please keeps the chart's `version` and `appVersion` in step with the
   release. Homelab pins an exact chart version.
-- The release PR is opened by GitHub Actions. PRs opened with a workflow's
-  token don't trigger other workflows, so it never gets the `check` run, and
-  the human merges it with admin bypass. It only changes the changelog and
-  version files.
+- The release PR is opened by GitHub Actions. CI doesn't start by itself on a PR
+  that a workflow's token opened or updated: the run waits until a person presses
+  **Approve workflows to run** on the PR. Each update by release-please needs that
+  again. Once `check` has passed, the PR can join the merge queue: see
+  [Pull requests merge through a merge queue](#pull-requests-merge-through-a-merge-queue).
 
 **Why.** Versions and changelogs come from the commits, so nobody has to tag
 releases by hand. Opening the release PR as the Actions bot keeps the App's
@@ -1158,6 +1159,35 @@ builds, and tests would stay slow until the key changed.
 **Rules out.** Making each job a required status, which would tie the branch
 rules to the job names, and `continue-on-error` in `ci.yml`. The cost is more
 runner time in total, because each job repeats its own setup.
+
+## Pull requests merge through a merge queue
+
+- Once a person has turned the queue on (#198), `main` takes pull requests only
+  through GitHub's merge queue. An approved pull request is added to the queue
+  instead of merged. GitHub combines it with `main` and the pull requests ahead of
+  it on a temporary branch, runs CI there, and merges it if `check` passes. If
+  `check` fails, the pull request leaves the queue unmerged.
+- The queue's merge method is a merge commit, and `check` is its required status.
+  Both are settings on `main` in GitHub, which no file here records.
+- The queue needs `ci.yml` to run on `merge_group`. Without that trigger, `check`
+  never reports for a queued pull request and nothing merges. So the trigger has to
+  be on `main` before the queue is turned on, and the queue has to be turned off
+  before the trigger is removed.
+- Queued runs don't cancel each other. The concurrency group in `ci.yml` is the
+  pull request's number, which a queued run doesn't have, so it falls back to the
+  run's own ID. A test in `internal/docscheck` fails if that changes.
+- The release pull request goes through the queue too, after a person starts its
+  CI: see [Releases come from release-please](#releases-come-from-release-please).
+
+**Why.** CI on a pull request doesn't cover what other open pull requests change.
+Twice, two pull requests that merged cleanly in git failed tests once combined: #176
+with #180, and #157 with #178. Trial merges by hand found both. Without the queue, CI
+would first test such a pair on `main`, after the merge.
+
+**Rules out.** Requiring branches to be up to date with `main`. Every merge would
+then mean updating every other open branch, and each update dismisses that pull
+request's approval. The cost of the queue is that each merge waits for a full CI
+run, about five minutes, mostly for `agent-image`.
 
 ## Renovate updates the dependencies
 

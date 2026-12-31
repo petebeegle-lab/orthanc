@@ -172,6 +172,25 @@ func TestCheckNeedsEveryOtherJob(t *testing.T) {
 	}
 }
 
+// A pull request's runs share a concurrency group, so a new push cancels the
+// run for its previous commit. Every other run, on main or in the merge queue,
+// has no pull request number and must fall back to a group of its own. If two
+// queued runs shared one, the second would cancel the first, and `check` would
+// fail for a pull request with nothing wrong.
+func TestCIRunsWithNoPullRequestNeverCancelEachOther(t *testing.T) {
+	var w struct {
+		Concurrency struct {
+			Group string `json:"group"`
+		} `json:"concurrency"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, "../../.github/workflows/ci.yml")), &w); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.Concurrency.Group, "ci-${{ github.event.pull_request.number || github.run_id }}"; got != want {
+		t.Errorf("ci.yml's concurrency group = %q, want %q", got, want)
+	}
+}
+
 // This runs the gate's own script, with bash's options as GitHub sets them.
 // Only a real run shows that GitHub fills in RESULTS.
 func TestCheckPassesOnlyIfEveryJobSucceeded(t *testing.T) {
