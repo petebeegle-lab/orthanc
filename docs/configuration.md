@@ -23,6 +23,7 @@ hand. An unknown key is an error, so a misspelt key fails at start.
 | `logsURL` | empty | A template for the link to a run's logs in pull requests and in the comments written once a run has stopped. See below. |
 | `liveURL` | empty | A template for the link to a run's logs in the comment written when it starts. See below. |
 | `labContext` | empty | A repository, as `owner/name`, whose files every run is given. Empty turns it off. See below. |
+| `tiers` | see below | The model and effort that each build tier runs on. See below. |
 | `retro` | off | A run that looks back over each finished card's runs. See below. |
 
 ## `boards`
@@ -87,6 +88,36 @@ replaced by a short preview and the path of a file that holds it. This overrides
 command's output is cut to about 10,000 characters whatever the limit, so the
 built-in prompts tell the agent to read large files in parts, and to send a long
 check's output to a file.
+
+## `tiers`
+
+A plan names a [tier](lanes.md#the-build-tier) for its build, and never a model. This
+setting says what each tier runs on. A field you don't set keeps its default.
+
+| Tier | Default model | Default effort |
+| --- | --- | --- |
+| `hard` | `claude-opus-5-6` | `high` |
+| `normal` | `claude-opus-5-6` | `medium` |
+| `small` | `claude-sonnet-5-6` | `medium` |
+| `mechanical` | `claude-haiku-5-5` | `medium` |
+
+| Key | Meaning |
+| --- | --- |
+| `tiers.<tier>.model` | Passed to `claude --model`: an alias or a full model ID. |
+| `tiers.<tier>.effort` | Passed to `claude --effort`: `low`, `medium`, `high`, `xhigh` or `max`. |
+
+For example, to compare Opus at low effort for small builds:
+
+```json
+{"tiers": {"small": {"model": "claude-opus-5-6", "effort": "low"}}}
+```
+
+An unknown tier or effort, or a model with characters that can't be in a name, stops
+the controller at startup. orthanc can't check that a model exists: with a wrong name,
+each build at that tier fails once and is retried one tier up.
+
+A model or effort for `building` in a repository's
+[`.github/orthanc.yaml`](config.md) goes before the tier's. Only builds have tiers.
 
 ## `retro`
 

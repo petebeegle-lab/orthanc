@@ -22,6 +22,19 @@ Write a plan a reviewer can approve in a few minutes:
 - where to test, the tests to write first there, and the evidence the build will report (including e2e, if the repository has it);
 - risks and open questions.
 
+## The build's tier
+
+Name the tier the build should run at, and why in one line. It sets how much model the build gets. Judge the work that is left once your plan is written, not the size of the issue:
+
+- `hard`: risky or wide-reaching work, or a plan that leaves real design decisions to the build.
+- `normal`: most builds.
+- `small`: a small change, where the plan already names the files, the behaviour and the tests.
+- `mechanical`: edits that need no judgement, such as a rename or a version bump.
+
+Pick `normal` when unsure. Name the tier in your result, not in the plan's text: it is shown above the plan, and the person who approves the plan can change it.{{if .Tier}} The current plan's tier is `{{.Tier}}`, which the person may have set. Keep it unless the work has changed.{{end}}{{if .TierLost}} The current plan's "Build tier:" line can't be read: a person may have mistyped or deleted the tier they wanted. Choose one again. Start your reason by saying so, for them to check.{{end}}
+
+A split has no tier.
+
 ## Splitting a big issue
 
 Most issues need one plan. Split one into smaller tickets only when the work won't fit one run or one pull request that a person can review. Don't split it if a piece couldn't be reviewed and merged on its own, leaving the default branch working. If you are unsure, write one plan.
@@ -53,7 +66,7 @@ This issue was split before. /context/tickets.md lists the tickets that were cre
 
 ## Your result
 
-When you are done, write {{.ResultFile}} as JSON: {"kind": "plan", "body": "<the plan, in Markdown>"}.
+When you are done, write {{.ResultFile}} as JSON: {"kind": "plan", "body": "<the plan, in Markdown>", "tier": "<hard, normal, small or mechanical>", "tierReason": "<why, in one line>"}.
 
 For a split, write this instead, with 2 to 10 tickets, titles of one line and at most 256 characters, and at most 50,000 characters in all: {"kind": "tickets", "body": "<why it is split, and why this way>", "tickets": [{"title": "<title>", "body": "<that ticket's plan, in Markdown>"}, {"title": "<title>", "body": "<plan>", "blockedBy": [1]}]}. `blockedBy` holds the numbers of earlier tickets in the list, counting from 1. Leave it out when nothing blocks the ticket.
 

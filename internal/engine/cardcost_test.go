@@ -12,12 +12,14 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
 )
 
 // record is what the marker on a run's start comment holds.
 type record struct {
 	ID, Lane, Model, Branch string
+	Tier, PlanTier          string
 	Ended                   *struct {
 		Outcome string
 		Seconds int
@@ -48,7 +50,7 @@ func (w *world) records() []record {
 type cardWorld struct {
 	*world
 	metrics *fakeMetrics
-	models  map[lane.Lane]string
+	tiers   tier.Settings
 	fresh   bool
 }
 
@@ -62,7 +64,7 @@ func (w *cardWorld) restart() {
 	w.eng = &engine.Engine{
 		GitHub: w.gh, Runs: w.runs, Trust: trust.New([]string{"petebeegle"}), Self: self,
 		Log: slog.New(slog.NewTextHandler(w.log, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Now: func() time.Time { return t0.Add(time.Hour) }, Metrics: w.metrics, Models: w.models,
+		Now: func() time.Time { return t0.Add(time.Hour) }, Metrics: w.metrics, Tiers: w.tiers,
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 	"github.com/petebeegle-lab/orthanc/internal/trust"
 )
 
@@ -273,7 +274,7 @@ func (f *fakeRuns) Launch(_ context.Context, r runner.Run) (runner.Run, error) {
 	}
 	f.attempts++
 	r.ID = fmt.Sprintf("run%d", f.attempts)
-	st := &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Model: r.Model, Branch: r.Branch, PushRepo: r.PushRepo, Phase: runner.Pending, Created: time.Now(), Deadline: r.Deadline}
+	st := &runner.State{ID: r.ID, Repo: r.Repo, Issue: r.Issue, Lane: r.Lane, Model: r.Model, Effort: r.Effort, Tier: r.Tier, PlanTier: r.PlanTier, Branch: r.Branch, PushRepo: r.PushRepo, Phase: runner.Pending, Created: time.Now(), Deadline: r.Deadline}
 	// A crash part way through leaves the Job suspended.
 	if err := f.faults.do(func() { f.states[r.ID] = st }); err != nil {
 		return r, err
@@ -452,7 +453,7 @@ func TestPlanCommentHasNoHeadingAboveThePlan(t *testing.T) {
 	w.poll()
 
 	body := w.gh.comments[7][len(w.gh.comments[7])-1].Body
-	if !strings.HasPrefix(body, "**Plan** from the planning run:\n\n## Goal") {
+	if !strings.HasPrefix(body, "**Plan** from the planning run:\n\n**Build tier:** normal. The plan didn't name one.\n\n## Goal") {
 		t.Errorf("plan comment = %q", body)
 	}
 	if strings.Contains(body, "## Plan") {
@@ -1464,11 +1465,13 @@ func TestBlockedParksACard(t *testing.T) {
 
 func TestEffortsOverrideTheDefault(t *testing.T) {
 	w := newWorld(t)
-	w.eng.Efforts = map[lane.Lane]string{lane.Building: "high"}
-	w.at(lane.Building, "petebeegle")
-
-	w.poll()
-	if got := w.runs.launched[0].Effort; got != "high" {
-		t.Errorf("effort = %q, want high", got)
+	w.eng.Efforts = map[lane.Lane]string{lane.Planning: "high"}
+	if got := w.start(lane.Planning).Effort; got != "high" {
+		t.Errorf("planning effort = %q, want high", got)
+	}
+	w = newWorld(t)
+	w.eng.Tiers = tier.Settings{tier.Normal: {Model: "sonnet", Effort: "max"}}
+	if r := w.start(lane.Building); r.Model != "sonnet" || r.Effort != "max" {
+		t.Errorf("the build has %q at %q, want its tier's settings", r.Model, r.Effort)
 	}
 }

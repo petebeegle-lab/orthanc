@@ -21,6 +21,7 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // DefaultDeadline is how long a run may take unless its lane says otherwise.
@@ -42,20 +43,22 @@ func StopAfter(limit time.Duration) time.Duration {
 
 // Labels on every object of a run.
 const (
-	LabelManagedBy   = "app.kubernetes.io/managed-by"
-	LabelRun         = "orthanc.dev/run"
-	LabelOwner       = "orthanc.dev/owner"
-	LabelRepo        = "orthanc.dev/repo"
-	LabelIssue       = "orthanc.dev/issue"
-	LabelLane        = "orthanc.dev/lane"
-	managedBy        = "orthanc"
-	annotationLane   = "orthanc.dev/lane-name"
-	annotationBranch = "orthanc.dev/branch"
-	annotationPush   = "orthanc.dev/push-repo"
-	annotationModel  = "orthanc.dev/model"
-	annotationEffort = "orthanc.dev/effort"
-	annotationConfig = "orthanc.dev/config-sha"
-	annotationLabSHA = "orthanc.dev/context-sha"
+	LabelManagedBy     = "app.kubernetes.io/managed-by"
+	LabelRun           = "orthanc.dev/run"
+	LabelOwner         = "orthanc.dev/owner"
+	LabelRepo          = "orthanc.dev/repo"
+	LabelIssue         = "orthanc.dev/issue"
+	LabelLane          = "orthanc.dev/lane"
+	managedBy          = "orthanc"
+	annotationLane     = "orthanc.dev/lane-name"
+	annotationBranch   = "orthanc.dev/branch"
+	annotationPush     = "orthanc.dev/push-repo"
+	annotationModel    = "orthanc.dev/model"
+	annotationEffort   = "orthanc.dev/effort"
+	annotationTier     = "orthanc.dev/tier"
+	annotationPlanTier = "orthanc.dev/plan-tier"
+	annotationConfig   = "orthanc.dev/config-sha"
+	annotationLabSHA   = "orthanc.dev/context-sha"
 	// AnnotationRetryAt is set on a finished Job whose run hit the Claude usage
 	// limit: an RFC 3339 time before which nothing launches.
 	AnnotationRetryAt = "orthanc.dev/retry-at"
@@ -82,6 +85,9 @@ type Run struct {
 	Lane   lane.Lane
 	Model  string
 	Effort string // Claude Code effort level; empty leaves the default
+	// Tier is the build tier it runs at, and PlanTier the one its plan chose, which
+	// is lower on a retry. Both are empty for a run that isn't a build.
+	Tier, PlanTier tier.Tier
 	// PushRepo is the repository (owner/name) the run clones and pushes to, when
 	// that isn't the card's; empty means Repo. Base and Branch are branches of
 	// it. The labels and Job name stay the card's, and an annotation records
@@ -190,6 +196,9 @@ func Build(r Run, o Options) (*batchv1.Job, *corev1.Secret, *corev1.ConfigMap) {
 		}
 		if r.Effort != "" {
 			ann[annotationEffort] = r.Effort
+		}
+		if r.Tier != "" {
+			ann[annotationTier], ann[annotationPlanTier] = string(r.Tier), string(r.PlanTier)
 		}
 		if r.ConfigSHA != "" {
 			ann[annotationConfig] = r.ConfigSHA

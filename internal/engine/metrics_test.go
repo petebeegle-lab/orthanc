@@ -11,12 +11,14 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/metrics"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 type finishedRun struct {
 	Lane    lane.Lane
 	Outcome string
 	Model   string
+	Tier    tier.Tier
 	D       time.Duration
 	Usage   *agentrun.Usage
 }
@@ -37,17 +39,19 @@ type fakeMetrics struct {
 	valid    []configValid
 	active   [][]metrics.ActiveRun // one report per poll
 	cards    []metrics.Card
-	expected []string // the models passed to ExpectCards
+	expected []string // the models and tiers passed to ExpectCards
 }
 
 func (m *fakeMetrics) CardFinished(c metrics.Card) { m.cards = append(m.cards, c) }
 
-func (m *fakeMetrics) ExpectCards(model string) { m.expected = append(m.expected, model) }
+func (m *fakeMetrics) ExpectCards(model, buildTier string) {
+	m.expected = append(m.expected, model+" "+buildTier)
+}
 
 func (m *fakeMetrics) ActiveRuns(runs []metrics.ActiveRun) { m.active = append(m.active, runs) }
 
-func (m *fakeMetrics) RunFinished(l lane.Lane, outcome, model string, d time.Duration, u *agentrun.Usage) {
-	m.finished = append(m.finished, finishedRun{l, outcome, model, d, u})
+func (m *fakeMetrics) RunFinished(l lane.Lane, outcome, model string, bt tier.Tier, d time.Duration, u *agentrun.Usage) {
+	m.finished = append(m.finished, finishedRun{l, outcome, model, bt, d, u})
 }
 
 func (m *fakeMetrics) RepoConfigValid(repo string, valid bool) {
@@ -88,7 +92,7 @@ func TestAPlanRunIsRecordedOnceItsJobIsDeleted(t *testing.T) {
 	w.poll()
 	w.poll()
 
-	want := finishedRun{lane.Planning, "plan", "claude-opus-5-5", 7 * time.Minute, usage}
+	want := finishedRun{lane.Planning, "plan", "claude-opus-5-5", "", 7 * time.Minute, usage}
 	if len(m.finished) != 1 || m.finished[0] != want {
 		t.Errorf("finished = %+v, want exactly %+v", m.finished, want)
 	}
@@ -135,7 +139,7 @@ func TestACancelledRunIsRecordedAsCancelledAndEndsNow(t *testing.T) {
 
 	w.poll()
 
-	want := finishedRun{lane.Building, "cancelled", "claude-sonnet-5-5", 10 * time.Minute, nil}
+	want := finishedRun{lane.Building, "cancelled", "claude-sonnet-5-5", "normal", 10 * time.Minute, nil}
 	if len(m.finished) != 1 || m.finished[0] != want {
 		t.Errorf("finished = %+v, want %+v", m.finished, want)
 	}

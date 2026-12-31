@@ -208,6 +208,7 @@ func newController(cfg config.Config, accounts ownerClients, kube kubernetes.Int
 			Transcripts: transcripts,
 			RetroRepo:   cfg.LabContext,
 			CPUs:        float64(cfg.Agent.Resources.Limits.Cpu().MilliValue()) / 1000,
+			Tiers:       cfg.Tiers,
 			Limit:       cfg.MaxConcurrentRuns,
 			Backoff:     cfg.UsageLimitBackoff,
 			Trust:       trust.New(cfg.Allowlist),

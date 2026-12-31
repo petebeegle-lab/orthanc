@@ -55,6 +55,7 @@ against its time limit. A `preferred` rule falls back to the other nodes.
 | `liveURL` | empty | A template for the link in the comment written when a run starts, for following its logs while it works. See [Configuration](configuration.md#liveurl). |
 | `labContext` | empty | The `owner/name` of the lab's shared context repository. Every run is given a read-only copy of its files. Empty turns this off. See [Configuration](configuration.md). |
 | `retro` | off | `retro.enabled` runs a [retro](lanes.md#the-retro) on each finished card, and keeps runs' transcripts for it. It needs `labContext`. See [The retro](#the-retro). |
+| `tiers` | built in | What each build tier runs on: `tiers.<tier>.model` and `tiers.<tier>.effort` for `hard`, `normal`, `small` and `mechanical`. A field you don't set keeps its default. Upgrade to a chart that has `tiers` before you set it: an older one rejects the value. See [Configuration](configuration.md#tiers). |
 | `logLevel` | `info` | The controller's log level: `debug`, `info`, `warn` or `error`. |
 
 ## The retro

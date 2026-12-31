@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/config"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 const valid = `{
@@ -46,6 +47,31 @@ func TestParseValid(t *testing.T) {
 	}
 	if a.Resources.Requests.Memory().String() != "4Gi" {
 		t.Errorf("Agent memory request = %v, want it equal to the limit", a.Resources.Requests.Memory())
+	}
+}
+
+func TestTiersAreMergedWithTheDefaults(t *testing.T) {
+	with := func(tiers string) (config.Config, error) {
+		return config.Parse(strings.NewReader(strings.Replace(valid, `"appID"`, `"tiers": `+tiers+`, "appID"`, 1)))
+	}
+	c, err := with(`{}`)
+	if err != nil || len(c.Tiers) != 4 || c.Tiers["small"] != (tier.Setting{Model: "claude-sonnet-5-6", Effort: "medium"}) {
+		t.Errorf("defaults = %+v, %v", c.Tiers, err)
+	}
+	c, err = with(`{"small": {"model": "claude-opus-5-6", "effort": "low"}, "hard": {"effort": "max"}}`)
+	if err != nil || c.Tiers["small"] != (tier.Setting{Model: "claude-opus-5-6", Effort: "low"}) ||
+		c.Tiers["hard"] != (tier.Setting{Model: "claude-opus-5-6", Effort: "max"}) {
+		t.Errorf("tiers = %+v, %v", c.Tiers, err)
+	}
+	for in, want := range map[string]string{
+		`{"tiny": {"model": "opus"}}`:   "tiers.tiny",
+		`{"small": {"effort": "huge"}}`: "tiers.small.effort",
+		`{"small": {"model": "a b"}}`:   "tiers.small.model",
+		`{"small": {"name": "opus"}}`:   "name",
+	} {
+		if _, err := with(in); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want it to name %s", in, err, want)
+		}
 	}
 }
 

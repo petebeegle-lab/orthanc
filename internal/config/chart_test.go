@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	"github.com/petebeegle-lab/orthanc/internal/config"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // requireHelm fails the test when helm is missing. A skip would let `go test`
@@ -141,27 +143,45 @@ func TestTheChartRendersTheRunLimits(t *testing.T) {
 	}
 }
 
+// renderConfig renders the chart's config.json and parses it as the controller does.
+func renderConfig(t *testing.T, extra ...string) config.Config {
+	t.Helper()
+	out, err := render(t, "templates/configmap.yaml", extra...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cm struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := yaml.Unmarshal([]byte(out), &cm); err != nil {
+		t.Fatal(err)
+	}
+	c, err := config.Parse(strings.NewReader(cm.Data["config.json"]))
+	if err != nil {
+		t.Fatalf("the controller rejects the chart's config: %v", err)
+	}
+	return c
+}
+
+func TestTheChartPassesTheTiersThroughAndRefusesBadOnes(t *testing.T) {
+	if got := renderConfig(t).Tiers; !maps.Equal(got, tier.Defaults()) {
+		t.Errorf("default tiers = %+v", got)
+	}
+	got := renderConfig(t, "--set", "tiers.small.model=claude-opus-5-6,tiers.small.effort=low").Tiers
+	if got["small"] != (tier.Setting{Model: "claude-opus-5-6", Effort: "low"}) || got["normal"] != tier.Defaults()["normal"] {
+		t.Errorf("tiers = %+v", got)
+	}
+	for _, bad := range []string{"tiers.tiny.model=opus", "tiers.small.effort=huge", "tiers.small.model=a b", "tiers.small.name=opus"} {
+		if _, err := render(t, "templates/configmap.yaml", "--set", bad); err == nil {
+			t.Errorf("the chart accepted %s", bad)
+		}
+	}
+}
+
 // TestTheChartPassesTheAgentAffinityThrough checks agent.affinity reaches the
 // controller's config, and that it is unset by default.
 func TestTheChartPassesTheAgentAffinityThrough(t *testing.T) {
-	parse := func(extra ...string) config.Config {
-		t.Helper()
-		out, err := render(t, "templates/configmap.yaml", extra...)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var cm struct {
-			Data map[string]string `json:"data"`
-		}
-		if err := yaml.Unmarshal([]byte(out), &cm); err != nil {
-			t.Fatal(err)
-		}
-		c, err := config.Parse(strings.NewReader(cm.Data["config.json"]))
-		if err != nil {
-			t.Fatalf("the controller rejects the chart's config: %v", err)
-		}
-		return c
-	}
+	parse := func(extra ...string) config.Config { return renderConfig(t, extra...) }
 	if a := parse().Agent.Affinity; a != nil {
 		t.Errorf("default affinity = %+v, want none", a)
 	}

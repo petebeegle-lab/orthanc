@@ -765,6 +765,27 @@ func TestBuildAnnotatesTheEffort(t *testing.T) {
 	}
 }
 
+func TestARunsTiersAreAnnotatedAndReadBack(t *testing.T) {
+	r := run()
+	r.Tier, r.PlanTier = "normal", "small"
+	job, _, _ := runner.Build(r, opts())
+	if a := job.Annotations; a["orthanc.dev/tier"] != "normal" || a["orthanc.dev/plan-tier"] != "small" {
+		t.Errorf("annotations = %v", a)
+	}
+	l, _, _ := newLauncher(t)
+	launched, err := l.Launch(context.Background(), r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st, err := l.Get(context.Background(), launched.ID); err != nil || st.Tier != "normal" || st.PlanTier != "small" {
+		t.Errorf("state = %+v, %v", st, err)
+	}
+	job, _, _ = runner.Build(run(), opts())
+	if _, ok := job.Annotations["orthanc.dev/tier"]; ok {
+		t.Error("a run with no tier has a tier annotation")
+	}
+}
+
 func TestBuildAnnotatesTheModel(t *testing.T) {
 	job, _, _ := runner.Build(run(), opts())
 	if got := job.Annotations["orthanc.dev/model"]; got != "claude-sonnet-5-5" {

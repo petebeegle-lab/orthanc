@@ -4,12 +4,17 @@ import (
 	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // Card is what all the runs of a finished card used together.
 type Card struct {
 	Result string // merged or closed
-	Model  string // the model that built it, or mixed, none or unknown
+	Model  string // the model that built it, or Mixed, None or Unknown
+	Tier   string // the build tier its plan chose, or Mixed, None or Unknown
+	// Raised is the highest tier that a retry raised a build to, or empty. It isn't
+	// a label.
+	Raised tier.Tier
 	Phases []CardPhase
 }
 
@@ -41,11 +46,11 @@ const (
 	Closed = "closed"
 )
 
-// What Card.Model holds when it isn't one model's name.
+// What Card.Model and Card.Tier hold when they aren't the name of one.
 const (
-	Mixed        = "mixed"   // built by several models
-	NoModel      = "none"    // never built
-	UnknownModel = "unknown" // a build's model isn't known
+	Mixed   = "mixed"   // builds with several
+	None    = "none"    // never built
+	Unknown = "unknown" // a build's isn't known
 )
 
 // Total adds up the card's phases.
@@ -75,9 +80,9 @@ type cardCounters struct {
 }
 
 func newCardCounters(r *Registry) cardCounters {
-	labels := func(extra ...string) []string { return append([]string{"result", "model", "usage"}, extra...) }
+	labels := func(extra ...string) []string { return append([]string{"result", "model", "tier", "usage"}, extra...) }
 	return cardCounters{
-		cards:   r.Counter("orthanc_cards_total", "Cards whose issue has closed, by result and the model that built them.", labels()...),
+		cards:   r.Counter("orthanc_cards_total", "Cards whose issue has closed, by result, the model that built them and the build tier their plan chose.", labels()...),
 		runs:    r.Counter("orthanc_card_runs_total", "Runs of closed cards, by phase.", labels("phase")...),
 		seconds: r.Counter("orthanc_card_run_seconds_total", "How long the runs of closed cards took, in seconds.", labels("phase")...),
 		cost:    r.Counter("orthanc_card_cost_usd_total", "Claude Code's estimate of what closed cards cost at API prices, in USD. Not money spent on a subscription.", labels("phase")...),
@@ -85,14 +90,14 @@ func newCardCounters(r *Registry) cardCounters {
 	}
 }
 
-func (cc cardCounters) add(cards float64, result, model, usage string, phases []CardPhase) {
-	cc.cards.Add(cards, result, model, usage)
+func (cc cardCounters) add(cards float64, result, model, buildTier, usage string, phases []CardPhase) {
+	cc.cards.Add(cards, result, model, buildTier, usage)
 	for _, p := range phases {
-		cc.runs.Add(float64(p.Runs), result, model, usage, p.Name)
-		cc.seconds.Add(p.Time.Seconds(), result, model, usage, p.Name)
-		cc.cost.Add(p.Usage.CostUSD, result, model, usage, p.Name)
+		cc.runs.Add(float64(p.Runs), result, model, buildTier, usage, p.Name)
+		cc.seconds.Add(p.Time.Seconds(), result, model, buildTier, usage, p.Name)
+		cc.cost.Add(p.Usage.CostUSD, result, model, buildTier, usage, p.Name)
 		for kind, n := range tokensByKind(p.Usage) {
-			cc.tokens.Add(float64(n), result, model, usage, p.Name, kind)
+			cc.tokens.Add(float64(n), result, model, buildTier, usage, p.Name, kind)
 		}
 	}
 }
@@ -103,20 +108,20 @@ func (m *Recorder) CardFinished(c Card) {
 	if c.Total().NoUsage > 0 {
 		usage = "partial"
 	}
-	m.card.add(1, c.Result, c.Model, usage, c.Phases)
+	m.card.add(1, c.Result, c.Model, c.Tier, usage, c.Phases)
 }
 
-// ExpectCards makes the series exist for cards built by model, at zero until one
-// is counted. Prometheus's increase misses the first card of a series that
+// ExpectCards makes the series exist for cards built by model whose plan chose
+// buildTier, at zero until one is counted. Prometheus's increase misses the first card of a series that
 // begins at 1.
-func (m *Recorder) ExpectCards(model string) {
+func (m *Recorder) ExpectCards(model, buildTier string) {
 	var phases []CardPhase
 	for _, name := range Phases {
 		phases = append(phases, CardPhase{Name: name})
 	}
 	for _, result := range []string{Merged, Closed} {
 		for _, usage := range []string{"complete", "partial"} {
-			m.card.add(0, result, model, usage, phases)
+			m.card.add(0, result, model, buildTier, usage, phases)
 		}
 	}
 }

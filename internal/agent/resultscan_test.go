@@ -58,6 +58,8 @@ func TestFinishDropsAResultThatHoldsACredential(t *testing.T) {
 		"the push token":                     body(pushCred),
 		"the push token in base64":           body(pushCredB64),
 		"the push token JSON-escaped":        body(jsonEscaped(pushCred)),
+		"JSON-escaped in a plan's tier":      `{"kind":"plan","body":"x","tier":"` + jsonEscaped(claudeCred) + `"}`,
+		"JSON-escaped in the tier's reason":  `{"kind":"plan","body":"x","tier":"small","tierReason":"` + jsonEscaped(claudeCred) + `"}`,
 	}
 	for name, content := range results {
 		for lane, pushes := range map[string]bool{"a lane that pushes": true, "a lane that does not push": false} {

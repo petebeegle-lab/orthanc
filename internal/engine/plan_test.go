@@ -22,6 +22,7 @@ func (w *world) wantPlan(l lane.Lane, want string) {
 	}
 }
 
+// Every plan here is posted below a tier line, which no run may see.
 func TestAPostedPlanReachesTheNextRunWhole(t *testing.T) {
 	plans := map[string]string{
 		"a rule":                "## Goal\n\nDo it.\n\n---\n\n## Files\n\n- a.go",
@@ -33,6 +34,7 @@ func TestAPostedPlanReachesTheNextRunWhole(t *testing.T) {
 		"the footer at the end": "Post this:\n\n---\nTo change it, comment and drag the card back to **Planning**. To approve it, drag the card to **Building**.\n\n[Logs](https://example.com)",
 		"a plan marker":         "Look for `<!-- orthanc:plan {\"run\":\"x\"} -->` in the comment.",
 		"the old heading":       "## Plan\n\nDo it.",
+		"a tier line":           "**Build tier:** hard. Because.\n\nDo it.\n\nBuild tier: small",
 	}
 	for name, plan := range plans {
 		for logs, url := range map[string]string{"no logs URL": "", "a logs URL": logsTemplate} {

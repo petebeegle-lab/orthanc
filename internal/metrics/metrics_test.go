@@ -54,27 +54,32 @@ func TestAnEmptyRegistryServesNothingButStillAnswers(t *testing.T) {
 
 func TestRecorderFillsTheRunMetrics(t *testing.T) {
 	rec := metrics.NewRecorder()
-	rec.RunFinished(lane.Planning, "plan", "claude-opus-5-5", 3*time.Minute, &agentrun.Usage{InputTokens: 10, OutputTokens: 20, CacheReadTokens: 30, CacheCreationTokens: 40, CostUSD: 0.25})
-	rec.RunFinished(lane.Building, "failed", "", time.Minute, nil)
+	rec.RunFinished(lane.Planning, "plan", "claude-opus-5-5", "", 3*time.Minute, &agentrun.Usage{InputTokens: 10, OutputTokens: 20, CacheReadTokens: 30, CacheCreationTokens: 40, CostUSD: 0.25})
+	rec.RunFinished(lane.Building, "failed", "", "", time.Minute, nil)
+	rec.RunFinished(lane.Building, "summary", "sonnet", "small", 2*time.Minute, &agentrun.Usage{InputTokens: 5, CostUSD: 0.5})
 	rec.Queued(lane.Building, 30*time.Second)
 	got, _ := scrape(t, rec.Registry)
 	for _, line := range []string{
-		`orthanc_runs_total{lane="planning",outcome="plan"} 1`,
-		`orthanc_runs_total{lane="building",outcome="failed"} 1`,
-		`orthanc_run_duration_seconds_count{lane="planning",outcome="plan"} 1`,
-		`orthanc_run_duration_seconds_sum{lane="planning",outcome="plan"} 180`,
+		`orthanc_runs_total{lane="planning",tier="",outcome="plan"} 1`,
+		`orthanc_runs_total{lane="building",tier="",outcome="failed"} 1`,
+		`orthanc_runs_total{lane="building",tier="small",outcome="summary"} 1`,
+		`orthanc_run_duration_seconds_sum{lane="building",tier="small",outcome="summary"} 120`,
+		`orthanc_run_tokens_total{lane="building",tier="small",model="sonnet",kind="input"} 5`,
+		`orthanc_run_cost_usd_total{lane="building",tier="small",model="sonnet"} 0.5`,
+		`orthanc_run_duration_seconds_count{lane="planning",tier="",outcome="plan"} 1`,
+		`orthanc_run_duration_seconds_sum{lane="planning",tier="",outcome="plan"} 180`,
 		`orthanc_run_queue_seconds_count{lane="building"} 1`,
-		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="input"} 10`,
-		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="output"} 20`,
-		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="cache_read"} 30`,
-		`orthanc_run_tokens_total{lane="planning",model="claude-opus-5-5",kind="cache_creation"} 40`,
-		`orthanc_run_cost_usd_total{lane="planning",model="claude-opus-5-5"} 0.25`,
+		`orthanc_run_tokens_total{lane="planning",tier="",model="claude-opus-5-5",kind="input"} 10`,
+		`orthanc_run_tokens_total{lane="planning",tier="",model="claude-opus-5-5",kind="output"} 20`,
+		`orthanc_run_tokens_total{lane="planning",tier="",model="claude-opus-5-5",kind="cache_read"} 30`,
+		`orthanc_run_tokens_total{lane="planning",tier="",model="claude-opus-5-5",kind="cache_creation"} 40`,
+		`orthanc_run_cost_usd_total{lane="planning",tier="",model="claude-opus-5-5"} 0.25`,
 	} {
 		if !strings.Contains(got, line+"\n") {
 			t.Errorf("missing %q in:\n%s", line, got)
 		}
 	}
-	if strings.Contains(got, `lane="building",model`) {
+	if strings.Contains(got, `lane="building",tier="",model`) {
 		t.Errorf("a run with no usage recorded tokens:\n%s", got)
 	}
 }

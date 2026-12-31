@@ -27,7 +27,8 @@ const (
   "logsURL": "https://logs.example/one/{job}",
   "liveURL": "https://live.example/one/{job}",
   "labContext": "acme/lab-one",
-  "retro": {"enabled": true}
+  "retro": {"enabled": true},
+  "tiers": {"small": {"model": "model-one", "effort": "low"}}
 }`
 	otherDocument = `{
   "appID": 2,
@@ -45,7 +46,8 @@ const (
   "logsURL": "https://logs.example/other/{job}",
   "liveURL": "https://live.example/other/{job}",
   "labContext": "acme/lab-other",
-  "retro": {"enabled": false}
+  "retro": {"enabled": false},
+  "tiers": {"small": {"model": "model-other", "effort": "high"}}
 }`
 )
 
@@ -59,10 +61,13 @@ func decodeDocument(t *testing.T, doc string) map[string]any {
 }
 
 // holder returns the object in doc that holds key, as configKeys names it, and
-// the key's last part. A list, such as boards[], stands for its first element.
+// the key's last part. A list, such as boards[], stands for its first element, and <tier> for small.
 func holder(doc map[string]any, key string) (map[string]any, string) {
 	parts := strings.Split(key, ".")
 	for _, p := range parts[:len(parts)-1] {
+		if p == "<tier>" {
+			p = "small" // stands for any of them
+		}
 		name, isList := strings.CutSuffix(p, "[]")
 		next := doc[name]
 		if list, ok := next.([]any); isList && ok && len(list) > 0 {

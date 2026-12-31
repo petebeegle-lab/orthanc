@@ -20,6 +20,7 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // MaxContext is the most bytes a run's prompt and context files may hold. It
@@ -78,6 +79,8 @@ type State struct {
 	Created  time.Time
 	Model    string            // the Claude model, from the Job's annotation
 	Effort   string            // the Claude effort level, from the Job's annotation
+	Tier     tier.Tier         // the build tier, from the Job's annotation; empty if it isn't a build, or is from before tiers
+	PlanTier tier.Tier         // the tier its plan chose, which is lower on a retry
 	Started  time.Time         // when the Job started; zero if it never did
 	Finished time.Time         // when it completed or failed; zero while it runs
 	Outcome  *agentrun.Outcome // set once the run has finished, if it printed one
@@ -297,6 +300,8 @@ func stateOf(job *batchv1.Job) State {
 		PushRepo: job.Annotations[annotationPush],
 		Model:    job.Annotations[annotationModel],
 		Effort:   job.Annotations[annotationEffort],
+		Tier:     tier.Tier(job.Annotations[annotationTier]),
+		PlanTier: tier.Tier(job.Annotations[annotationPlanTier]),
 		Phase:    Running,
 		Created:  job.CreationTimestamp.Time,
 	}
