@@ -339,7 +339,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 		if slices.ContainsFunc(actions, func(a Action) bool { return a.Kind == Hold }) {
 			cardOwed = true
 		}
-		e.act(ctx, board, saver, c, run, in, actions)
+		_ = e.act(ctx, board, saver, c, run, in, actions) // act logged the error
 	}
 
 	slices.SortStableFunc(queue, func(a, b candidate) int {
