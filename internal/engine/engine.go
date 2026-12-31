@@ -532,11 +532,15 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	files := map[string]string{"issue.md": e.issueContext(c.Issue, comments)}
 	// Only a build takes a ticket's description for its plan. The other lanes'
 	// prompts say plan.md is an earlier run's.
+	var build buildTier
 	plan, hasPlan := e.plan(comments)
 	if l == lane.Building {
-		if plan, hasPlan, err = e.planFor(ctx, c.Issue, comments); err != nil {
+		var approved approvedPlan
+		if approved, hasPlan, err = e.planFor(ctx, c.Issue, comments); err != nil {
 			return err
 		}
+		plan = approved.text
+		build = e.buildTierOf(c, approved, comments)
 	}
 	if hasPlan {
 		files["plan.md"] = plan
@@ -571,10 +575,6 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		if tickets, err = e.existingTickets(ctx, repo, n, comments); err != nil {
 			return fmt.Errorf("read the tickets of earlier splits: %w", err)
 		}
-	}
-	var build buildTier
-	if l == lane.Building {
-		build = e.buildTierOf(c, comments)
 	}
 	branch := BranchName(n, c.Issue.Title)
 	var pr *gh.PR // the open one
@@ -712,6 +712,8 @@ type planMarker struct {
 	// TierUnnamed means that the plan named no tier, or an unknown one, so orthanc
 	// wrote normal there.
 	TierUnnamed bool `json:"tierUnnamed,omitempty"`
+	// TicketTiers is Tier for a split: orthanc wrote a tier line in each ticket.
+	TicketTiers bool `json:"ticketTiers,omitempty"`
 }
 
 // planMarkerOpen is how the marker on a plan comment starts.
@@ -757,7 +759,7 @@ func (e *Engine) plan(comments []gh.Comment) (string, bool) {
 	}
 	body := planBody(c)
 	if m.Tier {
-		_, body, _ = cutTierLine(body)
+		_, _, body, _ = cutTierLine(body)
 	}
 	return strings.TrimSpace(body), true
 }
@@ -876,7 +878,7 @@ func (e *Engine) postResult(ctx context.Context, c gh.Card, run *runner.State, k
 		}
 		return e.upsertPlan(ctx, repo, n, fmt.Sprintf("%s\n\n%s\n\n%s\n%s and drag the card back to **Planning**. To approve it, drag the card to **Building**. "+
 			"To change only the build tier, edit the word after \"Build tier:\" to hard, normal, small or mechanical, then drag the card to **Building**.\n\n%s\n\n%s",
-			planHeader, tierLine(run.Outcome.Result), body, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID, Tier: true, TierUnnamed: !namesTier(run.Outcome.Result)})))
+			planHeader, tierLine(run.Outcome.Result.Tier, run.Outcome.Result.TierReason), body, planFooter, e.logsLink(run), marker.MustEncode("plan", planMarker{Run: run.ID, Tier: true, TierUnnamed: !namesTier(run.Outcome.Result)})))
 	case PostPR:
 		return e.postPR(ctx, c, run, body)
 	case PostRefinement:

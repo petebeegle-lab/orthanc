@@ -71,7 +71,7 @@ func TestASplitShowsWhatBlocksEachTicket(t *testing.T) {
 		"## Ticket 3: Write the file\n**Blocked by:** ticket 1, ticket 2\n")
 
 	w.editSplit("ticket 1, ticket 2", "ticket 2")
-	wantAll(t, w.start(lane.Planning).Context["plan.md"], "## Ticket 3: Write the file\n**Blocked by:** ticket 2\n\nWrite it.")
+	wantAll(t, w.start(lane.Planning).Context["plan.md"], "## Ticket 3: Write the file\n**Blocked by:** ticket 2\n\n"+unnamedLine+"\n\nWrite it.")
 }
 
 func TestABadBlockerCreatesNothingAndGoesBackToReview(t *testing.T) {
@@ -128,7 +128,7 @@ func TestApprovingASplitLinksItsTickets(t *testing.T) {
 		"CRLF":         {func(w *world) { c := w.planComment(); c.Body = strings.ReplaceAll(c.Body, "\n", "\r\n") }, []string{"202<-200", "202<-201"}},
 		"no lines":     {func(w *world) { w.editSplit("**Blocked by:** ticket 1, ticket 2\n", "") }, nil},
 		"text like it below the line": {func(w *world) {
-			w.editSplit("**Blocked by:** nothing\n\n## Approach", "**Blocked by:** nothing\nBlocked by: a decision.\n\n- Blocked by ticket 9")
+			w.editSplit(unnamedLine+"\n\n## Approach", unnamedLine+"\nBlocked by: a decision.\n\n- Blocked by ticket 9")
 		}, []string{"202<-200", "202<-201"}},
 		"in the text": {func(w *world) { w.editSplit("Read it.", "**Blocked by:** ticket 9") }, []string{"202<-200", "202<-201"}},
 		"first deleted": {func(w *world) {
@@ -235,8 +235,8 @@ func TestAMistypedBlockersLineIsNotDroppedSilently(t *testing.T) {
 			if t.Failed() {
 				return
 			}
-			if got := w.gh.tickets[2].Body; got != "Write it." {
-				t.Errorf("the ticket's description = %q, want it without the line", got)
+			if got := w.gh.tickets[2].Body; got != unnamedLine+"\n\nWrite it." {
+				t.Errorf("the ticket's description = %q, want it without the blockers", got)
 			}
 		})
 	}

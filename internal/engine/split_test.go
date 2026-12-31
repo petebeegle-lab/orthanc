@@ -216,7 +216,7 @@ func TestApprovingASplitCreatesItsTicketsInOrder(t *testing.T) {
 
 			w.wantCreated("Read the file", "Show the file", "Write the file")
 			for i, tk := range w.gh.tickets {
-				if tk.Body != threeTickets[i].Body || tk.Milestone != milestone {
+				if tk.Body != unnamedLine+"\n\n"+threeTickets[i].Body || tk.Milestone != milestone {
 					t.Errorf("ticket %d = %+v, want the proposal's text and milestone %q", i+1, tk, milestone)
 				}
 			}
@@ -268,8 +268,8 @@ func TestATicketIsBuiltFromItsDescriptionAsItReadsNow(t *testing.T) {
 			r := w.start(lane.Building)
 
 			wantAll(t, r.Context["issue.md"], tk.Title, tk.Body)
-			if r.Context["plan.md"] != tk.Body {
-				t.Errorf("plan.md = %q, want %q", r.Context["plan.md"], tk.Body)
+			if want := strings.TrimPrefix(tk.Body, unnamedLine+"\n\n"); r.Context["plan.md"] != want {
+				t.Errorf("plan.md = %q, want %q", r.Context["plan.md"], want)
 			}
 			wantAll(t, r.Prompt, "The approved plan is in /context/plan.md")
 		})

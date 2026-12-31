@@ -15,6 +15,7 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/marker"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/tier"
 )
 
 // A Planning run can split a big issue into tickets, which orthanc creates once a
@@ -27,11 +28,24 @@ import (
 type proposed struct {
 	N int
 	agentrun.Ticket
+	// tierLine goes on into the ticket's description. It is empty in a split from
+	// before tickets had tiers. lost is set if an edit left the split's line unreadable.
+	tierLine string
+	lost     *lostTier
+}
+
+// description is that of the issue to create.
+func (t proposed) description() string {
+	if t.tierLine == "" {
+		return t.Body
+	}
+	return t.tierLine + "\n\n" + t.Body
 }
 
 const (
 	splitHeader = "**Split** from the planning run:"
 	splitFooter = "---\nTo change it, edit or delete a ticket here, or comment and drag the card back to **Planning**. " +
+		"To change a ticket's build tier, edit the word after its \"Build tier:\" to hard, normal, small or mechanical. " +
 		"To approve it, drag the card to **Building**: that creates these tickets in **Backlog** and starts no build."
 )
 
@@ -43,16 +57,16 @@ var ticketsEnd = marker.MustEncode("tickets-end", struct{}{})
 func (e *Engine) splitComment(run *runner.State, r *agentrun.Result) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n\n%s\n\n", splitHeader, hideMarkers(strings.TrimSpace(r.Body)))
-	for i, t := range r.Tickets {
-		b.WriteString(ticketList.write(ticketEntry(i+1, t)) + "\n\n")
+	for _, t := range number(r.Tickets) {
+		b.WriteString(ticketList.write(ticketEntry(t)) + "\n\n")
 	}
 	fmt.Fprintf(&b, "%s\n\n%s\n\n%s\n\n%s", ticketsEnd, splitFooter, e.logsLink(run),
-		marker.MustEncode("plan", planMarker{Run: run.ID, Split: len(r.Tickets)}))
+		marker.MustEncode("plan", planMarker{Run: run.ID, Split: len(r.Tickets), TicketTiers: true}))
 	return b.String()
 }
 
-func ticketEntry(n int, t agentrun.Ticket) numberedEntry {
-	return numberedEntry{n: n, title: t.Title, text: fmt.Sprintf("**Blocked by:** %s\n\n%s", blockersText(t.BlockedBy), strings.TrimSpace(t.Body))}
+func ticketEntry(t proposed) numberedEntry {
+	return numberedEntry{n: t.N, title: t.Title, text: fmt.Sprintf("**Blocked by:** %s\n\n%s", blockersText(t.BlockedBy), strings.TrimSpace(t.description()))}
 }
 
 // blockersText lists tickets for a person to edit. It avoids "#1", which GitHub
@@ -130,7 +144,7 @@ func checkBlockers(tickets []proposed) error {
 func splitText(reason string, tickets []proposed) string {
 	parts := []string{strings.TrimSpace(reason)}
 	for _, t := range tickets {
-		parts = append(parts, ticketList.plain(ticketEntry(t.N, t.Ticket)))
+		parts = append(parts, ticketList.plain(ticketEntry(t)))
 	}
 	return strings.Join(parts, "\n\n")
 }
@@ -139,7 +153,7 @@ func splitText(reason string, tickets []proposed) string {
 func number(tickets []agentrun.Ticket) []proposed {
 	out := make([]proposed, len(tickets))
 	for i, t := range tickets {
-		out[i] = proposed{N: i + 1, Ticket: t}
+		out[i] = proposed{N: i + 1, Ticket: t, tierLine: tierLine(t.Tier, t.TierReason)}
 	}
 	return out
 }
@@ -264,11 +278,10 @@ func readSplit(body string, m planMarker) (reason string, tickets []proposed, er
 		return "", nil, err
 	}
 	for _, en := range entries {
-		by, rest, err := readBlockers(en.text)
+		t, err := readTicket(en, m.TicketTiers)
 		if err != nil {
 			return "", nil, fmt.Errorf("ticket %d %w", en.n, err)
 		}
-		t := proposed{N: en.n, Ticket: agentrun.Ticket{Title: showMarkers(en.title), Body: showMarkers(strings.TrimSpace(rest)), BlockedBy: by}}
 		if err := t.Validate(); err != nil {
 			return "", nil, fmt.Errorf("ticket %d can't be used: %w", en.n, err)
 		}
@@ -285,6 +298,29 @@ func readSplit(body string, m planMarker) (reason string, tickets []proposed, er
 	}
 	reason = strings.TrimSpace(strings.TrimPrefix(reason, splitHeader))
 	return showMarkers(reason), tickets, nil
+}
+
+// readTicket reads one ticket back. tiers says that orthanc wrote a tier line there.
+func readTicket(en numberedEntry, tiers bool) (proposed, error) {
+	text := en.text
+	var line, word string
+	if tiers {
+		// A person may have put it above the blockers, which are read only from the
+		// first text.
+		line, word, text, _ = cutTierLine(text)
+	}
+	by, text, err := readBlockers(text)
+	if err != nil {
+		return proposed{}, err
+	}
+	if tiers && line == "" {
+		line, word, text, _ = cutTierLine(text)
+	}
+	t := proposed{N: en.n, Ticket: agentrun.Ticket{Title: showMarkers(en.title), Body: showMarkers(strings.TrimSpace(text)), BlockedBy: by}}
+	if tiers {
+		t.tierLine, t.lost = ticketTierLine(showMarkers(line), word)
+	}
+	return t, nil
 }
 
 // splitRecord is orthanc's record of what an approved split has created. It is in
@@ -313,6 +349,10 @@ type created struct {
 	By      []int `json:"by,omitempty"`
 	Linked  bool  `json:"linked,omitempty"`
 	Skipped []int `json:"skipped,omitempty"`
+	// Tier means that orthanc wrote a tier line at the top of the description, and
+	// LostTier that it made it normal because it couldn't read the split's.
+	Tier     bool      `json:"tier,omitempty"`
+	LostTier *lostTier `json:"lostTier,omitempty"`
 }
 
 func (r progress) has(n int) bool { return r.issue(n) != 0 }
@@ -372,20 +412,22 @@ func (s SplitState) String() string {
 // split is the proposal in an issue's current plan comment, and its record.
 type split struct {
 	run     string
+	tiers   bool // its tickets have tier lines
 	tickets []proposed
 	problem error // why the proposal can't be read
 	record  *storedRecord
 	listed  map[int]bool // the issues in any split's record here
 }
 
-// blockers returns what blocks ticket n in the proposal as it reads now.
-func (s *split) blockers(n int) []int {
+// entry is the record of the issue created for ticket n of the proposal as it reads now.
+func (s *split) entry(n, issue int, id string) created {
+	c := created{N: n, Issue: issue, ID: id, Tier: s.tiers}
 	for _, t := range s.tickets {
 		if t.N == n {
-			return t.BlockedBy
+			c.By, c.LostTier = t.BlockedBy, t.lost
 		}
 	}
-	return nil
+	return c
 }
 
 func (s *split) state() SplitState {
@@ -408,7 +450,7 @@ func (e *Engine) currentSplit(ctx context.Context, repo string, n int) (*split, 
 	if !ok || m.Split == 0 {
 		return nil, nil
 	}
-	s := &split{run: m.Run}
+	s := &split{run: m.Run, tiers: m.TicketTiers}
 	_, s.tickets, s.problem = readSplit(c.Body, m)
 	records, err := e.records(comments)
 	if err != nil {
@@ -471,7 +513,7 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 	}
 	if rec.Creating != 0 {
 		if sub, ok := e.unrecorded(parent.SubIssues, rec.at, s.listed); ok {
-			rec.Created = append(rec.Created, created{N: rec.Creating, Issue: sub.Number, ID: sub.ID, By: s.blockers(rec.Creating)})
+			rec.Created = append(rec.Created, s.entry(rec.Creating, sub.Number, sub.ID))
 			rec.Creating = 0
 			if err := save(); err != nil {
 				return err
@@ -485,8 +527,8 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 	err = rec.createAll(ns, creation{
 		create: func(i int) (created, error) {
 			t := s.tickets[i]
-			id, number, err := e.GitHub.CreateSubIssue(ctx, parent, t.Title, t.Body)
-			return created{N: t.N, Issue: number, ID: id, By: t.BlockedBy},
+			id, number, err := e.GitHub.CreateSubIssue(ctx, parent, t.Title, t.description())
+			return s.entry(t.N, number, id),
 				wrapRefused(ticketStep, t.N, fmt.Sprintf("create ticket %d, \"%s\"", t.N, t.Title), err)
 		},
 		save: save,
@@ -774,7 +816,7 @@ func recordComment(r splitRecord, total int, stopped bool) string {
 		fmt.Fprintf(&b, "- #%d\n", t.Issue)
 	}
 	if r.Done {
-		b.WriteString(skippedLinks(r))
+		b.WriteString(skippedLinks(r) + lostTiers(r))
 	}
 	return b.String() + "\nDon't delete this comment: it is how orthanc knows not to create them again.\n\n" + marker.MustEncode("split", r)
 }
@@ -795,6 +837,25 @@ func skippedLinks(r splitRecord) string {
 		return ""
 	}
 	return "\nThese links couldn't be added, so add any you still want by hand:\n\n" + b.String()
+}
+
+// lostTiers lists the tickets whose tier line an edit of the split left unreadable,
+// or "" when there are none.
+func lostTiers(r splitRecord) string {
+	var b strings.Builder
+	for _, t := range r.Created {
+		switch {
+		case t.LostTier == nil:
+		case t.LostTier.Said == "":
+			fmt.Fprintf(&b, "- #%d: the line was gone\n", t.Issue)
+		default:
+			fmt.Fprintf(&b, "- #%d: the line said `%s`\n", t.Issue, t.LostTier.Said)
+		}
+	}
+	if b.Len() == 0 {
+		return ""
+	}
+	return "\nThese tickets' \"Build tier:\" lines couldn't be read in the split, so orthanc made them `normal`. To change one, edit the line at the top of the ticket's description:\n\n" + b.String()
 }
 
 // approvalID names one approval of run's split: the card's last move.
@@ -826,41 +887,62 @@ func (e *Engine) postUnreadable(ctx context.Context, c gh.Card) error {
 // issue changes its author.
 func (e *Engine) wrote(is gh.Issue) bool { return e.isSelf(is.Author) }
 
-// planFor returns the plan to build an issue from: orthanc's plan comment, else a
-// ticket's description, which was approved with the split.
-func (e *Engine) planFor(ctx context.Context, is gh.Issue, comments []gh.Comment) (string, bool, error) {
-	if plan, ok := e.plan(comments); ok {
-		return plan, true, nil
-	}
-	body := strings.TrimSpace(is.Body)
-	if body == "" || !e.wrote(is) {
-		return "", false, nil
-	}
-	ok, err := e.isTicket(ctx, is)
-	if err != nil {
-		return "", false, fmt.Errorf("look for the split that the issue came from: %w", err)
-	}
-	if !ok {
-		return "", false, nil
-	}
-	return body, true, nil
+// approvedPlan is what an issue is built from.
+type approvedPlan struct {
+	text        string    // without the tier line; empty if there is no plan
+	tier        tier.Tier // Normal if there is no plan
+	tierProblem string    // why the tier line couldn't be read, for a comment
 }
 
-// isTicket reports whether a split's record on the issue's parent lists it. That
-// record is the only proof that a person approved the description as a plan: nothing
-// on the issue itself is, because an issue from a retro could copy it or lose it.
-func (e *Engine) isTicket(ctx context.Context, is gh.Issue) (bool, error) {
+// planFor returns the plan to build an issue from: orthanc's plan comment, else a
+// ticket's description, which was approved with the split.
+func (e *Engine) planFor(ctx context.Context, is gh.Issue, comments []gh.Comment) (approvedPlan, bool, error) {
+	if text, ok := e.plan(comments); ok {
+		t, problem, _ := e.planTier(comments)
+		return approvedPlan{text: text, tier: t, tierProblem: problem}, true, nil
+	}
+	p := approvedPlan{tier: tier.Normal}
+	if !e.wrote(is) {
+		return p, false, nil
+	}
+	ticket, ok, err := e.ticketRecord(ctx, is)
+	if err != nil {
+		return p, false, fmt.Errorf("look for the split that the issue came from: %w", err)
+	}
+	if !ok {
+		return p, false, nil
+	}
+	// GitHub's web editor can save a description with CRLF line endings.
+	p.text = strings.ReplaceAll(is.Body, "\r\n", "\n")
+	if ticket.Tier {
+		p.tier, p.tierProblem, p.text = readTier(p.text, `The "Build tier:" line at the top of the description`)
+	}
+	p.text = strings.TrimSpace(p.text)
+	return p, p.text != "", nil
+}
+
+// ticketRecord finds the issue in a split's record on its parent. That record is
+// the only proof that a person approved the description as a plan: nothing on the
+// issue itself is, because an issue from a retro could copy it or lose it.
+func (e *Engine) ticketRecord(ctx context.Context, is gh.Issue) (created, bool, error) {
 	parent, err := e.GitHub.ParentOf(ctx, is.Repo, is.Number)
 	if err != nil || parent == 0 {
-		return false, err
+		return created{}, false, err
 	}
 	comments, err := e.GitHub.Comments(ctx, is.Repo, parent)
 	if err != nil {
-		return false, err
+		return created{}, false, err
 	}
 	records, err := e.records(comments)
 	if err != nil {
-		return false, err
+		return created{}, false, err
 	}
-	return listedIn(records)[is.Number], nil
+	for _, r := range records {
+		for _, t := range r.Created {
+			if t.Issue == is.Number {
+				return t, true, nil
+			}
+		}
+	}
+	return created{}, false, nil
 }
