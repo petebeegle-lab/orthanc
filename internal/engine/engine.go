@@ -1105,7 +1105,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 	if pr != nil && pr.State == "open" {
 		// A poll that failed later on repeats this. Changing the description again
 		// would undo what people did to it since.
-		if done, err := e.openedOrTold(ctx, repo, pr, run.ID); done || err != nil {
+		if done, err := e.openedOrTold(ctx, c, pr, run.ID); done || err != nil {
 			return err
 		}
 		note, err := e.updateChecks(ctx, c, pr, checks)
@@ -1128,11 +1128,14 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		// for the card's total; see laneIn.
 		e.Log.WarnContext(ctx, "GitHub refused the summary on the pull request, so it goes on the issue", "issue", c.Issue.Number, "pr", pr.Number, "err", err)
 		did := fmt.Sprintf("pushed new commits to #%d", pr.Number)
-		if !run.Outcome.Pushed {
+		switch {
+		case !run.Outcome.Pushed && checks == nil:
 			did = fmt.Sprintf("made no new commits, so #%d is unchanged", pr.Number)
+		case !run.Outcome.Pushed:
+			did = "made no new commits"
 		}
 		return e.postOnce(ctx, repo, c.Issue.Number, "run", run.ID, fmt.Sprintf(
-			"The building run %s. GitHub refused a comment there, so this is what it said:\n\n%s\n\n%s", did, escapeMarkers(summary), e.logsLink(run)))
+			"The building run %s. GitHub refused a comment on #%d, so this is what it said:\n\n%s\n\n%s", did, pr.Number, escapeMarkers(summary)+prefixed("\n\n", note), e.logsLink(run)))
 	}
 	if !run.Outcome.Pushed && (pr != nil || !run.Outcome.Ahead) {
 		// It was open when the lane was decided. The next poll decides again.

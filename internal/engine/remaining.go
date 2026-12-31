@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
@@ -300,7 +301,7 @@ func (e *Engine) checksContext(pr *gh.PR) (text string, shown *gh.PR, ok bool) {
 }
 
 // updateChecks puts the checks that a run listed on its open pull request, and
-// returns what to say about them there.
+// returns what to say about them, there or on the issue.
 func (e *Engine) updateChecks(ctx context.Context, c gh.Card, pr *gh.PR, checks []string) (string, error) {
 	if checks == nil {
 		return "", nil
@@ -319,7 +320,7 @@ func (e *Engine) updateChecks(ctx context.Context, c gh.Card, pr *gh.PR, checks 
 		if len(checks) == 0 {
 			return count + ".", nil
 		}
-		problem = "orthanc didn't open this pull request, so it left the description alone."
+		problem = fmt.Sprintf("orthanc didn't open #%d, so it left the description alone.", pr.Number)
 	} else if body := text.update(pr.Body, checks); body != pr.Body {
 		err := e.GitHub.UpdatePR(ctx, c.Issue.Repo, pr.Number, body)
 		if err != nil && !gh.IsRefused(err) {
@@ -327,19 +328,19 @@ func (e *Engine) updateChecks(ctx context.Context, c gh.Card, pr *gh.PR, checks 
 		}
 		if err != nil {
 			e.Log.WarnContext(ctx, "GitHub refused to change the pull request's description", "issue", c.Issue.Number, "pr", pr.Number, "err", err)
-			problem = "GitHub refused to change this pull request's description."
+			problem = fmt.Sprintf("GitHub refused to change the description of #%d.", pr.Number)
 		}
 	}
 	switch {
 	case problem == "" && len(checks) == 0:
 		return count + ".", nil
 	case problem == "":
-		return count + ". The description lists them.", nil
+		return fmt.Sprintf("%s. The description of #%d lists them.", count, pr.Number), nil
 	case len(checks) == 0:
 		return fmt.Sprintf("%s, but %s Before you merge, change `Part of #%d` in it to `%s`, or the issue stays open.", count, problem, text.issue, text.closes()), nil
 	}
-	return fmt.Sprintf("**%s, but merging this may close the issue.** %s\n\n%s\n\nBefore you merge, edit the description: it should list these checks, and say `Part of #%d` and not `%s`.",
-		count, problem, text.list(checks), text.issue, text.closes()), nil
+	return fmt.Sprintf("**%s, but merging #%d may close the issue.** %s\n\n%s\n\nBefore you merge, edit the description: it should list these checks, and say `Part of #%d` and not `%s`.",
+		count, pr.Number, problem, text.list(checks), text.issue, text.closes()), nil
 }
 
 // checksNote lists the checks of a run whose result goes in a comment on the issue.
@@ -352,18 +353,19 @@ func checksNote(c gh.Card, run *runner.State) string {
 		prText{c.Issue.Repo, c.Issue.Number}.list(checks)
 }
 
-// openedOrTold reports whether run opened pr, or orthanc has commented there with
-// its result.
-func (e *Engine) openedOrTold(ctx context.Context, repo string, pr *gh.PR, runID string) (bool, error) {
-	comments, err := e.GitHub.Comments(ctx, repo, pr.Number)
-	if err != nil {
-		return false, err
-	}
-	for _, c := range append(comments, gh.Comment{Author: pr.Author, Body: pr.Body}) {
-		var m runMarker
-		if e.decodeLast(c, "run", &m) && m.ID == runID {
-			return true, nil
+// openedOrTold reports whether run opened pr, or orthanc has commented with its
+// result, there or on the issue.
+func (e *Engine) openedOrTold(ctx context.Context, c gh.Card, pr *gh.PR, runID string) (bool, error) {
+	said := []gh.Comment{{Author: pr.Author, Body: pr.Body}}
+	for _, n := range []int{pr.Number, c.Issue.Number} {
+		comments, err := e.GitHub.Comments(ctx, c.Issue.Repo, n)
+		if err != nil {
+			return false, err
 		}
+		said = append(said, comments...)
 	}
-	return false, nil
+	return slices.ContainsFunc(said, func(c gh.Comment) bool {
+		var m runMarker
+		return e.decodeLast(c, "run", &m) && m.ID == runID
+	}), nil
 }

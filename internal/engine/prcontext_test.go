@@ -243,7 +243,7 @@ func TestALargeDiffIsCutToFit(t *testing.T) {
 	}{
 		"the diff's own limit": {0, 256 << 10},
 		"little room left":     {600 << 10, 44 << 10},
-		"almost no room left":  {runner.MaxContext - lab - 6<<10, 6 << 10},
+		"almost no room left":  {runner.MaxContext - lab - 8<<10, 8 << 10},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := prWorld(t)

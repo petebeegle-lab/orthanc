@@ -222,8 +222,8 @@ description's edit history. If you rename the issue, the next build starts a new
 and isn't given the list.
 
 orthanc can't always change the description: GitHub may refuse, or a person may have opened
-the pull request. Its comment there then lists the checks and asks you to edit the
-description before you merge.
+the pull request. Its comment there, or on the issue if GitHub refuses that one, then
+lists the checks and asks you to edit the description before you merge.
 
 **Three things close the issue early,** with its checks still open:
 

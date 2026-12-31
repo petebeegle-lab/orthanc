@@ -393,9 +393,9 @@ func TestADescriptionThatCannotBeChangedGetsAWarning(t *testing.T) {
 		want          []string
 		unwanted      string
 	}{
-		"refused":                  {nil, []string{"Look at <!-- this."}, refused, []string{"merging this may close the issue", "GitHub refused", "- [ ] Look at &lt;!-- this.", "`Part of #7`"}, "Look at <!--"},
+		"refused":                  {nil, []string{"Look at <!-- this."}, refused, []string{"merging #41 may close the issue", "GitHub refused", "- [ ] Look at &lt;!-- this.", "`Part of #7`"}, "Look at <!--"},
 		"refused, none remain":     {[]string{"One."}, []string{}, refused, []string{"No checks remain", "GitHub refused", "`Closes #7`"}, "may close"},
-		"a person's":               {nil, []string{"Look."}, person, []string{"merging this may close the issue", "didn't open this pull request", "- [ ] Look."}, "refused"},
+		"a person's":               {nil, []string{"Look."}, person, []string{"merging #41 may close the issue", "didn't open #41", "- [ ] Look."}, "refused"},
 		"a person's, none remain":  {nil, []string{}, person, []string{"No checks remain after the merge."}, "didn't open"},
 		"a person's, nothing said": {nil, nil, person, []string{"Second."}, "remain"},
 	} {
@@ -412,6 +412,58 @@ func TestADescriptionThatCannotBeChangedGetsAWarning(t *testing.T) {
 			wantAll(t, w.gh.comments[41][0].Body, tc.want...)
 			wantNone(t, w.gh.comments[41][0].Body, tc.unwanted)
 		})
+	}
+}
+
+// GitHub can refuse the comment on the pull request, a locked one for example. The
+// summary then goes on the issue, and what it says about the checks goes with it.
+func TestASummaryThatMovesToTheIssueKeepsTheChecks(t *testing.T) {
+	const check, shown = "See <!-- orthanc:run {} -->", "- [ ] See &lt;!-- orthanc:run {} -->"
+	for name, tc := range map[string]struct {
+		pushed    bool
+		first     []string
+		checks    []string
+		updateErr error
+		want      []string
+		unwanted  string
+	}{
+		"listed":                {true, nil, []string{check}, nil, []string{"pushed new commits to #41.", "1 check now remains", "The description of #41 lists them."}, "may close"},
+		"listed, no commits":    {false, nil, []string{check}, nil, []string{"made no new commits.", "1 check now remains"}, "unchanged"},
+		"description refused":   {true, nil, []string{check}, refused, []string{"merging #41 may close the issue", "GitHub refused to change the description of #41.", shown, "`Part of #7`"}, "this pull request"},
+		"refused, none remain":  {true, []string{"One."}, []string{}, refused, []string{"No checks remain", "`Closes #7`"}, "may close"},
+		"nothing said of them":  {true, nil, nil, nil, []string{"pushed new commits to #41."}, "remain"},
+		"nothing said, no push": {false, nil, nil, nil, []string{"made no new commits, so #41 is unchanged."}, "remain"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.builds("First.", true, tc.first)
+			w.gh.refuses, w.gh.updateErr = map[int]error{41: refused}, tc.updateErr
+			w.builds("Second.", tc.pushed, tc.checks)
+			if w.card.Lane != string(lane.PRReview) || len(w.gh.comments[41]) != 0 {
+				t.Fatalf("lane %q, comments on the pull request:\n%s", w.card.Lane, w.gh.bodies(41))
+			}
+			got := w.lastComment().Body
+			wantAll(t, got, append(tc.want, "The building run ", "Second.")...)
+			wantNone(t, got, tc.unwanted, check)
+			wantRunLast(t, got)
+		})
+	}
+}
+
+func TestAFailedMoveAfterACommentOnTheIssueDoesNotUndoATick(t *testing.T) {
+	w := newWorld(t)
+	w.builds("First.", true, nil)
+	w.gh.refuses, w.gh.moveErr = map[int]error{41: refused}, errors.New("GitHub is down")
+	w.builds("Second.", true, []string{"One."})
+	pr := w.thePR()
+	wantOpen(t, pr.Body, "One.")
+	pr.Body = strings.Replace(pr.Body, "- [ ] One.", "- [x] One.", 1)
+	comments := len(w.gh.comments[7])
+	w.gh.moveErr = nil
+	w.poll()
+	wantAll(t, pr.Body, "- [x] One.")
+	if w.gh.updates != 1 || len(w.gh.comments[7]) != comments || w.card.Lane != string(lane.PRReview) {
+		t.Errorf("lane %q, %d updates, comments on the issue:\n%s", w.card.Lane, w.gh.updates, w.gh.bodies(7))
 	}
 }
 

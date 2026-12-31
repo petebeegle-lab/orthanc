@@ -29,10 +29,12 @@ these come from is in issue #1.
   lane with its Job, starts no other run, and each poll tries again. This covers a
   plan, a pull request, the comment that announces a retry, and every card move but
   the one to Done. A write that nothing depends on is logged and passed over: a run's
-  start comment, its numbers and the card's total. The summary of a build whose pull
-  request is open goes on the issue instead when the pull request refuses it, on a
-  locked one for example. If the issue refuses it too, the card waits, because the Job
-  then holds the only copy. No other card or retro waits for the refused one.
+  start comment, its numbers and the card's total. A refused change to a pull request's
+  description, for its list of remaining checks, is passed over too, and the comment
+  about the run says so. The summary of a build whose pull request is open goes on the
+  issue instead when the pull request refuses it, on a locked one for example. If the
+  issue refuses it too, the card waits, because the Job then holds the only copy. No
+  other card or retro waits for the refused one.
   `TestACardWithAWriteThatIsAlwaysRefused` has the list for a card's way from Ready to
   merged, and fails when that gains a write that isn't on it.
   - A retro's own writes aren't covered. One whose pull request or comment is refused
@@ -1606,7 +1608,8 @@ approval, and a record kept in the tickets' own descriptions.
 - The description is changed before the comment about the run is posted, and not again
   once that comment is there, so that a repeated step can't undo a person's tick. If
   GitHub refuses the change, or a person opened the pull request, the comment lists the
-  checks and warns that merging may close the issue.
+  checks and warns that merging may close the issue. If GitHub refuses that comment too,
+  the one on the issue says the same.
 - `remainingChecks` isn't for work that a person must do before the merge.
   [#53](https://github.com/petebeegle-lab/orthanc/issues/53) plans a field of its own for
   that, `needsHuman`, which wouldn't change the `Closes` line.

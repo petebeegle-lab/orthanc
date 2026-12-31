@@ -137,7 +137,9 @@ func (w *cardWorld) goOn(l *life) {
 				case 2:
 					w.ends(id, 12, outcome(agentrun.Summary, "done", true), spent(0.55, 1_100_000))
 				default:
-					w.ends(id, 12, outcome(agentrun.Summary, "changed", true), spent(0.36, 600_000))
+					o := outcome(agentrun.Summary, "changed", true)
+					o.Result.RemainingChecks = []string{"Look."} // changes the description
+					w.ends(id, 12, o, spent(0.36, 600_000))
 				}
 			}
 			break
