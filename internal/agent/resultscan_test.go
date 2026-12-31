@@ -30,6 +30,7 @@ func jsonEscaped(s string) string {
 }
 
 func TestFinishDropsAResultThatHoldsACredential(t *testing.T) {
+	t.Parallel()
 	body := func(s string) string { return `{"kind":"summary","body":"it is ` + s + ` ok"}` }
 	ticket := func(title, body string) string {
 		return `{"kind":"tickets","body":"x","tickets":[{"title":"One","body":"x"},{"title":"` + title + `","body":"` + body + `"}]}`
@@ -62,6 +63,7 @@ func TestFinishDropsAResultThatHoldsACredential(t *testing.T) {
 	for name, content := range results {
 		for lane, pushes := range map[string]bool{"a lane that pushes": true, "a lane that does not push": false} {
 			t.Run(name+" in "+lane, func(t *testing.T) {
+				t.Parallel()
 				w := newWorld(t)
 				w.cfg.Push = pushes
 				w.cfg.Secrets = []string{claudeCred}

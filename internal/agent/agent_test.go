@@ -18,14 +18,19 @@ import (
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 )
 
-// git runs git in dir with a clean, isolated config and fails the test on error.
-func git(t *testing.T, dir string, args ...string) string {
-	t.Helper()
+// gitCommand is git in dir with a clean, isolated config.
+func gitCommand(dir string, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
 		"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@example.com", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@example.com")
-	out, err := cmd.CombinedOutput()
+	return cmd
+}
+
+// git runs gitCommand and fails the test on error.
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := gitCommand(dir, args...).CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
@@ -44,13 +49,9 @@ func newWorld(t *testing.T) *world {
 	t.Helper()
 	root := t.TempDir()
 	w := &world{remote: filepath.Join(root, "remote.git"), workspace: filepath.Join(root, "workspace")}
-	git(t, root, "init", "--bare", "-b", "main", w.remote)
-	seed := filepath.Join(root, "seed")
-	git(t, root, "clone", w.remote, seed)
-	writeFile(t, filepath.Join(seed, "README.md"), "hello\n")
-	git(t, seed, "add", ".")
-	git(t, seed, "commit", "-m", "seed")
-	git(t, seed, "push", "origin", "HEAD:main")
+	if err := os.CopyFS(w.remote, os.DirFS(seededRemote)); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(w.workspace, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -124,6 +125,7 @@ func finish(t *testing.T, w *world) agentrun.Outcome {
 }
 
 func TestPrepareStartsANewBranchFromBase(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
@@ -142,6 +144,7 @@ func TestPrepareStartsANewBranchFromBase(t *testing.T) {
 }
 
 func TestPrepareContinuesAnExistingBranch(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -165,6 +168,7 @@ func TestPrepareContinuesAnExistingBranch(t *testing.T) {
 }
 
 func TestFinishPushesTheAgentsCommitsToItsBranch(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -190,6 +194,7 @@ func TestFinishPushesTheAgentsCommitsToItsBranch(t *testing.T) {
 }
 
 func TestFinishWithNoCommitsPushesNothing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -207,6 +212,7 @@ func TestFinishWithNoCommitsPushesNothing(t *testing.T) {
 }
 
 func TestFinishPushesAFirstBuildAfterMainMoved(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -227,6 +233,7 @@ func TestFinishPushesAFirstBuildAfterMainMoved(t *testing.T) {
 }
 
 func TestFinishWithNoCommitsAfterMainMovedPushesNothing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -245,6 +252,7 @@ func TestFinishWithNoCommitsAfterMainMovedPushesNothing(t *testing.T) {
 }
 
 func TestFinishRefusesRewrittenHistoryAfterMainMoved(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -270,6 +278,7 @@ func TestFinishRefusesRewrittenHistoryAfterMainMoved(t *testing.T) {
 }
 
 func TestFinishDoesNotPushWhenTheLaneDoesNotPush(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.cfg.Push = false
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
@@ -289,6 +298,7 @@ func TestFinishDoesNotPushWhenTheLaneDoesNotPush(t *testing.T) {
 }
 
 func TestFinishIgnoresTheWorkspacesGitConfigAndHooks(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -325,6 +335,7 @@ func TestFinishIgnoresTheWorkspacesGitConfigAndHooks(t *testing.T) {
 }
 
 func TestFinishRefusesRewrittenHistory(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -350,8 +361,10 @@ func TestFinishRefusesRewrittenHistory(t *testing.T) {
 }
 
 func TestFinishRefusesToPushASecret(t *testing.T) {
+	t.Parallel()
 	for name, place := range map[string]string{"in a file": "file", "in a commit message": "message", "after main moved": "moved"} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t)
 			w.cfg.Secrets = []string{"sk-ant-oat01-SECRETVALUE"}
 			if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
@@ -383,8 +396,10 @@ func TestFinishRefusesToPushASecret(t *testing.T) {
 }
 
 func TestFinishReportsAMissingOrInvalidResult(t *testing.T) {
+	t.Parallel()
 	for name, content := range map[string]string{"missing": "", "invalid": `{"kind":"essay","body":"x"}`} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t)
 			if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 				t.Fatal(err)
@@ -401,6 +416,7 @@ func TestFinishReportsAMissingOrInvalidResult(t *testing.T) {
 }
 
 func TestClaudeArgsOmitsAnEmptyEffort(t *testing.T) {
+	t.Parallel()
 	joined := strings.Join(agent.ClaudeArgs("p", "claude-opus-5-6", ""), " ")
 	if strings.Contains(joined, "--effort") {
 		t.Errorf("args %q have --effort", joined)
@@ -408,6 +424,7 @@ func TestClaudeArgsOmitsAnEmptyEffort(t *testing.T) {
 }
 
 func TestClaudeArgs(t *testing.T) {
+	t.Parallel()
 	args := agent.ClaudeArgs("do the thing", "claude-opus-5-6", "medium")
 	joined := strings.Join(args, " ")
 	for _, want := range []string{"-p", "--output-format stream-json", "--verbose", "--model claude-opus-5-6", "--effort medium", "--dangerously-skip-permissions"} {
@@ -421,6 +438,7 @@ func TestClaudeArgs(t *testing.T) {
 }
 
 func TestClaudeArgsRaiseTheCommandOutputLimit(t *testing.T) {
+	t.Parallel()
 	args := agent.ClaudeArgs("do the thing", "", "")
 	i := slices.Index(args, "--settings")
 	if i < 0 || i+1 >= len(args) {
@@ -438,17 +456,12 @@ func TestClaudeArgsRaiseTheCommandOutputLimit(t *testing.T) {
 	}
 }
 
-// fakeClaude puts a `claude` script on PATH that prints stdout and exits with code.
-func fakeClaude(t *testing.T, stdout string, code int) {
+// fakeClaude makes w's `claude` print stdout and exit with code.
+func fakeClaude(t *testing.T, w *world, stdout string, code int) {
 	t.Helper()
-	dir := t.TempDir()
-	out := filepath.Join(dir, "out.txt")
+	out := filepath.Join(w.workspace, "claude-out.txt")
 	writeFile(t, out, stdout)
-	writeFile(t, filepath.Join(dir, "claude"), fmt.Sprintf("#!/bin/sh\ncat %q\nexit %d\n", out, code))
-	if err := os.Chmod(filepath.Join(dir, "claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	claudeScript(t, w, fmt.Sprintf("cat %q\nexit %d", out, code))
 }
 
 func runClaude(t *testing.T, w *world) (stdout string, err error) {
@@ -483,8 +496,9 @@ const limitStream = `{"type":"system","subtype":"init"}
 `
 
 func TestRunClaudeRecordsAUsageLimitAndSucceeds(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, limitStream, 1)
+	fakeClaude(t, w, limitStream, 1)
 	stdout, err := runClaude(t, w)
 	if err != nil {
 		t.Fatalf("RunClaude = %v, want nil so that finish runs", err)
@@ -499,8 +513,9 @@ func TestRunClaudeRecordsAUsageLimitAndSucceeds(t *testing.T) {
 }
 
 func TestRunClaudeRecordsALimitWithNoResetTime(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, `{"type":"result","is_error":true,"result":"You've hit your limit"}`+"\n", 1)
+	fakeClaude(t, w, `{"type":"result","is_error":true,"result":"You've hit your limit"}`+"\n", 1)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -510,10 +525,11 @@ func TestRunClaudeRecordsALimitWithNoResetTime(t *testing.T) {
 }
 
 func TestRunClaudeOverwritesAStatusTheAgentLeft(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
 	writeFile(t, w.cfg.StatusFile, `{"usageLimit":true}`)
-	fakeClaude(t, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`+"\n", 0)
+	fakeClaude(t, w, `{"type":"result","subtype":"success","is_error":false,"result":"done"}`+"\n", 0)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -523,8 +539,9 @@ func TestRunClaudeOverwritesAStatusTheAgentLeft(t *testing.T) {
 }
 
 func TestRunClaudeOtherErrorsAreStillFailures(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, `{"type":"result","is_error":true,"result":"API Error: 500"}`+"\n", 1)
+	fakeClaude(t, w, `{"type":"result","is_error":true,"result":"API Error: 500"}`+"\n", 1)
 	if _, err := runClaude(t, w); err == nil {
 		t.Error("RunClaude = nil for a non-limit error")
 	}
@@ -534,8 +551,9 @@ func TestRunClaudeOtherErrorsAreStillFailures(t *testing.T) {
 }
 
 func TestRunClaudeIgnoresLimitTalkInsideAnAssistantMessage(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, `{"type":"assistant","message":{"content":[{"type":"text","text":"usage limit reached"}]}}
+	fakeClaude(t, w, `{"type":"assistant","message":{"content":[{"type":"text","text":"usage limit reached"}]}}
 {"type":"result","is_error":false,"result":"I added a usage limit reached message"}
 `, 0)
 	if _, err := runClaude(t, w); err != nil {
@@ -548,6 +566,7 @@ func TestRunClaudeIgnoresLimitTalkInsideAnAssistantMessage(t *testing.T) {
 
 // Without SaveUnfinished, which only a Building run has.
 func TestFinishReportsAHeldRunWithoutPushing(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	if err := agent.Prepare(t.Context(), w.cfg, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
@@ -578,9 +597,10 @@ func TestFinishReportsAHeldRunWithoutPushing(t *testing.T) {
 const usageResult = `{"type":"result","subtype":"success","is_error":false,"result":"done","total_cost_usd":0.5,"usage":{"input_tokens":3,"output_tokens":4,"cache_read_input_tokens":5,"cache_creation_input_tokens":6}}` + "\n"
 
 func TestRunClaudeRecordsTokensAndCostFromTheLastResult(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	first := `{"type":"result","is_error":false,"result":"x","total_cost_usd":9,"usage":{"input_tokens":999}}` + "\n"
-	fakeClaude(t, first+usageResult, 0)
+	fakeClaude(t, w, first+usageResult, 0)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -591,13 +611,15 @@ func TestRunClaudeRecordsTokensAndCostFromTheLastResult(t *testing.T) {
 }
 
 func TestRunClaudeRecordsNoUsageWhenItIsMissingOrMalformed(t *testing.T) {
+	t.Parallel()
 	for name, stream := range map[string]string{
 		"missing":   `{"type":"result","is_error":false,"result":"x"}` + "\n",
 		"malformed": `{"type":"result","is_error":false,"result":"x","usage":"lots","total_cost_usd":"free"}` + "\n",
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := newWorld(t)
-			fakeClaude(t, stream, 0)
+			fakeClaude(t, w, stream, 0)
 			if _, err := runClaude(t, w); err != nil {
 				t.Fatal(err)
 			}
@@ -609,8 +631,9 @@ func TestRunClaudeRecordsNoUsageWhenItIsMissingOrMalformed(t *testing.T) {
 }
 
 func TestRunClaudeRecordsUsageOnAUsageLimitToo(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, `{"type":"result","is_error":true,"result":"usage limit reached","usage":{"input_tokens":7}}`+"\n", 1)
+	fakeClaude(t, w, `{"type":"result","is_error":true,"result":"usage limit reached","usage":{"input_tokens":7}}`+"\n", 1)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -620,6 +643,7 @@ func TestRunClaudeRecordsUsageOnAUsageLimitToo(t *testing.T) {
 }
 
 func TestFinishCopiesUsageIntoTheOutcomeOnEveryPath(t *testing.T) {
+	t.Parallel()
 	want := agentrun.Usage{InputTokens: 1, OutputTokens: 2, CostUSD: 0.1}
 	setStatus := func(t *testing.T, w *world, st agentrun.ClaudeStatus) {
 		w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
@@ -633,6 +657,7 @@ func TestFinishCopiesUsageIntoTheOutcomeOnEveryPath(t *testing.T) {
 		}
 	}
 	t.Run("result", func(t *testing.T) {
+		t.Parallel()
 		w := newWorld(t)
 		w.cfg.Push = false
 		writeResult(t, w, agentrun.Summary, "ok")
@@ -640,11 +665,13 @@ func TestFinishCopiesUsageIntoTheOutcomeOnEveryPath(t *testing.T) {
 		check(t, w, false)
 	})
 	t.Run("usage limit", func(t *testing.T) {
+		t.Parallel()
 		w := newWorld(t)
 		setStatus(t, w, agentrun.ClaudeStatus{UsageLimit: true, Usage: &want})
 		check(t, w, false)
 	})
 	t.Run("error", func(t *testing.T) {
+		t.Parallel()
 		w := newWorld(t)
 		w.cfg.Push = false
 		setStatus(t, w, agentrun.ClaudeStatus{Usage: &want}) // no result file
@@ -671,8 +698,9 @@ const (
 )
 
 func TestRunClaudeHoldsOnTheFiveHourLimit(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, rejectedEvent+"\n"+fiveHourLimit+"\n", 1)
+	fakeClaude(t, w, rejectedEvent+"\n"+fiveHourLimit+"\n", 1)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatalf("RunClaude = %v, want nil", err)
 	}
@@ -682,8 +710,9 @@ func TestRunClaudeHoldsOnTheFiveHourLimit(t *testing.T) {
 }
 
 func TestRunClaudeCountsAUsageLimitByItsAPIError(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, `{"type":"result","is_error":true,"api_error":"usage_limit_reached","result":"Something new"}`+"\n", 1)
+	fakeClaude(t, w, `{"type":"result","is_error":true,"api_error":"usage_limit_reached","result":"Something new"}`+"\n", 1)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -693,8 +722,9 @@ func TestRunClaudeCountsAUsageLimitByItsAPIError(t *testing.T) {
 }
 
 func TestRunClaudeCountsA429RateLimitErrorAsALimit(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, `{"type":"result","is_error":true,"api_error_status":429,"api_error_type":"rate_limit_error","result":"Slow down"}`+"\n", 1)
+	fakeClaude(t, w, `{"type":"result","is_error":true,"api_error_status":429,"api_error_type":"rate_limit_error","result":"Slow down"}`+"\n", 1)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -704,8 +734,9 @@ func TestRunClaudeCountsA429RateLimitErrorAsALimit(t *testing.T) {
 }
 
 func TestRunClaudeIgnoresARateLimitErrorOnASuccessfulResult(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, `{"type":"result","is_error":false,"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"done"}`+"\n", 0)
+	fakeClaude(t, w, `{"type":"result","is_error":false,"api_error_status":429,"api_error_type":"rate_limit_error","api_error":"usage_limit_reached","result":"done"}`+"\n", 0)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -715,8 +746,9 @@ func TestRunClaudeIgnoresARateLimitErrorOnASuccessfulResult(t *testing.T) {
 }
 
 func TestRunClaudePrefersTheResultSuffixForTheResetTime(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
-	fakeClaude(t, rejectedEvent+"\n"+limitStream, 1)
+	fakeClaude(t, w, rejectedEvent+"\n"+limitStream, 1)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}
@@ -726,11 +758,12 @@ func TestRunClaudePrefersTheResultSuffixForTheResetTime(t *testing.T) {
 }
 
 func TestRunClaudeUsesTheLatestRejectedRateLimitEvent(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	ev := func(status string, at int) string {
 		return fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":%q,"resetsAt":%d}}`+"\n", status, at)
 	}
-	fakeClaude(t, ev("rejected", 1797000000)+ev("rejected", 1797742800)+ev("allowed", 1799000000)+fiveHourLimit+"\n", 1)
+	fakeClaude(t, w, ev("rejected", 1797000000)+ev("rejected", 1797742800)+ev("allowed", 1799000000)+fiveHourLimit+"\n", 1)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatal(err)
 	}

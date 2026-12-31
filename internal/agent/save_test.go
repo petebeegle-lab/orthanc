@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,18 +29,27 @@ func savingWorld(t *testing.T) *world {
 	return w
 }
 
-// stopped runs a fake Claude whose work is the shell script body, stopped at
-// limit: "time" or "usage". git in the script commits as the agent.
+// stopped does the shell script body in the clone, as the agent, and has a fake
+// Claude stopped at limit: "time" or "usage". git in the script commits as the
+// agent.
+//
+// At the usage limit the fake Claude runs body itself. At the time limit body runs
+// before Claude starts, so that a busy machine can't cut it short.
 func stopped(t *testing.T, w *world, limit, body string) agentrun.ClaudeStatus {
 	t.Helper()
-	end := "exec sleep 30"
+	body = "set -e\n" + body + "\n"
 	if limit == "usage" {
-		end = `echo '{"type":"result","is_error":true,"result":"usage limit reached"}'; exit 1`
+		claudeScript(t, w, body+`echo '{"type":"result","is_error":true,"result":"usage limit reached"}'; exit 1`)
 	} else {
-		// Long enough for the script's git commands on a busy machine.
-		w.cfg.StopAt = time.Now().Add(2 * time.Second)
+		// Not with gitCommand's environment, which would override the agent's identity.
+		cmd := exec.Command("sh", "-c", body)
+		cmd.Dir = w.cfg.RepoDir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("the agent's work: %v\n%s", err, out)
+		}
+		claudeScript(t, w, "exec sleep 30")
+		w.cfg.StopAt = time.Now().Add(500 * time.Millisecond)
 	}
-	claudeScript(t, "set -e\n"+body+"\n"+end)
 	if _, err := runClaude(t, w); err != nil {
 		t.Fatalf("RunClaude = %v, want nil so that finish runs", err)
 	}
@@ -70,11 +80,15 @@ func (w *world) subjects(t *testing.T) string {
 
 func eachLimit(t *testing.T, f func(t *testing.T, limit string)) {
 	for _, limit := range []string{"time", "usage"} {
-		t.Run("at the "+limit+" limit", func(t *testing.T) { f(t, limit) })
+		t.Run("at the "+limit+" limit", func(t *testing.T) {
+			t.Parallel()
+			f(t, limit)
+		})
 	}
 }
 
 func TestAStoppedRunsUncommittedChangesAreCommittedAndPushed(t *testing.T) {
+	t.Parallel()
 	eachLimit(t, func(t *testing.T, limit string) {
 		w := savingWorld(t)
 		stopped(t, w, limit, agentWork+`
@@ -104,6 +118,7 @@ echo edited > mine.txt; echo new > new.txt; rm README.md`)
 }
 
 func TestACleanTreeGetsNoExtraCommit(t *testing.T) {
+	t.Parallel()
 	eachLimit(t, func(t *testing.T, limit string) {
 		w := savingWorld(t)
 		// An ignored file is not a change.
@@ -121,6 +136,7 @@ func TestACleanTreeGetsNoExtraCommit(t *testing.T) {
 }
 
 func TestIgnoredFilesStayOutOfTheExtraCommit(t *testing.T) {
+	t.Parallel()
 	w := savingWorld(t)
 	stopped(t, w, "usage", `echo '*.log' > .gitignore; echo a > a.log; echo b > b.log; git add -f b.log`)
 
@@ -134,6 +150,7 @@ func TestIgnoredFilesStayOutOfTheExtraCommit(t *testing.T) {
 
 // What the agent did to its own clone must not stop the commit, nor run then.
 func TestTheExtraCommitIsMadeWhateverTheCloneIsLike(t *testing.T) {
+	t.Parallel()
 	for name, setup := range map[string]string{
 		"forced signing":     `git config commit.gpgSign true; git config gpg.program /bin/false`,
 		"a stale index.lock": `touch .git/index.lock`,
@@ -144,6 +161,7 @@ git checkout -q -; git cherry-pick other || true`,
 		"a detached HEAD": `git checkout -q --detach`,
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			stopped(t, w, "usage", agentWork+"\n"+setup+"\necho new > new.txt")
 			if out := finishOutcome(t, w, false); !out.Saved || out.Uncommitted {
@@ -155,6 +173,7 @@ git checkout -q -; git cherry-pick other || true`,
 		})
 	}
 	t.Run("hooks that fail", func(t *testing.T) {
+		t.Parallel()
 		w := savingWorld(t)
 		trace := filepath.Join(t.TempDir(), "hook-ran")
 		stopped(t, w, "usage", agentWork+`
@@ -174,6 +193,7 @@ echo new > new.txt`)
 		}
 	})
 	t.Run("a half-finished merge", func(t *testing.T) {
+		t.Parallel()
 		w := savingWorld(t)
 		stopped(t, w, "usage", `
 git checkout -qb other; echo theirs > README.md; git commit -qam "feat: theirs"
@@ -195,6 +215,7 @@ git merge other || true`)
 
 // The two limits part only in RunClaude, so one is enough here and below.
 func TestAFailedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		setup   string
 		timeout time.Duration
@@ -203,6 +224,7 @@ func TestAFailedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
 		"git is stuck": {"git config filter.slow.clean 'sleep 30'; echo '*.txt filter=slow' > .git/info/attributes", time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			w.cfg.SaveTimeout = tc.timeout
 			returnsWithin(t, 15*time.Second, func() {
@@ -241,6 +263,7 @@ const (
 )
 
 func TestAPathGitCannotAddDoesNotCostTheOthers(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		change   string
 		locked   string // the path that change makes unreadable
@@ -256,6 +279,7 @@ func TestAPathGitCannotAddDoesNotCostTheOthers(t *testing.T) {
 			change: nestedCommit + "; git add nested; git commit -q --amend --no-edit; git -C nested -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m more"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			unreadable(t, w, tc.locked)
 			stopped(t, w, "usage", agentWork+"\n"+tc.change+"\necho new > new.txt")
@@ -279,6 +303,7 @@ func TestAPathGitCannotAddDoesNotCostTheOthers(t *testing.T) {
 }
 
 func TestARemovedNestedRepositoryIsSavedInFull(t *testing.T) {
+	t.Parallel()
 	w := savingWorld(t)
 	stopped(t, w, "usage", nestedCommit+"; git add nested; git commit -qm 'feat: nested'; rm -rf nested")
 	if out := finishOutcome(t, w, false); !out.Saved || out.Uncommitted {
@@ -290,12 +315,14 @@ func TestARemovedNestedRepositoryIsSavedInFull(t *testing.T) {
 }
 
 func TestNoExtraCommitWhenNothingCouldBeAdded(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ change, locked string }{
 		"an unreadable file":                  {"echo x > locked; chmod 000 locked", "locked"},
 		"a nested repository without commits": {nestedEmpty, ""},
 		"an ignored file, staged by force":    {"echo '*.log' > .git/info/exclude; echo x > a.log; git add -f a.log", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			unreadable(t, w, tc.locked)
 			st := stopped(t, w, "usage", agentWork+"\n"+tc.change)
@@ -313,10 +340,11 @@ func TestNoExtraCommitWhenNothingCouldBeAdded(t *testing.T) {
 // A file name is text the agent chose. It may reach the step's log, but
 // nothing that is published.
 func TestTheNameOfALeftOutPathIsOnlyLogged(t *testing.T) {
+	t.Parallel()
 	w := savingWorld(t)
 	name := saveSecret + "\nsecond line"
 	unreadable(t, w, name)
-	claudeScript(t, "set -e\necho x > '"+name+"'; chmod 000 '"+name+"'; echo new > new.txt\n"+
+	claudeScript(t, w, "set -e\necho x > '"+name+"'; chmod 000 '"+name+"'; echo new > new.txt\n"+
 		`echo '{"type":"result","is_error":true,"result":"usage limit reached"}'; exit 1`)
 	prompt := filepath.Join(t.TempDir(), "prompt.md")
 	writeFile(t, prompt, "work")
@@ -343,6 +371,7 @@ func TestTheNameOfALeftOutPathIsOnlyLogged(t *testing.T) {
 }
 
 func TestARefusedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		work, change, want, commits string
 	}{
@@ -353,6 +382,7 @@ func TestARefusedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
 		"the remote refuses it, and it ends a merge": {agentWork, "git checkout -qb other HEAD~1; echo o > o.txt; git add o.txt; git commit -qm 'feat: other'; git checkout -q -; git rev-parse other > .git/MERGE_HEAD; echo x > forbidden.txt", "forbidden.txt is not allowed", "feat: mine"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			hook := filepath.Join(w.remote, "hooks", "pre-receive")
 			writeFile(t, hook, "#!/bin/sh\nread old new ref\nif git cat-file -e $new:forbidden.txt 2>/dev/null; then echo forbidden.txt is not allowed; exit 1; fi\n")
@@ -379,12 +409,14 @@ func TestARefusedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
 }
 
 func TestARefusalOfTheRunsOwnCommitsPushesNothing(t *testing.T) {
+	t.Parallel()
 	eachLimit(t, func(t *testing.T, limit string) {
 		for name, tc := range map[string]struct{ work, want string }{
 			"a credential":      {"echo " + saveSecret + " > a.txt; git add .; git commit -qm 'feat: oops'", "contain a secret"},
 			"rewritten history": {"git commit -q --amend -m 'feat: rewritten'", "rewrite history"},
 		} {
 			t.Run(name, func(t *testing.T) {
+				t.Parallel()
 				w := savingWorld(t)
 				agentCommits(t, w, "first.txt", "first\n", "feat: first")
 				git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
@@ -408,8 +440,10 @@ func TestARefusalOfTheRunsOwnCommitsPushesNothing(t *testing.T) {
 }
 
 func TestNothingExtraIsSavedForOtherRuns(t *testing.T) {
+	t.Parallel()
 	eachLimit(t, func(t *testing.T, limit string) {
 		t.Run("a run that pushes but doesn't keep unfinished work", func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			w.cfg.SaveUnfinished = false
 			st := stopped(t, w, limit, agentWork+"; echo new > new.txt")
@@ -420,6 +454,7 @@ func TestNothingExtraIsSavedForOtherRuns(t *testing.T) {
 			}
 		})
 		t.Run("a run that doesn't push", func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			w.cfg.SaveUnfinished, w.cfg.Push = false, false
 			st := stopped(t, w, limit, agentWork+"; echo new > new.txt")
@@ -430,8 +465,9 @@ func TestNothingExtraIsSavedForOtherRuns(t *testing.T) {
 	})
 	for name, code := range map[string]int{"a crash": 3, "a normal finish": 0} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
-			claudeScript(t, fmt.Sprintf("echo new > new.txt; exit %d", code))
+			claudeScript(t, w, fmt.Sprintf("echo new > new.txt; exit %d", code))
 			if _, err := runClaude(t, w); (err != nil) != (code != 0) {
 				t.Errorf("RunClaude = %v", err)
 			}
@@ -446,6 +482,7 @@ func TestNothingExtraIsSavedForOtherRuns(t *testing.T) {
 }
 
 func TestFinishSaysWhetherTheBranchIsAhead(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		earlier, now, pushed, ahead bool
 	}{
@@ -455,6 +492,7 @@ func TestFinishSaysWhetherTheBranchIsAhead(t *testing.T) {
 		"a branch with work and a new commit": {earlier: true, now: true, pushed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := savingWorld(t)
 			if tc.earlier {
 				agentCommits(t, w, "a.txt", "a\n", "feat: a")
@@ -471,6 +509,7 @@ func TestFinishSaysWhetherTheBranchIsAhead(t *testing.T) {
 		})
 	}
 	t.Run("a branch with nothing of its own", func(t *testing.T) {
+		t.Parallel()
 		w := savingWorld(t)
 		git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
 		writeResult(t, w, agentrun.Summary, "done")
@@ -482,6 +521,7 @@ func TestFinishSaysWhetherTheBranchIsAhead(t *testing.T) {
 }
 
 func TestConfigReadsWhetherToSaveUnfinishedWork(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{"ORTHANC_REMOTE": "https://example.com/r.git", "ORTHANC_BASE": "main", "ORTHANC_BRANCH": "orthanc/7"}
 	for v, want := range map[string]bool{"": false, "false": false, "true": true} {
 		env["ORTHANC_SAVE_UNFINISHED"] = v
@@ -493,6 +533,7 @@ func TestConfigReadsWhetherToSaveUnfinishedWork(t *testing.T) {
 
 // A repository's own image can have a claude step that saves nothing.
 func TestFinishPushesTheCommitsOfAnOlderClaudeStep(t *testing.T) {
+	t.Parallel()
 	w := savingWorld(t)
 	agentCommits(t, w, "a.txt", "partial\n", "feat: partial")
 	w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")

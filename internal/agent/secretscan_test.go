@@ -65,8 +65,10 @@ var credForms = map[string]string{
 }
 
 func TestFinishRefusesACredentialInABinaryFile(t *testing.T) {
+	t.Parallel()
 	for name, form := range credForms {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := credWorld(t)
 			agentCommits(t, w, "data.bin", "\x00\x01"+form+"\x00", "feat: add data")
 			wantSecretRefused(t, w)
@@ -88,8 +90,10 @@ func mergesMain(t *testing.T, w *world, extra map[string]string) {
 }
 
 func TestFinishRefusesACredentialAddedInAMergeCommit(t *testing.T) {
+	t.Parallel()
 	for name, form := range credForms {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := credWorld(t)
 			agentCommits(t, w, "a.txt", "a\n", "feat: a")
 			mainMoves(t, w)
@@ -100,6 +104,7 @@ func TestFinishRefusesACredentialAddedInAMergeCommit(t *testing.T) {
 }
 
 func TestFinishRefusesACredentialALaterCommitDeletes(t *testing.T) {
+	t.Parallel()
 	w := credWorld(t)
 	agentCommits(t, w, "data.bin", "\x00"+claudeCred, "feat: add data")
 	git(t, w.cfg.RepoDir, "rm", "data.bin")
@@ -108,6 +113,7 @@ func TestFinishRefusesACredentialALaterCommitDeletes(t *testing.T) {
 }
 
 func TestFinishRefusesACredentialInTheAuthorName(t *testing.T) {
+	t.Parallel()
 	w := credWorld(t)
 	writeFile(t, filepath.Join(w.cfg.RepoDir, "a.txt"), "a\n")
 	git(t, w.cfg.RepoDir, "add", ".")
@@ -116,6 +122,7 @@ func TestFinishRefusesACredentialInTheAuthorName(t *testing.T) {
 }
 
 func TestFinishLeavesAnExistingBranchAloneWhenItRefusesACredential(t *testing.T) {
+	t.Parallel()
 	w := credWorld(t)
 	agentCommits(t, w, "a.txt", "a\n", "feat: a")
 	git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
@@ -126,6 +133,7 @@ func TestFinishLeavesAnExistingBranchAloneWhenItRefusesACredential(t *testing.T)
 // A tree object holds one path segment, so no single object holds this
 // credential. The file's content is already on the remote.
 func TestFinishRefusesACredentialSplitAcrossAPath(t *testing.T) {
+	t.Parallel()
 	const (
 		cred = "sk-ant-oat01-SECRETVA???LUE"
 		b64  = "c2stYW50LW9hdDAxLVNFQ1JFVFZBPz8/TFVF"
@@ -142,6 +150,7 @@ func TestFinishRefusesACredentialSplitAcrossAPath(t *testing.T) {
 	}
 	for name, commits := range commit {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := credWorld(t)
 			w.cfg.Secrets = []string{cred}
 			commits(t, w)
@@ -152,6 +161,7 @@ func TestFinishRefusesACredentialSplitAcrossAPath(t *testing.T) {
 
 // The value is already public, so refusing would only block the clean-up.
 func TestFinishPushesACommitThatRemovesAPublishedCredential(t *testing.T) {
+	t.Parallel()
 	w := credWorld(t)
 	agentCommits(t, w, "leak.txt", claudeCred+"\n", "feat: oops")
 	git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
@@ -162,6 +172,7 @@ func TestFinishPushesACommitThatRemovesAPublishedCredential(t *testing.T) {
 
 // The edit republishes the whole file, with the credential still in it.
 func TestFinishRefusesAnEditThatLeavesAPublishedCredentialInTheFile(t *testing.T) {
+	t.Parallel()
 	w := credWorld(t)
 	lines := strings.Repeat("line\n", 50)
 	agentCommits(t, w, "leak.txt", claudeCred+"\n"+lines, "feat: oops")
@@ -171,6 +182,7 @@ func TestFinishRefusesAnEditThatLeavesAPublishedCredentialInTheFile(t *testing.T
 }
 
 func TestFinishPushesAnOrdinaryBinaryFile(t *testing.T) {
+	t.Parallel()
 	const content = "\x7fELF\x00\x01\xff\xfe\x00end"
 	w := credWorld(t)
 	agentCommits(t, w, "data.bin", content, "feat: add data")
@@ -181,6 +193,7 @@ func TestFinishPushesAnOrdinaryBinaryFile(t *testing.T) {
 }
 
 func TestFinishPushesAnOrdinaryMergeOfMain(t *testing.T) {
+	t.Parallel()
 	w := credWorld(t)
 	agentCommits(t, w, "a.txt", "a\n", "feat: a")
 	first := git(t, w.cfg.RepoDir, "rev-parse", "HEAD")

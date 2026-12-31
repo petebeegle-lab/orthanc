@@ -9,6 +9,7 @@ import (
 )
 
 func TestMainRejectsUnknownSteps(t *testing.T) {
+	t.Parallel()
 	var out, errOut bytes.Buffer
 	if code := agent.Main(t.Context(), []string{"dance"}, func(string) string { return "" }, &out, &errOut); code != 2 {
 		t.Errorf("exit code = %d, want 2", code)
@@ -19,6 +20,7 @@ func TestMainRejectsUnknownSteps(t *testing.T) {
 }
 
 func TestMainNeedsTheRunEnvironment(t *testing.T) {
+	t.Parallel()
 	var out, errOut bytes.Buffer
 	if code := agent.Main(t.Context(), []string{"prepare"}, func(string) string { return "" }, &out, &errOut); code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
@@ -29,6 +31,7 @@ func TestMainNeedsTheRunEnvironment(t *testing.T) {
 }
 
 func TestFinishPrintsAnOutcomeEvenWhenTheEnvironmentIsBroken(t *testing.T) {
+	t.Parallel()
 	var out, errOut bytes.Buffer
 	agent.Main(t.Context(), []string{"finish"}, func(string) string { return "" }, &out, &errOut)
 	if !strings.Contains(out.String(), "ORTHANC-OUTCOME ") {
