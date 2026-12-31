@@ -97,9 +97,10 @@ first, with the reason:
   agent is told the tier as you left it. If it can't read the line, it chooses a tier
   again and says so in the reason, so check it.
 - **A build is `normal`** if its plan names no tier or one that doesn't exist, if you
-  mistyped or deleted the line, and if the card has no plan. So is the build of a
-  [ticket](#splitting-a-big-issue) from its description. When something was wrong with the
-  name or the line, a comment says so.
+  mistyped or deleted the line, and if the card has no plan. When something was wrong with
+  the name or the line, a comment says so.
+- **Each ticket of a split has its own tier.** It is in the split, and then at the top of
+  the ticket's description. See [Splitting a big issue](#splitting-a-big-issue).
 - **A retry goes one tier up.** When a build fails and orthanc [retries
   it](#failed-runs-and-blocked), a `small` build is retried at `normal`, and a `normal` one
   at `hard`. `hard` stays `hard`. A run that starts again after the Claude usage limit keeps
@@ -126,14 +127,21 @@ card to `Plan Review`. Nothing is created yet.
   counts as this line if it starts with "Blocked by", even with no colon or with a
   bullet before it. Only tickets with a lower number can block one, and the numbers don't change when you delete a ticket. If you delete
   one that blocks others, take it out of their lines too.
+- **To change a ticket's [build tier](#the-build-tier),** edit the word after "Build tier:"
+  in the line below its blockers. If orthanc can't read the line, or it is gone, the
+  ticket is still created, at `normal`. Its description says why, and the comment that
+  lists the new issues names it.
 - **To approve it,** drag the card to `Building`. orthanc creates the tickets as the
   comment then reads: sub-issues of this one, in its milestone if it has one, in
   `Backlog`. No run starts, and it doesn't wait for a slot. The original card goes
   to `Backlog`, still open, with a comment that lists the new issues.
 - **To build a ticket,** drag it to `Building`. Its description is its plan, as it
-  reads then, so you can edit or replace it first. To have it planned again,
-  drag it to `Ready` or `Planning`: the plan comment then takes over. If you detach a
-  ticket from the original issue, or delete the comment that lists the new issues, its
+  reads then, so you can edit or replace it first. Its first line is
+  its build tier, which you can still change there. Keep that line at the top: if it is gone or names no tier, the build
+  is `normal` and its start comment says so. Tickets created before tickets had tiers
+  are always `normal`. To have a ticket planned again,
+  drag it to `Ready` or `Planning`: the plan comment then takes over, for the tier
+  too. If you detach a ticket from the original issue, or delete the comment that lists the new issues, its
   description no longer counts as an approved plan. A build still reads it, as it
   does for any issue.
 

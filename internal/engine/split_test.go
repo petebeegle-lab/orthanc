@@ -648,12 +648,12 @@ func TestALateSplitIsReportedAndCannotBeApproved(t *testing.T) {
 func TestATicketsRetroGetsItsDescriptionAsThePlan(t *testing.T) {
 	w := newRetroWorld(t)
 	is := &w.cards[0].Issue
-	is.Author, is.Body, is.Number = app, "Read it.", 200
+	is.Author, is.Body, is.Number = app, unnamedLine+"\n\nRead it.", 200
 	for i := range w.saved.kept {
 		w.saved.kept[i].Issue = 200
 	}
 	w.gh.tickets = []*fakeTicket{{SubIssue: gh.SubIssue{Number: 200}}}
-	w.gh.human(7, self, `<!-- orthanc:split {"run":"x","created":[{"n":1,"issue":200,"id":"I"}],"done":true} -->`)
+	w.gh.human(7, self, `<!-- orthanc:split {"run":"x","created":[{"n":1,"issue":200,"id":"I","tier":true}],"done":true} -->`)
 	w.poll()
 	if len(w.runs.launched) != 1 || w.runs.launched[0].Context["plan.md"] != "Read it." {
 		t.Errorf("launched %+v, want a retro with the description as its plan", w.runs.launched)
