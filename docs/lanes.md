@@ -51,14 +51,26 @@ another issue, or in conflict with a recorded decision. Then come the problem, a
 **Done when** checklist, what to settle in the plan, what needs a person, and
 perhaps a milestone.
 
-- **To use it,** copy what you want into the issue's description and drag the
-  card to `Ready`. `Planning` doesn't see the proposal, only what you copied.
-- **To change it,** comment and drag the card back to `Refining`. The next run
+- **To use it,** drag the card to `Ready`. The `Planning` run gets the last
+  proposal, and is told that nobody has approved it. The issue's description and
+  your comments win where they differ from it. You approve the plan, not the proposal,
+  before anything is built.
+- **To drop or change part of it,** say so in a comment or in the description
+  before you drag the card.
+- **To copy it into the description** is still fine. If you copy only part, the
+  agent treats the rest as dropped.
+- **To have it rewritten,** comment and drag the card back to `Refining`. The next run
   gets the last proposal and your comments, and posts a whole new one. Where the
-  description and the proposal differ, the agent goes by the description. If you
-  copied only part of the proposal, it treats the rest as dropped.
+  description and the proposal differ, the agent goes by the description.
 
-If the card was planned before, the agent gets the old plan too, and is told that
+If the verdict isn't "ready to plan" and nothing you wrote answers it, `Planning`
+may ask you about it instead of posting a plan.
+
+A `Building` run never gets the proposal, only the plan. If you drag a card straight
+to `Building` with no plan, the agent sees only the issue's description and comments, so
+copy in what it needs first.
+
+If the card was planned before, the `Refining` agent gets the old plan too, and is told that
 it may be out of date.
 
 The agent is given only issues and milestones opened by people on the allowlist.
@@ -312,7 +324,8 @@ and discards its work. If you drag it while a run is finishing, the result is
 posted as a comment and the card stays where you put it.
 
 You may drag a card straight into an agent lane. A card in `Building` with no
-plan builds from the issue body alone.
+plan builds from the issue's description and comments alone, without any
+[proposal](#refining-a-thin-issue) from `Refining`.
 
 ## Failed runs and `Blocked`
 

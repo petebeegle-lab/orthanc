@@ -40,7 +40,9 @@ func TestACardIsRefinedAndGoesBackToBacklog(t *testing.T) {
 	if w.card.Lane != string(lane.Backlog) || len(w.gh.others(7)) != 1 {
 		t.Fatalf("lane %q, %d comments; want Backlog and the proposal once", w.card.Lane, len(w.gh.others(7)))
 	}
-	wantAll(t, w.lastComment().Body, "**Verdict: ready to plan**", "drag the card to **Ready**", "drag the card back to **Refining**", "Logs")
+	wantAll(t, w.lastComment().Body, "**Verdict: ready to plan**", "drag the card to **Ready**", "drag the card back to **Refining**", "Logs",
+		"Planning gets this proposal", "the rest counts as dropped", "A build with no plan sees only the description and comments")
+	wantNone(t, w.lastComment().Body, "doesn't see this comment")
 	w.poll()
 	if len(w.runs.launched) != 1 {
 		t.Errorf("the card in Backlog started another run")
@@ -135,6 +137,55 @@ func TestTheLastProposalReachesTheNextRefiningRun(t *testing.T) {
 	wantAll(t, r.Prompt, "/context/refinement.md", "are feedback on it", "the description wins", "whole revised proposal", "dropped on purpose")
 }
 
+func TestTheLastProposalReachesPlanning(t *testing.T) {
+	w := newWorld(t)
+	w.refined("The first proposal.")
+	w.refined("The second proposal.")
+	w.lastComment().CreatedAt = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	w.gh.human(7, "petebeegle", "drop item 3")
+
+	r := w.start(lane.Planning)
+
+	want := "Posted by an earlier Refining run at 2026-01-02T03:04:05Z:\n\nThe second proposal.\n"
+	if got := r.Context["refinement.md"]; got != want {
+		t.Errorf("refinement.md = %q, want %q", got, want)
+	}
+	wantAll(t, r.Context["issue.md"], "drop item 3")
+	wantNone(t, r.Context["issue.md"], "second proposal")
+	for _, name := range []string{"issues.md", "milestones.md"} {
+		if _, ok := r.Context[name]; ok {
+			t.Errorf("the Planning run was given %s", name)
+		}
+	}
+	wantAll(t, r.Prompt, "/context/refinement.md", "Nobody has approved it", "description and people's comments win where they differ",
+		"dropped on purpose", "never took up the proposal", "anything but \"ready to plan\"", "return a question",
+		"The build never sees it")
+	wantNone(t, r.Prompt, planOrProposal, "may be about the proposal")
+}
+
+// planOrProposal is in the Planning prompt only when a run gets both.
+const planOrProposal = "may be older or newer than the proposal"
+
+func TestPlanningIsToldHowAPlanAndAProposalRelate(t *testing.T) {
+	w := newWorld(t)
+	w.refined("The proposal.")
+	w.end(w.start(lane.Planning), agentrun.Plan, "1. The plan.", lane.PlanReview)
+	r := w.start(lane.Planning)
+	wantAll(t, r.Context["refinement.md"], "The proposal.")
+	wantAll(t, r.Context["plan.md"], "1. The plan.")
+	wantAll(t, r.Prompt, planOrProposal, "may be about the proposal")
+}
+
+func TestPlanningHearsOfNoProposalWhenThereIsNone(t *testing.T) {
+	w := newWorld(t)
+	r := w.start(lane.Planning)
+	noProposal(t, r)
+	w.end(r, agentrun.Plan, "1. The plan.", lane.PlanReview)
+	r = w.start(lane.Planning)
+	noProposal(t, r)
+	wantNone(t, r.Prompt, planOrProposal, "about the proposal")
+}
+
 func TestALateProposalReachesTheNextRefiningRun(t *testing.T) {
 	w := newWorld(t)
 	w.start(lane.Refining)
@@ -151,7 +202,7 @@ func TestALateProposalReachesTheNextRefiningRun(t *testing.T) {
 func TestAProposalComesBackWhole(t *testing.T) {
 	for name, text := range map[string]string{
 		"rules":      "One.\n\n---\n\nTwo.\n\n---",
-		"the footer": "Post:\n\n---\nTo use it, copy what you want into the issue's description and drag the card to **Ready**\n\nLogs: Job `x`",
+		"the footer": "Post:\n\n---\nTo use it, drag the card to **Ready**: Planning gets this proposal\n\nLogs: Job `x`",
 		"markers": strings.Join([]string{
 			marker.MustEncode("refinement-end", struct{}{}),
 			marker.MustEncode("refinement", map[string]string{"run": "x"}),
@@ -204,28 +255,38 @@ func noProposal(t *testing.T, r runner.Run) {
 }
 
 func TestACopiedProposalCommentIsIgnored(t *testing.T) {
-	w := newWorld(t)
-	w.refined("The proposal.")
-	body := w.lastComment().Body
-	w.gh.comments[7] = nil
-	w.gh.human(7, "stranger", body)
-	w.gh.human(7, "petebeegle", body)
+	for _, l := range []lane.Lane{lane.Refining, lane.Planning} {
+		t.Run(string(l), func(t *testing.T) {
+			w := newWorld(t)
+			w.refined("The proposal.")
+			body := w.lastComment().Body
+			w.gh.comments[7] = nil
+			w.gh.human(7, "stranger", body)
+			w.gh.human(7, "petebeegle", body)
 
-	noProposal(t, w.start(lane.Refining))
+			noProposal(t, w.start(l))
+		})
+	}
 }
 
 // Work on orthanc itself writes plans that quote its markers. A plan isn't
 // escaped, so it is told from a proposal by the marker it ends with.
 func TestAProposalQuotedInAPlanIsNotAProposal(t *testing.T) {
 	quoted := "Like this: " + marker.MustEncode("refinement", map[string]string{"run": "x"}) + "\nQuoted.\n" + marker.MustEncode("refinement-end", struct{}{})
-	w := newWorld(t)
-	w.end(w.start(lane.Planning), agentrun.Plan, quoted, lane.PlanReview)
-	noProposal(t, w.start(lane.Refining))
+	for _, l := range []lane.Lane{lane.Refining, lane.Planning} {
+		t.Run(string(l), func(t *testing.T) {
+			w := newWorld(t)
+			w.end(w.start(lane.Planning), agentrun.Plan, quoted, lane.PlanReview)
+			noProposal(t, w.start(l))
 
-	w = newWorld(t)
-	w.refined("The real one.")
-	w.end(w.start(lane.Planning), agentrun.Plan, quoted, lane.PlanReview)
-	wantAll(t, w.start(lane.Refining).Context["refinement.md"], "The real one.")
+			w = newWorld(t)
+			w.refined("The real one.")
+			w.end(w.start(lane.Planning), agentrun.Plan, quoted, lane.PlanReview)
+			got := w.start(l).Context["refinement.md"]
+			wantAll(t, got, "The real one.")
+			wantNone(t, got, "Quoted.")
+		})
+	}
 }
 
 func TestRefiningGetsAnOldPlanMarkedAsPossiblyOutOfDate(t *testing.T) {
@@ -246,16 +307,15 @@ func TestAFirstRefiningRunHearsOfNoOldTexts(t *testing.T) {
 	wantNone(t, r.Prompt, "plan.md")
 }
 
-func TestOtherLanesNeverSeeTheProposal(t *testing.T) {
-	for _, l := range []lane.Lane{lane.Planning, lane.Building} {
-		w := newWorld(t)
-		w.refined("UNIQUE-PROPOSAL")
-		r := w.start(l)
-		noProposal(t, r)
-		for name, text := range r.Context {
-			if name == "issues.md" || name == "milestones.md" || strings.Contains(text, "UNIQUE-PROPOSAL") {
-				t.Errorf("the %s run was given %s: %s", l, name, text)
-			}
+// Nobody has approved a proposal, so it must not become a build's instructions.
+func TestBuildingNeverSeesTheProposal(t *testing.T) {
+	w := newWorld(t)
+	w.refined("UNIQUE-PROPOSAL")
+	r := w.start(lane.Building)
+	noProposal(t, r)
+	for name, text := range r.Context {
+		if name == "issues.md" || name == "milestones.md" || strings.Contains(text, "UNIQUE-PROPOSAL") {
+			t.Errorf("the Building run was given %s: %s", name, text)
 		}
 	}
 }
