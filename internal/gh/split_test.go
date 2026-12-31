@@ -2,6 +2,8 @@ package gh_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -106,6 +108,52 @@ func TestAGraphQLNotFoundIsToldFromOtherErrors(t *testing.T) {
 		_, _, err := gh.NewClient(f.srv.Client(), f.srv.URL).AddCard(context.Background(), "PVT_1", "I_8")
 		if err == nil || !contains(err.Error(), "Could not resolve") || gh.IsNotFound(err) != want {
 			t.Errorf("%s: err = %v, IsNotFound = %v, want %v", typ, err, gh.IsNotFound(err), want)
+		}
+	}
+}
+
+// GraphQL reports a refusal in the body of a 200 answer.
+func TestAGraphQLRefusalIsToldFromAnErrorThatCanPass(t *testing.T) {
+	fail := func(typ, message string) obj { return obj{"type": typ, "message": message} }
+	nothing := obj{"createIssue": nil, "addProjectV2ItemById": nil}
+	for name, tc := range map[string]struct {
+		data    any
+		errs    arr
+		refused bool
+	}{
+		"no permission":         {nothing, arr{fail("FORBIDDEN", "Resource not accessible by integration")}, true},
+		"not found":             {nothing, arr{fail("NOT_FOUND", "Could not resolve to a node")}, true},
+		"unprocessable":         {nothing, arr{fail("UNPROCESSABLE", "Title is too long")}, true},
+		"two refusals":          {nothing, arr{fail("FORBIDDEN", "No"), fail("UNPROCESSABLE", "Title is too long")}, true},
+		"no data at all":        {nil, arr{fail("FORBIDDEN", "No")}, true},
+		"rate limited":          {nothing, arr{fail("RATE_LIMITED", "API rate limit exceeded")}, false},
+		"too many new issues":   {nothing, arr{fail("UNPROCESSABLE", "was submitted too quickly")}, false},
+		"secondary rate limit":  {nothing, arr{fail("FORBIDDEN", "You have exceeded a secondary Rate Limit.")}, false},
+		"no type":               {nothing, arr{obj{"message": "Something went wrong"}}, false},
+		"an unknown type":       {nothing, arr{fail("INTERNAL", "Something went wrong")}, false},
+		"mixed with another":    {nothing, arr{fail("FORBIDDEN", "No"), fail("INTERNAL", "Something went wrong")}, false},
+		"it may have been done": {obj{"createIssue": obj{"issue": nil}, "addProjectV2ItemById": obj{"item": nil}}, arr{fail("FORBIDDEN", "No")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFake(t)
+			answer := func(map[string]any) any { return obj{"data": tc.data, "errors": tc.errs} }
+			f.op("CreateSubIssue", answer)
+			f.op("AddCard", answer)
+			c := gh.NewClient(f.srv.Client(), f.srv.URL)
+			_, _, created := c.CreateSubIssue(context.Background(), gh.Parent{ID: "I_7", RepoID: "R_1"}, "Part 1", "Do it.")
+			_, _, added := c.AddCard(context.Background(), "PVT_1", "I_8")
+			for call, err := range map[string]error{"CreateSubIssue": created, "AddCard": added} {
+				if err == nil || gh.IsRefused(err) != tc.refused {
+					t.Errorf("%s: err = %v, IsRefused = %v, want %v", call, err, gh.IsRefused(err), tc.refused)
+				}
+			}
+		})
+	}
+	for _, status := range []int{http.StatusForbidden, http.StatusBadGateway} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) }))
+		defer srv.Close()
+		if _, _, err := gh.NewClient(srv.Client(), srv.URL).AddCard(context.Background(), "PVT_1", "I_8"); err == nil || gh.IsRefused(err) {
+			t.Errorf("HTTP %d: err = %v, want one that isn't a refusal", status, err)
 		}
 	}
 }
