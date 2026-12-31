@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.7.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.6.0...orthanc-v0.7.0) (2026-12-31)
+
+
+### Features
+
+* create the issues a retro proposes when its pull request is merged ([9bf7f89](https://github.com/petebeegle-lab/orthanc/commit/9bf7f899221e080d2b4b0812df5cc3c48b52c754))
+* let a retro's result hold proposals ([278faab](https://github.com/petebeegle-lab/orthanc/commit/278faabb0ea9c4041350d86ee862a12bcef745f4))
+* read merged pull requests and create plain issues on GitHub ([543e60b](https://github.com/petebeegle-lab/orthanc/commit/543e60b05fbe3510d1a30b431ba5748b5e651bed))
+* record how each run ended on its start comment ([a1b31ce](https://github.com/petebeegle-lab/orthanc/commit/a1b31ce11549280204745dab120f9031be8fca9a))
+* report what a finished card cost across all its runs ([64310df](https://github.com/petebeegle-lab/orthanc/commit/64310df9322acd1304aa53cf74eca4f1c332b419))
+* save a stopped run's uncommitted changes and push them ([c497fc5](https://github.com/petebeegle-lab/orthanc/commit/c497fc5e8dc05280a322aa1eb8c83bd1d5f17158))
+* tell the issue and the pull request about unfinished work ([2a6e3bb](https://github.com/petebeegle-lab/orthanc/commit/2a6e3bbb8abc8f44c8cbd76417cdd2bafee77360))
+* turn retro findings into lessons, checks and proposals ([ffd8045](https://github.com/petebeegle-lab/orthanc/commit/ffd804572bfbb407528d88bb8db3dc282b2a5c79))
+
+
+### Bug Fixes
+
+* give postOnce its marker kind back, which split problems use ([0988292](https://github.com/petebeegle-lab/orthanc/commit/098829285fc828c7239acf4e9fd16c1206425742))
+* handle a finished run whose record GitHub refuses ([a3790bd](https://github.com/petebeegle-lab/orthanc/commit/a3790bdabef86101372d6c8fa3e01813c99ec7f1))
+* look for prompt fixes in orthanc, and for repeats in every repository ([8ecbb4e](https://github.com/petebeegle-lab/orthanc/commit/8ecbb4e6cc124e26487e49c62579838cee359539))
+* save the rest of a stopped run's changes when git can't add one path ([bb4cf89](https://github.com/petebeegle-lab/orthanc/commit/bb4cf89f38d42b213c272341a60c2930c966f3b8))
+* take an issue's description for its plan only if a split lists it ([fcead36](https://github.com/petebeegle-lab/orthanc/commit/fcead362300d1679809e23ae566dba221bc9d8ab))
+
 ## [0.6.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.5.0...orthanc-v0.6.0) (2026-12-27)
 
 
