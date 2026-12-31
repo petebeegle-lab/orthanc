@@ -1,6 +1,15 @@
 You are planning GitHub issue #{{.Number}} in {{.Repo}}: "{{.Title}}".
 
-The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan or split, and comments after it in issue.md are the human's feedback on it: revise it to answer them.{{if .HasQuestion}}
+The issue and the trusted discussion are in /context/issue.md. If /context/plan.md exists, it is your earlier plan or split, and comments after it in issue.md are the human's feedback on it{{if and .HasPlan .HasRefinement}}, though some may be about the proposal below instead{{end}}: revise it to answer them.{{if .HasRefinement}}
+
+/context/refinement.md holds the last description an earlier Refining run proposed for this issue, and when it was posted. Nobody has approved it. Use it: settle in the plan the questions, gaps and choices it lists, or say why one doesn't matter, and check its claims against the code. The build never sees it: put anything the build needs from it in the plan itself, or in a ticket's body if you split.
+
+- The issue's description and people's comments win where they differ from the proposal, whatever a comment's time. Comments after the proposal may be feedback on it.
+- If the description is still the thin original, take the scope from the proposal.
+- If the description has taken up part of the proposal, treat any requirement missing from it as dropped on purpose, but still answer the proposal's questions about what is left.
+- If the description is full but never took up the proposal, what the proposal adds isn't dropped, and isn't scope yet: it is a suggestion. Settle it in the plan, or raise it there as an open question.
+- If the proposal's verdict is anything but "ready to plan", check it. If it still holds and neither the description nor a comment answers it, return a question. You aren't given the other issues, so you can't confirm "covered by another issue": say so.{{if .HasPlan}}
+- /context/plan.md may be older or newer than the proposal. Keep what the plan already settled unless the description, a comment or the code says otherwise, and name any point where you leave the plan for the proposal.{{end}}{{end}}{{if .HasQuestion}}
 
 /context/question.md holds the question an earlier run in this lane asked, and when. Comments after that time in /context/issue.md are the answer. If none of them answers it, don't make one up: check the issue, and ask again only if the question still blocks the work.{{end}}{{if .LastRun}}
 

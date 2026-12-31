@@ -485,7 +485,7 @@ tier, and a tier for each ticket of a split, for now.
 - Apart from that description and the issues orthanc created, only allowlisted
   authors' text goes into the context, and orthanc's own
   comments never do, even if the App is on the allowlist. The plan, the
-  last question and, for Refining only, the last proposal are the exceptions, and
+  last question and, for Refining and Planning only, the last proposal are the exceptions, and
   each has its own file. All are found by
   the marker on a comment orthanc wrote; a copy in anyone else's comment is
   ignored.
@@ -515,7 +515,7 @@ tier, and a tier for each ticket of a split, for now.
   revised plan edits the first plan's comment, which keeps its creation time.
 - A Refining question is also closed by a proposal posted after it.
 - `/context/refinement.md` holds the last proposal, and when it was posted. Only
-  Refining gets it (see "Refining proposes a description in a comment"). If an
+  Refining and Planning get it (see "Refining proposes a description in a comment"). If an
   edit removed its end marker, all that follows is kept.
 - The prompt says how long the run has, when Claude is stopped, and how many CPUs it
   has. The limit is the one its Job gets.
@@ -1342,8 +1342,16 @@ plant compiled code that a later run executes.
   An agent turns a thin issue into a description Planning can work from. It works
   on one card, pushes nothing, and doesn't triage the backlog.
 - The proposal is a comment. Neither the agent nor orthanc edits the issue.
-  Planning and Building never see the proposal: a person copies what they want
-  into the description.
+- Planning gets the newest proposal in a file of its own, so that it can't be taken
+  for something a person wrote. The prompt says that nobody has approved it, and that
+  the description and people's comments win, whatever their time: a comment written
+  while the Refining run worked is older than the proposal, but that run never saw it.
+- Building never sees the proposal, because it must not become a build's
+  instructions unapproved. The Planning prompt says to put what the build needs in the
+  plan. A card built with no plan has only the description and comments.
+- Planning checks a verdict other than "ready to plan", and returns a question if it
+  still holds and no person has answered it. It isn't given the other issues, so it
+  can't confirm that one of them covers this one, and says so.
 - The card goes back to Backlog and not to a review lane of its own. Reading the
   proposal is part of deciding whether the card is ready.
 - The result has its own kind, `refinement`. With `summary`, a result in the
@@ -1351,9 +1359,11 @@ plant compiled code that a later run executes.
 - Each run posts a new comment. The next Refining run gets the newest proposal
   back, and tells feedback on it from older discussion by its time. A comment
   edited in place, like the plan's, keeps its first creation time.
-- The prompt puts the issue's description above the proposal. A description that
+- Both prompts put the issue's description above the proposal. A description that
   has taken up part of a proposal has dropped the rest on purpose; one that is
-  still the thin original hasn't.
+  still the thin original hasn't. The Planning prompt adds a third case, a full
+  description that never took up the proposal: what the proposal adds is then a
+  suggestion to settle or raise.
 - Refining gets an old plan if there is one, because comments may refer to it. The
   prompt says it may be out of date and may never have been approved.
 - The agent can't call GitHub, so orthanc gives it the other open issues in
@@ -1366,9 +1376,11 @@ plant compiled code that a later run executes.
   the index, and the prompt says not to call an issue covered from a title alone.
 - If either can't be read, the run doesn't start and the next poll tries again.
 
-**Why.** Only text by an allowlisted person reaches Planning, so the person who
-copies the proposal vouches for it. Planning on a thin issue has to guess the
-scope or ask, and some issues are already done, which nobody notices until a run
+**Why.** Planning on a thin issue has to guess the scope or ask. When a proposal
+reached Planning only if a person copied it, plans missed questions it had already
+raised, or worked them out again. The safeguard is Plan Review: a person approves the
+plan before anything is built from it. Text by people off the allowlist still never
+reaches an agent. Also, some issues are already done, which nobody notices until a run
 has been spent on them.
 
 **Rules out.** Editing the issue for the person, one proposal comment updated in

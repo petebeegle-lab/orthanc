@@ -15,8 +15,11 @@ import (
 // A Refining run proposes a description for a thin issue. See docs/decisions.md,
 // "Refining proposes a description in a comment".
 
-const refinementFooter = "---\nTo use it, copy what you want into the issue's description and drag the card to **Ready**: Planning doesn't see this comment. " +
-	"To change it, comment and drag the card back to **Refining**."
+const refinementFooter = "---\nTo use it, drag the card to **Ready**: Planning gets this proposal, and the issue's description and people's comments win where they differ. " +
+	"To drop or change part of it, say so in a comment or in the description first. " +
+	"To have it rewritten, comment and drag the card back to **Refining**.\n\n" +
+	"You can still copy it into the description. If you copy only part, the rest counts as dropped. " +
+	"A build with no plan sees only the description and comments."
 
 // refinementMarker opens a proposal in orthanc's comment. A refinement-end
 // marker closes it.

@@ -528,13 +528,16 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	if hasQuestion {
 		files["question.md"] = question
 	}
-	var others []gh.Issue
+	// Nobody has approved a proposal, so a build never gets it: it follows the plan.
 	hasRefinement := false
-	if l == lane.Refining {
+	if l == lane.Refining || l == lane.Planning {
 		var text string
 		if text, hasRefinement = e.refinement(comments); hasRefinement {
 			files["refinement.md"] = text
 		}
+	}
+	var others []gh.Issue
+	if l == lane.Refining {
 		if others, err = e.GitHub.OpenIssues(ctx, repo); err != nil {
 			return err
 		}
