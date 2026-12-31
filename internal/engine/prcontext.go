@@ -21,15 +21,6 @@ func (e *Engine) trusted(a gh.Account) bool {
 	return e.Trust.Allows(a.Login) && !e.isSelf(a)
 }
 
-// openPR returns the open pull request from branch, or nil.
-func (e *Engine) openPR(ctx context.Context, repo, branch string) (*gh.PR, error) {
-	pr, err := e.GitHub.FindPR(ctx, repo, branch)
-	if err != nil || pr == nil || pr.State != "open" {
-		return nil, err
-	}
-	return pr, nil
-}
-
 // prContext renders a pull request's description and what trusted people wrote
 // on it.
 func (e *Engine) prContext(ctx context.Context, repo string, pr *gh.PR) (string, error) {

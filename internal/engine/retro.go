@@ -187,14 +187,10 @@ func (e *Engine) retroPR(ctx context.Context, run *runner.State) (gh.PR, error) 
 	if err != nil {
 		return gh.PR{}, err
 	}
-	const cutNote = "\n\n(The rest was cut to fit.)"
 	end := prefixed("\n\n", proposalSections(run.Repo, run.Outcome.Result.Proposals))
 	end += fmt.Sprintf("\n\nA retro on the runs of %s#%d.\n\n%s\n\n%s", run.Repo, run.Issue, e.logsLink(run), marker.MustEncode("run", runMarker{ID: run.ID}))
 	// Only the findings are ever cut: a proposal is published word for word.
-	findings := escapeMarkers(strings.TrimSpace(run.Outcome.Result.Body))
-	if room := maxPRBody - len(end); len(findings) > room {
-		findings = strings.ToValidUTF8(fit(findings, room-len(cutNote)), "") + cutNote
-	}
+	findings := cutToFit(escapeMarkers(strings.TrimSpace(run.Outcome.Result.Body)), maxPRBody-len(end))
 	return e.GitHub.CreatePR(ctx, run.PushRepo, gh.NewPR{
 		Title: fmt.Sprintf("docs: retro on %s#%d", repoName(run.Repo), run.Issue),
 		Head:  run.Branch, Base: base, Body: findings + end,
