@@ -217,9 +217,9 @@ func (e *Engine) createProposed(ctx context.Context, b config.Board, board gh.Bo
 		}
 		owed[repo] = append(owed[repo], &mergedRetro{PR: pr, repo: repo, issue: issue})
 	}
-	for repo, ms := range owed {
+	for _, ms := range owed {
 		slices.SortFunc(ms, func(a, b *mergedRetro) int { return cmp.Compare(a.Number, b.Number) })
-		e.createIn(ctx, board, repo, ms)
+		e.createIn(ctx, board, ms)
 		for _, m := range ms {
 			if m.handled {
 				w.handled[m.Number] = sha256.Sum256([]byte(m.Body))
@@ -254,28 +254,24 @@ func retroBranch(name, issue string) string { return "orthanc/retro-" + name + "
 // createIn deals with the merged retros of one repository, oldest first. After a
 // crash an issue that no record lists is told by its number alone, so at most one
 // may be unresolved in a repository, and nothing else is created until it isn't.
-func (e *Engine) createIn(ctx context.Context, board gh.Board, repo string, ms []*mergedRetro) {
+func (e *Engine) createIn(ctx context.Context, board gh.Board, ms []*mergedRetro) {
 	failed := func(m *mergedRetro, err error) {
 		if !errors.Is(err, errBadRecord) {
 			err = statusOnly(err) // GitHub's message can repeat a proposal
 		}
 		e.Log.ErrorContext(ctx, "create the issues a retro proposed; will retry next poll", "repo", e.RetroRepo, "pr", m.Number, "issue", m.issue, "err", err)
 	}
-	listed := map[int]bool{}
 	for _, m := range ms {
 		if err := e.readRecord(ctx, m); err != nil {
 			failed(m, err) // it may hold an unresolved one
 			return
-		}
-		for _, c := range m.rec.Created {
-			listed[c.Issue] = true
 		}
 	}
 	for _, m := range ms {
 		if m.rec.Creating == 0 {
 			continue
 		}
-		if err := e.settle(ctx, m, listed); err != nil {
+		if err := e.settle(ctx, m); err != nil {
 			failed(m, err)
 			return
 		}
@@ -319,17 +315,16 @@ func (e *Engine) readRecord(ctx context.Context, m *mergedRetro) error {
 // settle finds out whether the issue that m's record says was about to be created
 // exists, and records the answer. It doesn't look at the title or the description,
 // which a person may have changed.
-func (e *Engine) settle(ctx context.Context, m *mergedRetro, listed map[int]bool) error {
+func (e *Engine) settle(ctx context.Context, m *mergedRetro) error {
 	issues, err := e.GitHub.IssuesAfter(ctx, m.repo, m.rec.After)
 	if err != nil {
 		return err
 	}
 	i := slices.IndexFunc(issues, func(is gh.NewIssue) bool {
-		return is.ByBot && e.isSelf(is.Author) && !is.HasParent && !listed[is.Number]
+		return is.ByBot && e.isSelf(is.Author) && !is.HasParent
 	})
 	if i >= 0 {
 		m.rec.Created = append(m.rec.Created, created{N: m.rec.Creating, Issue: issues[i].Number, ID: issues[i].ID})
-		listed[issues[i].Number] = true
 	}
 	m.rec.Creating = 0
 	return e.saveProposals(ctx, m, "")

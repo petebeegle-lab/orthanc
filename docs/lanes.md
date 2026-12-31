@@ -10,7 +10,7 @@ order.
 
 | Lane | Worked by | Meaning |
 | --- | --- | --- |
-| `Backlog` | nobody | Issues that are not ready to start. A card comes back here from `Refining`, with a proposal to read. The tickets of an approved [split](#splitting-a-big-issue) start here too. |
+| `Backlog` | nobody | Issues that are not ready to start. A card comes back here from `Refining`, with a proposal to read. The tickets of an approved [split](#splitting-a-big-issue) and the issues a [retro](#what-a-retro-proposes) proposed start here too. |
 | `Refining` | an agent | Optional. Drag a thin issue here, and an agent proposes a fuller description in a comment. See [Refining](#refining-a-thin-issue). |
 | `Ready` | you | Drag a card here to start work. orthanc moves it to `Planning`. |
 | `Planning` | an agent | An agent reads the issue and posts a plan comment. For an issue too big for one pull request, it may propose [smaller tickets](#splitting-a-big-issue) instead. |
@@ -84,7 +84,10 @@ card to `Plan Review`. Nothing is created yet.
   to `Backlog`, still open, with a comment that lists the new issues.
 - **To build a ticket,** drag it to `Building`. Its description is its plan, as it
   reads then, so you can edit or replace it first. To have it planned again,
-  drag it to `Ready` or `Planning`: the plan comment then takes over.
+  drag it to `Ready` or `Planning`: the plan comment then takes over. If you detach a
+  ticket from the original issue, or delete the comment that lists the new issues, its
+  description no longer counts as an approved plan. A build still reads it, as it
+  does for any issue.
 
 If orthanc can't read the comment after an edit, it creates nothing, says what is
 wrong, and moves the card back to `Plan Review`. That includes a `Blocked by` line it
@@ -197,14 +200,50 @@ every repository. It names the pages that match, and says so if a fix that was m
   repository for later retros to search.
 - Merge it promptly. The next retro can't see findings in an open pull request, and
   two open ones can conflict on the same subject page.
-- File the proposals yourself: orthanc doesn't. The pull request's description lists
-  them under **Proposed changes**, each with a title and a body that you can file as an
-  issue.
+- Merging it also creates the issues it proposes. See [below](#what-a-retro-proposes).
 - The description also suggests any lines for the root `AGENTS.md`, which a retro
   can't change, for you to add.
 - A card closed without a merged pull request gets no retro. Nor does one whose
   runs' transcripts weren't saved, such as a card that finished before you turned
   the value on.
+
+### What a retro proposes
+
+The pull request's description lists the changes the retro proposes, at most 5 with
+24 KiB of text in all. orthanc leaves out what is over that, or can't be read, and
+the description says so.
+
+- **Proposed issues** are for the card's own repository. When a person on the
+  allowlist merges the pull request, orthanc creates an issue there from each one, as
+  the description then reads. Its card goes to `Backlog`, with no milestone, and the
+  issue links to the retro's card.
+- **For another repository, not created** lists the rest, such as a change to one of
+  orthanc's built-in prompts. File the ones you want yourself.
+- **Already tracked, not created** lists those that the retro found an open issue for.
+
+**Merging publishes the proposed issues** to anyone who can read the card's
+repository. The `labContext` repository may be private, and orthanc can't tell if a
+proposal repeats something from it. Before you merge, check that none quotes it, links
+to it, or names a private repository or its cards.
+
+- **To change a proposal,** edit its title or text in the description. **To drop it,**
+  delete it. Leave the hidden `orthanc:` markers of the others as they are.
+- **To create none of them,** delete them all, or close the pull request without
+  merging it.
+- **If orthanc can't read an edit,** it creates nothing and says what is wrong in a
+  comment on the pull request. Fix the description, merged or not, and it tries again.
+- **If GitHub refuses an issue,** a comment on the pull request gives the HTTP status.
+  The proposals after it wait too. orthanc tries again when the description changes, or
+  when the controller restarts.
+
+orthanc lists the new issues in a comment on the pull request. Don't delete it: it is
+how orthanc knows not to create them again. After an interruption it creates only the
+missing ones.
+
+Nobody has approved a plan for these issues, so drag one to `Ready` to have it
+planned, or to `Refining` first. If you drag it straight to `Building`, the agent
+builds from the description, as for any issue with no plan. If someone who isn't on the
+allowlist merges the pull request, no issue is created, and a comment says so.
 
 ## Your move wins
 

@@ -423,7 +423,8 @@ needs only a different secret.
 - A build of a ticket that orthanc created from a split gets the ticket's
   description as `/context/plan.md`, as it reads when the run starts, until the
   ticket has a plan comment of its own (see "A split is created only once a person
-  approves it"). So does its retro. Planning and Refining don't: their prompts
+  approves it"). So does its retro. An issue is a ticket only if a split's record on
+  its parent lists it. Planning and Refining don't: their prompts
   call the plan an earlier run's.
 - A split comes back to Planning in `plan.md`, as the reason and the tickets,
   without its hidden markers.
@@ -565,8 +566,11 @@ but it changes every Job and could leave one stuck.
 - **Dated pages are a record for later retros, not for other runs.** Every finding is
   on one, in a fixed form, even when it only leads to a proposal. No other run is
   given them (see "Runs get the lab's shared context").
-- **Nothing is filed.** Proposals are listed in the pull request's description, under
-  "Proposed changes", for a person to file.
+- **It proposes changes as data**, in its result's `proposals`, and merging the pull
+  request creates issues from them (see "Merging a retro creates the issues it
+  proposes"). It is given the card repository's open issues in `/context/issues.md`,
+  filtered as for Refining, so that it can say which proposals are already tracked.
+  The list gets at most half of the free context, so that the diff keeps room.
 - **The rules for pages are in the prompt, not in code.** Subject pages stay under
   12 KB each. The person merging checks that, and the 256 KiB budget is the hard stop.
 - **What survives a restart.** Saved transcripts show that a retro is owed, its Job that
@@ -611,6 +615,69 @@ a later retro can't read the pull request's description.
 **Rules out.** A retro that merges its own pull request, edits `AGENTS.md`, or
 starts from anything but a finished card.
 
+## Merging a retro creates the issues it proposes
+
+- When a person on the allowlist merges a retro's pull request, orthanc creates one
+  issue in the card's repository for each proposal in its description, edits included,
+  with the card in Backlog. Nothing moves it on from there.
+- **orthanc writes the list, not the agent.** At most 5 proposals and 24 KiB of text
+  are used. What is over that, or can't be decoded, is left out and the description says
+  so. Failing the run instead would lose the findings, because a retro isn't retried.
+  Only the findings are cut when a description is too long.
+- **Only a proposal for the card's repository gets a hidden marker, and only one with a
+  marker is created.** One for another repository, or with a name that isn't
+  `owner/name`, is listed for a person to file. So is one that an open issue covers. A
+  mistake in the name never publishes anything.
+- **The person merging is the control on what is published.** The context repository can
+  be private and the target public, and orthanc can't tell if a proposal repeats a
+  note. The description warns about it above the list.
+- **What counts as a merged retro.** GitHub says that a bot wrote the pull request, with
+  orthanc's login. Its branch is `orthanc/retro-<repo>-<issue>` in the context
+  repository itself, for a repository on the board. The card comes from the branch,
+  because anyone with write access can edit the description. `merged_by` is on the
+  allowlist. If it isn't, the record says so and nothing is ever created.
+- **orthanc finds merges by listing the context repository's closed pull requests**, the
+  latest update first, once per board and poll. That repository is on no board, and
+  the card may be archived by then. The engine remembers in memory how far it has
+  looked, and which descriptions it has dealt with. That is only a cache: after a
+  restart it looks at them all again. It compares descriptions, not update times,
+  because its own comments change those.
+- **The record is a comment on the pull request**, not on the card, which can be public.
+  As for a split, it is written before each issue is created and again after it.
+- **After a crash, the missing issue is told by its number.** The record holds the newest
+  number in use before it was created. It is the first issue above that which orthanc's
+  App wrote and that has no parent. Its title and description aren't looked at, because a
+  person may have edited them. This works only if nothing else like it is created
+  meanwhile, so one repository has at most one such issue: it is looked for, and the
+  record brought up to date, before anything else is created there. If a record can't be
+  read or saved, the repository waits for the next poll.
+- **There is no parent, milestone or "blocked by" link.** The card is closed, and a
+  sub-issue would look like a split's ticket.
+- **Such an issue is not an approved plan.** An agent that read logs full of untrusted
+  text wrote it, and a person approved filing it, not building it. Its text still reaches
+  later runs as an issue's (see "Only allowlisted authors reach an agent").
+- An edit that can't be read creates nothing more, with one comment that says what is
+  wrong. When GitHub answers 403, 404, 410 or 422 to a creation, one comment gives the
+  status, and that proposal and those after it wait until the description changes or
+  orthanc restarts. A rate limit or any other error is retried on the next poll. The log
+  has GitHub's errors by status code only.
+- With `retro.enabled` off, nothing is created. Merged proposals wait until it is on.
+
+**Why.** Merging is already a person's decision about the findings, and a proposal that
+someone has to copy into an issue is mostly forgotten. orthanc writes the issues because
+the agent holds no token, and because a person then sees each one first.
+
+**What it doesn't cover.** Deleting the record comment has the issues created again. So
+does deleting an unrecorded issue, or giving it a parent, between a crash and the next
+poll. If someone then removes the whole list, its end marker included, that issue
+gets no card. Edits to the description aren't attributed, even between the merge and the
+next poll. Two open retros can propose the same thing. Two boards whose repositories share a
+name under different owners would both match a retro's branch; such retros share a
+branch and a directory already.
+
+**Rules out.** An agent that files issues, creating them before the merge, and a list of
+proposals on a public card.
+
 ## The human's move wins
 
 - Dragging a card out of an agent lane mid-run cancels the Job and discards its
@@ -630,11 +697,13 @@ would make the board untrustworthy.
 - Issue bodies, comments and reviews reach an agent only when an allowlisted
   GitHub user wrote them. Card moves by anyone else are ignored.
 - The description of an issue that orthanc's own App created counts too. orthanc
-  creates issues only from a split that an allowlisted person approved. The check
-  is on the issue's author, which no edit changes, and GitHub must say the author is
+  creates issues only from a split that an allowlisted person approved, or from a retro
+  that one merged. The check is on the issue's author, which no edit changes, and GitHub must say the author is
   a bot, because a person can have a login like the App's name. A marker or a
   parent link doesn't count: anyone can copy the first, and removing the second
   would hide the ticket's text.
+- That lets the text in. It doesn't make it an approved plan: only a split's record does
+  (see "A split is created only once a person approves it").
 - Edits aren't attributed. Someone with write access can edit an allowlisted
   person's text, a plan or a ticket, and orthanc doesn't check who did.
 
@@ -1262,6 +1331,12 @@ place, and splitting an issue in Refining.
   starts a build with nothing to do.
 - `/context/plan.md` for a ticket's build is its description (see "Every run starts
   a fresh session"), so a ticket can go straight to Building.
+- **Only the record on the parent makes an issue a ticket.** orthanc's App also creates
+  issues that nobody approved a plan for, from a retro. A marker or a comment on those
+  would be weaker, because deleting it would turn the issue into a plan. So a ticket that
+  was detached from its parent, or whose record is gone, has no `plan.md`. The build
+  still gets the description, in `issue.md`. If the parent can't be read, the build
+  waits for the next poll.
 
 **Why.** A plan for a big issue gives one long diff to review. Planning each piece
 again would cost more than not splitting, so the approved text has to be enough to
@@ -1269,7 +1344,8 @@ build from. A person approves it because new issues are hard to take back, and
 because orthanc's own issues reach an agent.
 
 **What it doesn't cover.** Deleting the record comment, or its marker, loses the
-record, and approving that split again creates its tickets again. So does detaching
+record. Approving that split again then creates its tickets again, and the ones it had
+no longer have an approved plan. So does detaching
 or deleting the one unrecorded ticket after a crash, before the next poll. Planning
 isn't given the tickets of a lost record either. orthanc doesn't check a new split for
 work that an earlier ticket covers: comparing titles would miss a rewording and could

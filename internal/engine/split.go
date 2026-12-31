@@ -518,26 +518,26 @@ type creation struct {
 	done   func(created)
 }
 
-// createAll creates the issues of the entries numbered ns that p lacks, in order,
+// createAll creates the issues of the entries numbered ns that r lacks, in order,
 // and puts each one's card in Backlog. The record is saved before each issue is
 // created and again after it.
-func (p *progress) createAll(ns []int, c creation) error {
-	for i := range p.Created {
-		if err := c.place(&p.Created[i]); err != nil {
+func (r *progress) createAll(ns []int, c creation) error {
+	for i := range r.Created {
+		if err := c.place(&r.Created[i]); err != nil {
 			return err
 		}
 	}
 	for i, n := range ns {
-		if p.has(n) {
+		if r.has(n) {
 			continue
 		}
-		if p.Creating != n {
+		if r.Creating != n {
 			if c.begin != nil {
 				if err := c.begin(n); err != nil {
 					return err
 				}
 			}
-			p.Creating = n
+			r.Creating = n
 			if err := c.save(); err != nil {
 				return err
 			}
@@ -546,23 +546,23 @@ func (p *progress) createAll(ns []int, c creation) error {
 		if err != nil {
 			return err
 		}
-		p.Created = append(p.Created, t)
-		p.Creating = 0
+		r.Created = append(r.Created, t)
+		r.Creating = 0
 		for _, next := range ns[i+1:] {
-			if !p.has(next) {
-				p.Creating = next
+			if !r.has(next) {
+				r.Creating = next
 				break
 			}
 		}
 		if err := c.save(); err != nil {
 			return err
 		}
-		if err := c.place(&p.Created[len(p.Created)-1]); err != nil {
+		if err := c.place(&r.Created[len(r.Created)-1]); err != nil {
 			return err
 		}
 		c.done(t)
 	}
-	p.Creating = 0
+	r.Creating = 0
 	return nil
 }
 

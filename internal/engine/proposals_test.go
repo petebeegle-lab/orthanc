@@ -23,8 +23,9 @@ type fakePulls struct {
 	lists       int
 	reads       int
 	listErr     error
-	createErr   error // returned by CreateIssue
-	newestErr   error // returned by NewestIssue
+	createErr   error  // returned by CreateIssue
+	refuseIssue string // the title of the one issue that createErr is for; "" for all
+	newestErr   error  // returned by NewestIssue
 	createCalls int
 	otherCalls  int // to NewestIssue and IssuesAfter
 	issuesIn    []string
@@ -87,7 +88,7 @@ func (f *fakeGitHub) ReadPR(_ context.Context, repo string, n int) (gh.PR, error
 
 func (f *fakeGitHub) CreateIssue(_ context.Context, repo, title, body string) (string, int, error) {
 	f.pulls.createCalls++
-	if f.pulls.createErr != nil {
+	if f.pulls.createErr != nil && (f.pulls.refuseIssue == "" || f.pulls.refuseIssue == title) {
 		return "", 0, f.pulls.createErr
 	}
 	n, _ := f.newest()
@@ -435,7 +436,7 @@ func TestEveryMarkerLostIsReported(t *testing.T) {
 }
 
 // recorded is the issues that the record on pull request n lists.
-func (w *retroWorld) recorded(n int) []int {
+func (w *retroWorld) recorded(n int, done bool) []int {
 	w.t.Helper()
 	var out []int
 	records := 0
@@ -450,8 +451,8 @@ func (w *retroWorld) recorded(n int) []int {
 			Done    bool
 		}
 		js, _, _ = strings.Cut(js, " -->")
-		if err := json.Unmarshal([]byte(js), &rec); err != nil || !rec.Done {
-			w.t.Errorf("record on %d = %s, %v; want it done", n, js, err)
+		if err := json.Unmarshal([]byte(js), &rec); err != nil || rec.Done != done {
+			w.t.Errorf("record on %d = %s, %v; want done %v", n, js, err, done)
 		}
 		for _, c := range rec.Created {
 			out = append(out, c.Issue)
@@ -509,7 +510,7 @@ func TestProposalsSurviveAFailureAtEveryWrite(t *testing.T) {
 					}
 					for n, titles := range want {
 						var got []string
-						for _, issue := range w.recorded(n) {
+						for _, issue := range w.recorded(n, true) {
 							for _, tk := range w.gh.tickets {
 								if tk.Number == issue {
 									got = append(got, tk.As)
@@ -650,6 +651,37 @@ func TestABrokenRecordStopsTheRepository(t *testing.T) {
 		t.Errorf("created %q; log:\n%s", w.gh.titles(), w.log)
 	}
 	c.Body = good
+	w.poll()
+	w.wantIssues("Test the push", "Lint the chart")
+}
+
+// While GitHub still has the record of an issue that was refused, another retro's
+// issue could be taken for it.
+func TestARefusalThatIsNotRecordedHoldsUpTheRepository(t *testing.T) {
+	w := proposed(t, twoProposals...)
+	w.merge("petebeegle")
+	w.done(8, 60)
+	first := w.pull()
+	first.State, first.Merged = "open", false
+	w.poll()
+	w.findings("More.", agentrun.Proposal{Repo: repo, Title: "Three", Body: "x"})
+	w.merge("petebeegle")
+	first.State, first.Merged = "closed", true
+	w.gh.pulls.createErr, w.gh.pulls.refuseIssue = &gh.HTTPError{Status: 422}, "Test the push"
+	w.gh.faults = &faults{at: 3} // after the record and the comment, the record again
+	w.poll()
+	w.wantIssues()
+	w.poll()
+	w.wantIssues("Three")
+	if got := w.recorded(41, false); len(got) != 0 {
+		t.Errorf("the refused proposal's record lists %v", got)
+	}
+}
+
+func TestAStrangersRecordDoesNotStopAProposal(t *testing.T) {
+	w := proposed(t, twoProposals...)
+	w.gh.commentsIn(contextRepo)[41] = []gh.Comment{{ID: 1, Author: "stranger", Body: `<!-- orthanc:proposals {"done":true} -->`}}
+	w.merge("petebeegle")
 	w.poll()
 	w.wantIssues("Test the push", "Lint the chart")
 }

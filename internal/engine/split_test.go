@@ -276,7 +276,7 @@ func TestAnIssueThatNoSplitListsHasNoPlan(t *testing.T) {
 		"detached":            func(_ *world, tk *fakeTicket) { tk.Detached = true },
 		"the record is gone":  func(w *world, _ *fakeTicket) { w.gh.comments[7] = w.gh.comments[7][:len(w.gh.comments[7])-1] },
 		"a stranger's record": func(w *world, _ *fakeTicket) { w.lastComment().Author = "stranger" },
-		"put under the split by hand": func(w *world, tk *fakeTicket) {
+		"put under the split by hand": func(_ *world, tk *fakeTicket) {
 			tk.Number = 300
 			tk.Body += "\n<!-- orthanc:ticket {\"n\":1} --> <!-- orthanc:split {\"run\":\"run1\",\"created\":[{\"n\":1,\"issue\":300,\"id\":\"x\"}]} -->"
 		},
