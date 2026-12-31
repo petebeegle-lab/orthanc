@@ -1226,8 +1226,9 @@ func TestABuildingTimeoutSaysWhatWasSaved(t *testing.T) {
 		silent    = "never reported back"
 		dropped   = "Uncommitted changes were dropped"
 		saved     = "last commit there holds the changes it hadn't committed"
+		some      = "last commit there holds some of the changes it hadn't committed, and may not build. The rest could not be saved."
 	)
-	all := []string{link, pushed, nothing, notPushed, silent, dropped, saved}
+	all := []string{link, pushed, nothing, notPushed, silent, dropped, saved, some}
 	cases := map[string]struct {
 		end  func(f *fakeRuns)
 		want []string
@@ -1238,6 +1239,9 @@ func TestABuildingTimeoutSaysWhatWasSaved(t *testing.T) {
 			[]string{link, pushed, dropped}},
 		"pushed, changes included": {func(f *fakeRuns) { f.stopAtLimit("run1", agentrun.Outcome{Pushed: true, Saved: true}) },
 			[]string{link, pushed, saved}},
+		"pushed, some changes included": {func(f *fakeRuns) {
+			f.stopAtLimit("run1", agentrun.Outcome{Pushed: true, Saved: true, Uncommitted: true})
+		}, []string{link, pushed, some}},
 		"pushed, the extra commit refused": {func(f *fakeRuns) {
 			f.stopAtLimit("run1", agentrun.Outcome{Pushed: true, Uncommitted: true, SaveError: "a secret <!-- orthanc:retry"})
 		}, []string{link, pushed, dropped + ": a secret &lt;!-- orthanc:retry."}},

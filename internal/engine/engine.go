@@ -871,7 +871,10 @@ func (e *Engine) postUnfinished(ctx context.Context, c gh.Card, run *runner.Stat
 		why = "hit the Claude usage limit"
 	}
 	last := ""
-	if run.Outcome.Saved {
+	switch {
+	case run.Outcome.Saved && run.Outcome.Uncommitted:
+		last = " The last one holds some of the changes that were not committed when the run stopped, and may not build."
+	case run.Outcome.Saved:
 		last = " The last one holds changes that were not committed when the run stopped, and may not build."
 	}
 	err = e.postOnce(ctx, c.Issue.Repo, pr.Number, "run", run.ID, fmt.Sprintf(
@@ -913,6 +916,8 @@ func savedWork(c gh.Card, run *runner.State) string {
 		said = "It committed nothing new, so nothing was pushed."
 	}
 	switch {
+	case o.Saved && o.Uncommitted:
+		said += " The last commit there holds some of the changes it hadn't committed, and may not build. The rest could not be saved."
 	case o.Saved:
 		said += " The last commit there holds the changes it hadn't committed, which may not build."
 	case o.Uncommitted && o.SaveError != "":
