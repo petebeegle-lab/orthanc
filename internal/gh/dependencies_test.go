@@ -60,17 +60,21 @@ func TestARateLimitIsNotARefusal(t *testing.T) {
 		header  string // set to value
 		value   string
 		message string
+		detail  string // in the answer's list of errors
 		refused bool
 	}{
-		"no permission":        {403, "X-RateLimit-Remaining", "4000", "Resource not accessible by integration", true},
-		"not found":            {404, "", "", "Not Found", true},
-		"deleted":              {410, "", "", "This issue was deleted", true},
-		"unprocessable":        {422, "", "", "Validation Failed", true},
-		"no requests left":     {403, "X-RateLimit-Remaining", "0", "Forbidden", false},
-		"told to wait":         {403, "Retry-After", "60", "Forbidden", false},
-		"secondary, by name":   {403, "", "", "You have exceeded a secondary rate limit.", false},
-		"too many requests":    {429, "", "", "Too Many Requests", false},
-		"GitHub is having one": {500, "", "", "Server Error", false},
+		"no permission":        {403, "X-RateLimit-Remaining", "4000", "Resource not accessible by integration", "", true},
+		"not found":            {404, "", "", "Not Found", "", true},
+		"deleted":              {410, "", "", "This issue was deleted", "", true},
+		"unprocessable":        {422, "", "", "Validation Failed", "", true},
+		"no requests left":     {403, "X-RateLimit-Remaining", "0", "Forbidden", "", false},
+		"told to wait":         {403, "Retry-After", "60", "Forbidden", "", false},
+		"secondary, by name":   {403, "", "", "You have exceeded a secondary rate limit.", "", false},
+		"too many requests":    {429, "", "", "Too Many Requests", "", false},
+		"GitHub is having one": {500, "", "", "Server Error", "", false},
+		"too many new issues":  {422, "", "", "was submitted too quickly", "", false},
+		"the same, as detail":  {422, "", "", "Validation Failed", "was submitted too quickly", false},
+		"another detail":       {422, "", "", "Validation Failed", "body is too long", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newFake(t)
@@ -79,7 +83,7 @@ func TestARateLimitIsNotARefusal(t *testing.T) {
 					w.Header().Set(tc.header, tc.value)
 				}
 				w.WriteHeader(tc.status)
-				writeJSON(w, obj{"message": tc.message})
+				writeJSON(w, obj{"message": tc.message, "errors": arr{obj{"resource": "Issue", "code": "custom", "message": tc.detail}}})
 			})
 			_, err := gh.NewClient(f.srv.Client(), f.srv.URL).BlockedBy(context.Background(), "o/r", 12)
 			if err == nil || gh.IsRefused(err) != tc.refused {

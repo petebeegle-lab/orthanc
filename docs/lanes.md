@@ -17,7 +17,7 @@ order.
 | `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. |
 | `Building` | an agent | An agent builds the change, and orthanc opens a pull request. If the plan is a split, orthanc creates its tickets instead. |
 | `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's comments, reviews, inline comments and diff. |
-| `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
+| `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing, or GitHub [refused](#when-github-refuses-a-ticket) part of a split. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
 | `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
 
 Only `Refining`, `Planning` and `Building` are agent lanes. A run starts when a card
@@ -103,6 +103,25 @@ Approving the same split again creates nothing new, even if you have since edite
 closed or deleted its tickets. If orthanc was interrupted part way, it creates only
 the missing ones. It knows from its comment that lists the new issues, so don't
 delete that one.
+
+### When GitHub refuses a ticket
+
+GitHub can refuse to create a ticket or to add its card, for example because the App
+lacks a permission. orthanc then stops, says in a comment what was refused and
+GitHub's reason, and moves the original card to `Blocked`. It doesn't try the later
+tickets. The ones it had already created stay, and its other comment lists them. The
+same happens if GitHub refuses that list.
+
+Fix the cause. If the ticket's text is at fault, edit or delete the ticket in the
+split. Then drag the card to `Building`: orthanc goes on from where it stopped and
+creates no ticket twice.
+
+A rate limit, a server error or a network failure isn't a refusal. The card stays in
+`Building`, and orthanc tries again on the next poll.
+
+If GitHub refuses the comment too, only orthanc's log says why the card is in
+`Blocked`. If orthanc can't move cards on the board, the card stays in `Building`, and
+orthanc tries again on each poll.
 
 ### Planning a split issue again
 
@@ -290,6 +309,9 @@ That last commit holds every changed or new file that git can add and doesn't
 ignore, so on a public repository a stray file, such as a debug dump, becomes
 public. orthanc checks it only for the run's own credentials. Keep files that must
 not be published in `.gitignore`.
+
+A card in `Building` can also reach `Blocked` with no run, when GitHub
+[refuses to create a split's tickets](#when-github-refuses-a-ticket).
 
 A question from the agent, or a build that committed nothing, is a result and
 not a failure. It moves the card to `Blocked` without a retry. There are two

@@ -87,6 +87,10 @@ type fakeGitHub struct {
 	pulls       fakePulls // of the context repository; see proposals_test.go
 	// refuse, if set, is asked before a comment is written, and can refuse it.
 	refuse func(body string) error
+	// refuseCard, if set, is asked before a ticket is created ("create"), before its
+	// card is added ("add"), and before any card is moved ("move"), and can refuse it.
+	// title is the ticket's, or "" for issue 7.
+	refuseCard func(step, title, to string) error
 
 	// What the open pull request holds; see prcontext_test.go.
 	reviews     []gh.Review
@@ -120,8 +124,16 @@ func (f *fakeGitHub) MoveCard(_ context.Context, _, item, _, option string) erro
 	if f.moveErr != nil {
 		return f.moveErr
 	}
+	to, title := strings.TrimPrefix(option, "opt-"), ""
+	for _, t := range f.tickets {
+		if t.Item == item {
+			title = t.As
+		}
+	}
+	if err := f.cardRefused("move", title, to); err != nil {
+		return err
+	}
 	return f.faults.do(func() {
-		to := strings.TrimPrefix(option, "opt-")
 		for _, t := range f.tickets {
 			if t.Item == item {
 				t.Lane = to
@@ -185,6 +197,13 @@ func (f *fakeGitHub) CreateComment(_ context.Context, repo string, n int, body s
 
 func (f *fakeGitHub) FindPRs(_ context.Context, _, head string) ([]gh.PR, error) {
 	return f.lists[head], f.listErr[head]
+}
+
+func (f *fakeGitHub) cardRefused(step, title, to string) error {
+	if f.refuseCard == nil {
+		return nil
+	}
+	return f.refuseCard(step, title, to)
 }
 
 func (f *fakeGitHub) refused(body string) error {

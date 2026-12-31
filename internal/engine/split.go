@@ -438,7 +438,7 @@ func listedIn(records []storedRecord) map[int]bool {
 // createTickets creates the approved tickets that don't exist yet, in order, and
 // records each, then adds the links between them. It can stop anywhere and be run
 // again: the record says which ticket was being created, and at most that one is
-// missing from it.
+// missing from it. The error is a *splitRefusal when only a person can get it further.
 func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) error {
 	repo, n := c.Issue.Repo, c.Issue.Number
 	s, err := e.currentSplit(ctx, repo, n)
@@ -458,8 +458,16 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 	if rec == nil {
 		rec = &storedRecord{splitRecord: splitRecord{Run: s.run}}
 	}
+	wrapRefused := func(step splitStep, ticket int, what string, err error) error {
+		if !gh.IsRefused(err) {
+			return err
+		}
+		return &splitRefusal{run: s.run, step: step, ticket: ticket, what: what, recorded: rec.id != 0, created: len(rec.Created), err: err}
+	}
+	stopped := false
 	save := func() error {
-		return e.saveComment(ctx, repo, n, &rec.id, recordComment(rec.splitRecord, len(s.tickets)))
+		err := e.saveComment(ctx, repo, n, &rec.id, recordComment(rec.splitRecord, len(s.tickets), stopped))
+		return wrapRefused(recordStep, 0, "save the comment that records the tickets", err)
 	}
 	if rec.Creating != 0 {
 		if sub, ok := e.unrecorded(parent.SubIssues, rec.at, s.listed); ok {
@@ -478,16 +486,28 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 		create: func(i int) (created, error) {
 			t := s.tickets[i]
 			id, number, err := e.GitHub.CreateSubIssue(ctx, parent, t.Title, t.Body)
-			return created{N: t.N, Issue: number, ID: id, By: t.BlockedBy}, err
+			return created{N: t.N, Issue: number, ID: id, By: t.BlockedBy},
+				wrapRefused(ticketStep, t.N, fmt.Sprintf("create ticket %d, \"%s\"", t.N, t.Title), err)
 		},
 		save: save,
 		place: func(t *created) error {
-			return e.place(ctx, board, t)
+			return wrapRefused(cardStep, t.N, fmt.Sprintf("put #%d in **Backlog** on the board", t.Issue), e.place(ctx, board, t))
 		},
 		done: func(t created) {
 			e.Log.InfoContext(ctx, "created a ticket from a split", "issue", n, "ticket", t.Issue)
 		},
 	})
+	var refused *splitRefusal
+	if errors.As(err, &refused) && refused.step != recordStep {
+		// No ticket is missing from the record now. If it still named one, a later
+		// approval could take another of orthanc's issues here for that ticket.
+		rec.Creating, stopped = 0, true
+		if err := save(); gh.IsRefused(err) {
+			e.Log.WarnContext(ctx, "GitHub refused to update the record of a split's tickets", "issue", n, "err", err)
+		} else if err != nil {
+			return err
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -505,6 +525,82 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 	}
 	rec.Done = true
 	return save()
+}
+
+// splitStep is a step of creating a split that GitHub can refuse.
+type splitStep string
+
+const (
+	ticketStep splitStep = "ticket" // creating the issue
+	cardStep   splitStep = "card"   // adding its card, or setting the card's lane
+	recordStep splitStep = "record" // saving the record comment
+)
+
+// splitRefusal is GitHub's answer that it won't do a step, however often it is asked.
+type splitRefusal struct {
+	run      string // the split's
+	step     splitStep
+	ticket   int    // its number in the split; 0 for recordStep
+	what     string // was refused, for a comment; it can hold any text
+	recorded bool   // there is a record comment
+	created  int    // how many tickets exist
+	err      error
+}
+
+func (r *splitRefusal) Error() string {
+	return "GitHub refused a split's " + string(r.step) + ": " + r.err.Error()
+}
+func (r *splitRefusal) Unwrap() error { return r.err }
+
+// comment says what was refused and how to go on. The title in it and GitHub's
+// message are escaped: orthanc trusts a marker in its own comment, and either could
+// hold one.
+func (r *splitRefusal) comment() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "GitHub refused to %s: `%s`. orthanc stopped there.", escapeMarkers(r.what), escapeMarkers(refusalMessage(r.err)))
+	switch {
+	case !r.recorded || r.created == 0 && r.step != recordStep:
+		b.WriteString(" No tickets were created.")
+	case r.step == recordStep:
+		b.WriteString(" That comment on this issue may lack the last ticket it created, which it looks for when you go on.")
+	default:
+		b.WriteString(" The tickets it has created so far are listed in its comment on this issue.")
+	}
+	b.WriteString("\n\nFix the cause, such as a missing permission")
+	if r.step == ticketStep {
+		b.WriteString(", or edit or delete the ticket in the split if its text is at fault")
+	}
+	b.WriteString(". Then drag the card to **Building** to go on. No ticket is created twice.")
+	return b.String()
+}
+
+// refusalMessage is what GitHub said, on one line that fits in a code span.
+func refusalMessage(err error) string {
+	msg := err.Error()
+	var he *gh.HTTPError
+	var ge *gh.GraphQLError
+	switch {
+	case errors.As(err, &ge):
+		msg = ge.Message
+	case errors.As(err, &he):
+		msg = strings.TrimSpace(fmt.Sprintf("HTTP %d %s", he.Status, he.Message))
+	}
+	return strings.Join(strings.Fields(strings.ReplaceAll(msg, "`", "'")), " ")
+}
+
+// stopSplit says what GitHub refused, once for each approval, and moves the card to
+// Blocked. Moving it back to Building goes on from the record.
+func (e *Engine) stopSplit(ctx context.Context, board gh.Board, c gh.Card, r *splitRefusal) error {
+	n := c.Issue.Number
+	e.Log.WarnContext(ctx, "GitHub refused part of a split, so its creation stops", "issue", n, "step", r.step, "ticket", r.ticket, "err", r.err)
+	id := fmt.Sprintf("%s/%s/%d", approvalID(r.run, c), r.step, r.ticket)
+	err := e.postOnce(ctx, c.Issue.Repo, n, "split-refused", id, r.comment())
+	if gh.IsRefused(err) {
+		e.Log.WarnContext(ctx, "GitHub refused the comment about a split's refusal", "issue", n, "err", err)
+	} else if err != nil {
+		return err
+	}
+	return e.move(ctx, board, c, lane.Blocked)
 }
 
 // creation is how the issues of one list are created.
@@ -662,12 +758,16 @@ func (e *Engine) saveComment(ctx context.Context, repo string, n int, id *int64,
 	return err
 }
 
-// recordComment renders a record: a list of the new issues, and its marker.
-func recordComment(r splitRecord, total int) string {
+// recordComment renders a record: a list of the new issues, and its marker. stopped
+// says that GitHub refused a step, so nothing goes on until a person acts.
+func recordComment(r splitRecord, total int, stopped bool) string {
 	var b strings.Builder
-	if r.Done {
+	switch {
+	case r.Done:
 		b.WriteString("Created these tickets from the approved split, in the order to build them. They are in **Backlog**, and each one's description is its plan: drag it to **Building** to build it.\n\n")
-	} else {
+	case stopped:
+		fmt.Fprintf(&b, "orthanc stopped creating the tickets from the approved split, because GitHub refused a step: %d of %d created. Another comment here says what was refused. Drag the card to **Building** to go on from there.\n\n", len(r.Created), total)
+	default:
 		fmt.Fprintf(&b, "Creating the tickets from the approved split: %d of %d so far.\n\n", len(r.Created), total)
 	}
 	for _, t := range r.Created {
@@ -697,6 +797,14 @@ func skippedLinks(r splitRecord) string {
 	return "\nThese links couldn't be added, so add any you still want by hand:\n\n" + b.String()
 }
 
+// approvalID names one approval of run's split: the card's last move.
+func approvalID(run string, c gh.Card) string {
+	if c.LastMove == nil {
+		return run
+	}
+	return run + "@" + strconv.FormatInt(c.LastMove.At.Unix(), 10)
+}
+
 // postUnreadable says why a split can't be created as it is, once for each time
 // the card is moved to Building.
 func (e *Engine) postUnreadable(ctx context.Context, c gh.Card) error {
@@ -707,11 +815,7 @@ func (e *Engine) postUnreadable(ctx context.Context, c gh.Card) error {
 	if s.state() != SplitUnreadable {
 		return errors.New("the split changed since the poll began")
 	}
-	id := s.run
-	if c.LastMove != nil {
-		id += "@" + strconv.FormatInt(c.LastMove.At.Unix(), 10)
-	}
-	return e.postOnce(ctx, c.Issue.Repo, c.Issue.Number, "split-problem", id, fmt.Sprintf(
+	return e.postOnce(ctx, c.Issue.Repo, c.Issue.Number, "split-problem", approvalID(s.run, c), fmt.Sprintf(
 		"No tickets were created, because orthanc can't read the split as it was edited: %s.\n\nFix the comment and drag the card to **Building** again, or drag it to **Planning** for a new split.",
 		escapeMarkers(s.problem.Error())))
 }

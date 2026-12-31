@@ -74,6 +74,9 @@ func (f *fakeGitHub) CreateSubIssue(_ context.Context, p gh.Parent, title, body 
 	if p.ID != "ISSUE_7" || p.RepoID != "REPO" {
 		return "", 0, fmt.Errorf("created under %+v", p)
 	}
+	if err := f.cardRefused("create", title, ""); err != nil {
+		return "", 0, err
+	}
 	n := 200 + len(f.tickets)
 	t := &fakeTicket{Title: title, As: title, Body: body, Milestone: p.MilestoneID,
 		SubIssue: gh.SubIssue{ID: fmt.Sprintf("ISSUE_%d", n), Number: n, Author: app, CreatedAt: time.Now()}}
@@ -90,6 +93,9 @@ func (f *fakeGitHub) AddCard(_ context.Context, _, issueID string) (string, stri
 	for _, t := range f.tickets {
 		if t.ID != issueID || t.Deleted {
 			continue
+		}
+		if err := f.cardRefused("add", t.As, ""); err != nil {
+			return "", "", err
 		}
 		if err := f.faults.do(func() { t.Item = "CARD_" + t.ID }); err != nil {
 			return "", "", err

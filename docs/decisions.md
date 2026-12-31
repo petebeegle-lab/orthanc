@@ -1136,7 +1136,7 @@ anything.
   held or deleted. If the write fails in a way that can pass, such as a server error
   or a rate limit, nothing else has happened, and the next poll repeats it. A recorded
   end is never overwritten: a held run's outcome goes when its pod does.
-- If GitHub refuses the write (a 403 that isn't a rate limit, 404, 410 or 422), orthanc
+- If GitHub refuses the write (a 403 or 422 that isn't a rate limit, 404 or 410), orthanc
   logs it and handles the run without a record. Trying again wouldn't help, and a
   finished run's result matters more than its numbers. The run counts as unknown.
 - A cancelled run is stopped first and recorded after, once. A GitHub error must not
@@ -1317,6 +1317,26 @@ place, and splitting an issue in Refining.
   open or closed, that orthanc's App wrote since the record was begun and that no
   record lists. The search doesn't look at the title or the description, which
   someone may have changed.
+- **When GitHub refuses a step for good, orthanc stops and moves the card to Blocked.**
+  The steps are creating a ticket, putting its card in Backlog, and saving the record.
+  A comment names the step and gives GitHub's message, once for each approval, and the
+  record says that creation stopped. Trying again on every poll would leave the card in
+  Building with the reason only in the log. It isn't Plan Review, because most refusals
+  are about permissions, not the proposal. Moving the card to Building again is a new
+  approval, which goes on from the record.
+- The tickets after a refused one aren't tried, which keeps the order. After a refused
+  ticket or card, the record stops naming a ticket about to be created. Otherwise a later
+  approval could take another of orthanc's issues, put there since, for that ticket. After a refused
+  record it still names one, because a ticket may exist that the record lacks.
+- **A GraphQL error is a refusal only if** every error's type is `FORBIDDEN`, `NOT_FOUND`
+  or `UNPROCESSABLE`, no message is a rate limit, and the answer holds no data. GitHub
+  reports its limit on creating content as unprocessable, "was submitted too quickly",
+  in REST as well. With data, the issue may exist. Everything else is retried on the
+  next poll, unknown types included: giving up on an error that passes is worse than
+  trying one that doesn't. A card refused as not found means the ticket was
+  deleted, so it is skipped.
+- The ticket's title and GitHub's message are escaped in that comment, because orthanc
+  trusts markers in its own comments and either could hold one.
 - **A ticket names what blocks it by number,** counting from 1 in the list, because
   titles can repeat or be edited. Only a lower number is allowed, which rules out
   cycles. The number in a ticket's heading is its identity, so deleting a ticket
@@ -1336,7 +1356,7 @@ place, and splitting an issue in Refining.
 - When GitHub answers 403, 404, 410 or 422, orthanc reads the links again, skips the
   link if it is still missing, and names it in the record comment. Otherwise a link
   GitHub will never accept would hold the card in Building. Any other error, and a
-  403 or 429 that is a rate limit, is retried on the next poll.
+  403, 422 or 429 that is a rate limit, is retried on the next poll.
 - **The links aren't enforced.** They tell a person what to start next. That person
   may know better, and moving the card is their decision.
 - The parent link and the milestone go in the call that creates the issue. A
@@ -1366,7 +1386,10 @@ again would cost more than not splitting, so the approved text has to be enough 
 build from. A person approves it because new issues are hard to take back, and
 because orthanc's own issues reach an agent.
 
-**What it doesn't cover.** Deleting the record comment, or its marker, loses the
+**What it doesn't cover.** If GitHub also refuses the comment about a refusal, such as on
+a locked issue, only the log says why the card is in Blocked. If it refuses to move the
+original card, the card stays in Building and each poll tries again.
+Deleting the record comment, or its marker, loses the
 record. Approving that split again then creates its tickets again, and the ones it had
 no longer have an approved plan. So does detaching
 or deleting the one unrecorded ticket after a crash, before the next poll. Planning

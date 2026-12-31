@@ -50,6 +50,7 @@ type GraphQLError struct {
 	Op       string
 	Message  string
 	NotFound bool // every error says that something the call names isn't there
+	Refused  bool // the call did nothing, and trying again won't change that
 }
 
 func (e *GraphQLError) Error() string { return e.Op + ": " + e.Message }
@@ -91,7 +92,7 @@ func (c *Client) graphql(ctx context.Context, op, query string, vars map[string]
 			msgs[i] = e.Message
 			notFound = notFound && e.Type == "NOT_FOUND"
 		}
-		return &GraphQLError{Op: op, Message: strings.Join(msgs, "; "), NotFound: notFound}
+		return &GraphQLError{Op: op, Message: strings.Join(msgs, "; "), NotFound: notFound, Refused: refusedAll(env.Errors) && noData(env.Data)}
 	}
 	if out == nil {
 		return nil
@@ -100,6 +101,48 @@ func (c *Client) graphql(ctx context.Context, op, query string, vars map[string]
 		return fmt.Errorf("%s: decode data: %w", op, err)
 	}
 	return nil
+}
+
+// refusedAll reports whether every error is one that trying again won't change: the
+// counterparts of REST's 403, 404 and 422. An unknown type doesn't count.
+func refusedAll(errs []gqlError) bool {
+	for _, e := range errs {
+		switch e.Type {
+		case "FORBIDDEN", "NOT_FOUND", "UNPROCESSABLE":
+		default:
+			return false
+		}
+		if saysRateLimit(e.Message) || saysTooQuickly(e.Message) {
+			return false
+		}
+	}
+	return true
+}
+
+// noData reports whether an answer's data holds nothing. If a mutation's field has a
+// value, what it was to make may exist despite the error.
+func noData(data json.RawMessage) bool {
+	if len(data) == 0 {
+		return true
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return false
+	}
+	for _, v := range fields {
+		if v != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func saysRateLimit(msg string) bool { return strings.Contains(strings.ToLower(msg), "rate limit") }
+
+// saysTooQuickly spots GitHub's limit on creating content, which it reports as
+// content it can't process.
+func saysTooQuickly(msg string) bool {
+	return strings.Contains(strings.ToLower(msg), "submitted too quickly")
 }
 
 // rest sends one REST request. A non-nil in is sent as JSON; a non-nil out
@@ -143,7 +186,7 @@ func (c *Client) rest(ctx context.Context, method, url string, in, out any) (htt
 		if msg == "" {
 			msg = snippet(raw)
 		}
-		return nil, &HTTPError{Method: method, URL: url, Status: resp.StatusCode, Message: msg, RateLimited: rateLimited(resp, msg)}
+		return nil, &HTTPError{Method: method, URL: url, Status: resp.StatusCode, Message: msg, RateLimited: rateLimited(resp, msg, raw)}
 	}
 	if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -162,14 +205,17 @@ type HTTPError struct {
 }
 
 // rateLimited reports whether a failed call hit a rate limit. GitHub can answer
-// 403 for one, and doesn't always send a header that says so.
-func rateLimited(resp *http.Response, msg string) bool {
+// 403 for one, and doesn't always send a header that says so. It answers 422 for
+// content created too quickly, and may say so only in the body's list of errors.
+func rateLimited(resp *http.Response, msg string, body []byte) bool {
 	switch resp.StatusCode {
 	case http.StatusTooManyRequests:
 		return true
 	case http.StatusForbidden:
 		return resp.Header.Get("Retry-After") != "" || resp.Header.Get("X-RateLimit-Remaining") == "0" ||
-			strings.Contains(strings.ToLower(msg), "rate limit")
+			saysRateLimit(msg)
+	case http.StatusUnprocessableEntity:
+		return saysTooQuickly(string(body))
 	}
 	return false
 }
@@ -185,9 +231,14 @@ func IsNotFound(err error) bool {
 	return errors.As(err, &he) && he.Status == http.StatusNotFound || errors.As(err, &ge) && ge.NotFound
 }
 
-// IsRefused reports whether err is a REST answer that trying again won't change:
-// 403, unless it is a rate limit, 404, 410 or 422.
+// IsRefused reports whether err is an answer that trying again won't change. For
+// REST that is 403, 404, 410 or 422, unless it is a rate limit. For GraphQL, see
+// GraphQLError.Refused.
 func IsRefused(err error) bool {
+	var ge *GraphQLError
+	if errors.As(err, &ge) {
+		return ge.Refused
+	}
 	var he *HTTPError
 	if !errors.As(err, &he) || he.RateLimited {
 		return false
