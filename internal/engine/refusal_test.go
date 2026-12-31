@@ -27,6 +27,7 @@ const (
 	planComment    = "plan"
 	retryComment   = "retry comment"
 	pullRequest    = "pull request"
+	description    = "the pull request's description"
 	summaryOnPR    = "summary on the pull request"
 	summaryOnIssue = "summary on the issue"
 	costReport     = "cost report"
@@ -70,8 +71,8 @@ func (w *world) said(n int) []string {
 }
 
 // refuseWrites has GitHub refuse the writes with these names for good. It returns
-// how often each write was tried, by name. Pull requests are left out: their fake
-// has no hook that sees them.
+// how often each write was tried, by name. Pull requests and their descriptions are
+// left out: their fakes have no hook that sees them.
 func (w *world) refuseWrites(names ...string) map[string]int {
 	tried := map[string]int{}
 	w.gh.refuse = func(body string) error {
@@ -92,6 +93,9 @@ func (w *world) refuseWrites(names ...string) map[string]int {
 	}
 	if slices.Contains(names, pullRequest) {
 		w.gh.prErr = refused
+	}
+	if slices.Contains(names, description) {
+		w.gh.updateErr = refused
 	}
 	return tried
 }
@@ -137,8 +141,10 @@ func TestACardWithAWriteThatIsAlwaysRefused(t *testing.T) {
 		// The comment is what limits retries to one, so there is none without it.
 		{refuse: []string{retry}, lane: lane.Building, runs: 2, jobs: 1, issue: []string{num, plan, num}},
 		{refuse: []string{pullRequest}, lane: lane.Building, runs: 3, jobs: 1, issue: []string{num, plan, num, retry, num}},
-		// The next poll finds its own pull request open, and repeats the summary there, once.
-		{refuse: []string{moveTo(lane.PRReview)}, lane: lane.Building, runs: 3, prs: 1, jobs: 1, issue: []string{num, plan, num, retry, num}, pr: onPR},
+		// The next poll finds its own pull request open, with the summary in it.
+		{refuse: []string{moveTo(lane.PRReview)}, lane: lane.Building, runs: 3, prs: 1, jobs: 1, issue: []string{num, plan, num, retry, num}},
+		// The comment on the pull request then lists the checks.
+		{refuse: []string{description}, lane: lane.Done, runs: 4, prs: 1, issue: []string{num, plan, num, retry, num, num, cost}, pr: onPR},
 		{refuse: onPR, lane: lane.Done, runs: 4, prs: 1, issue: []string{num, plan, num, retry, num, num, summaryOnIssue, cost}},
 		// With nowhere to put the summary, the Job is the only copy.
 		{refuse: []string{summaryOnPR, summaryOnIssue}, lane: lane.Building, runs: 4, prs: 1, jobs: 1, issue: []string{num, plan, num, retry, num, num}},
@@ -151,7 +157,7 @@ func TestACardWithAWriteThatIsAlwaysRefused(t *testing.T) {
 		w.gh.faults = &faults{} // counts every write
 		tried := w.refuseWrites()
 		w.live()
-		tried[pullRequest] = len(w.gh.created)
+		tried[pullRequest], tried[description] = len(w.gh.created), w.gh.updates
 		var named int
 		for _, n := range tried {
 			named += n
@@ -196,7 +202,7 @@ func TestACardWithAWriteThatIsAlwaysRefused(t *testing.T) {
 				t.Fatalf("log:\n%s", w.log)
 			}
 
-			w.gh.refuse, w.gh.refuseCard, w.gh.prErr = nil, nil, nil
+			w.gh.refuse, w.gh.refuseCard, w.gh.prErr, w.gh.updateErr = nil, nil, nil, nil
 			w.goOn(&l)
 			if w.card.Lane != string(lane.Done) || len(w.runs.launched) != 4 || len(w.gh.created) != 1 || len(w.runs.states) != 0 {
 				t.Errorf("once allowed: lane %q, %d runs, %d pull requests, %d Jobs left; want Done, 4, 1 and 0; log:\n%s",

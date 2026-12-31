@@ -91,6 +91,10 @@ type Result struct {
 	// Plan. Both are the agent's text: Tier may name no tier.
 	Tier       string `json:"tier,omitempty"`
 	TierReason string `json:"tierReason,omitempty"`
+	// RemainingChecks are what can only be checked after the merge, for a Building
+	// summary. Nil means the run said nothing about them, and empty that none
+	// remain, so the tag keeps the two apart.
+	RemainingChecks []string `json:"remainingChecks,omitzero"`
 }
 
 // Proposal is a change a retro proposes to a repository, as an issue to open.
@@ -119,7 +123,8 @@ const tierNotText = "(not text)"
 
 // UnmarshalJSON decodes a result. A bad blockedBy gives an error that names its
 // ticket and doesn't quote the value, because it reaches a public comment. A bad
-// proposal gives an Unreadable one. A bad tier is no error: it must not cost a plan.
+// proposal gives an Unreadable one. A bad tier or a bad list of remaining checks is
+// no error: it must not cost a plan or a build.
 func (r *Result) UnmarshalJSON(b []byte) error {
 	type plain Result
 	var v struct {
@@ -131,6 +136,7 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 		Proposals  json.RawMessage `json:"proposals"`
 		Tier       json.RawMessage `json:"tier"`
 		TierReason json.RawMessage `json:"tierReason"`
+		Checks     json.RawMessage `json:"remainingChecks"`
 	}
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
@@ -150,7 +156,42 @@ func (r *Result) UnmarshalJSON(b []byte) error {
 		r.Tickets = append(r.Tickets, t.Ticket)
 	}
 	r.Proposals = decodeProposals(v.Proposals)
+	r.RemainingChecks = decodeChecks(v.Checks)
 	return nil
+}
+
+// UnusableChecks stands for a list of remaining checks that can't be used. With no
+// list at all, the merge would close the issue.
+const UnusableChecks = "The run listed checks that orthanc couldn't use. See the summary."
+
+// maxChecksText is in bytes, and counts what a list item adds to each check. It
+// leaves room for the summary in the pull request's description.
+const maxChecksText = 16 << 10
+
+// decodeChecks reads the remaining checks. One string counts as a list of one, and
+// blank entries are dropped. A list it can't use becomes UnusableChecks.
+func decodeChecks(b json.RawMessage) []string {
+	if len(b) == 0 || string(b) == "null" {
+		return nil
+	}
+	var all []string
+	if json.Unmarshal(b, &all) != nil {
+		all = make([]string, 1)
+		if json.Unmarshal(b, &all[0]) != nil {
+			return []string{UnusableChecks}
+		}
+	}
+	kept, size := []string{}, 0
+	for _, c := range all {
+		if c = strings.TrimSpace(c); c != "" {
+			kept = append(kept, c)
+			size += len("- [ ] \n") + len(c)
+		}
+	}
+	if len(all) > 0 && len(kept) == 0 || size > maxChecksText {
+		return []string{UnusableChecks}
+	}
+	return kept
 }
 
 func decodeProposals(b json.RawMessage) []Proposal {

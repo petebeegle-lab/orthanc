@@ -82,6 +82,8 @@ type fakeGitHub struct {
 	listErr   map[string]error // by head branch
 	createdIn []string         // the repository of each created pull request
 	prErr     error            // returned by CreatePR
+	updateErr error            // returned by UpdatePR
+	updates   int              // descriptions changed by UpdatePR
 	reads     int              // calls to Comments
 	// commentsErr is what reading the comments of an issue or PR fails with.
 	commentsErr map[int]error
@@ -242,11 +244,23 @@ func (f *fakeGitHub) CreatePR(_ context.Context, repo string, p gh.NewPR) (gh.PR
 	err := f.faults.do(func() {
 		f.created = append(f.created, p)
 		f.createdIn = append(f.createdIn, repo)
-		pr = gh.PR{Number: 40 + len(f.created), State: "open", URL: "https://example/pull"}
+		pr = gh.PR{Number: 40 + len(f.created), State: "open", URL: "https://example/pull", Author: account(self), Body: p.Body}
 		f.prs[p.Head] = &pr
 		f.pulls.opened(repo, pr, p)
 	})
 	return pr, err
+}
+
+func (f *fakeGitHub) UpdatePR(_ context.Context, _ string, n int, body string) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	for _, pr := range f.prs {
+		if pr.Number == n {
+			return f.faults.do(func() { pr.Body = body; f.updates++ })
+		}
+	}
+	return &gh.HTTPError{Status: 404}
 }
 
 func (f *fakeGitHub) human(n int, author, body string) {

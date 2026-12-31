@@ -66,6 +66,7 @@ type GitHub interface {
 	ClosedPRs(ctx context.Context, repo string, since time.Time) ([]gh.PR, error)
 	ReadPR(ctx context.Context, repo string, number int) (gh.PR, error)
 	CreatePR(ctx context.Context, repo string, p gh.NewPR) (gh.PR, error)
+	UpdatePR(ctx context.Context, repo string, number int, body string) error
 	OpenIssues(ctx context.Context, repo string) ([]gh.Issue, error)
 	OpenMilestones(ctx context.Context, repo string) ([]gh.Milestone, error)
 	Issue(ctx context.Context, repo string, number int) (gh.Issue, error)
@@ -491,6 +492,7 @@ type promptData struct {
 	HasPlan, HasLab, HasPR          bool
 	HasQuestion, HasRefinement      bool
 	HasTickets                      bool
+	HasChecks                       bool // the last pull request lists remaining checks
 	Base                            string
 	RepoName                        string
 	Tier                            tier.Tier // for Planning, the current plan's; empty if it has none
@@ -571,10 +573,20 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		build = e.buildTierOf(c, comments)
 	}
 	branch := BranchName(n, c.Issue.Title)
-	var pr *gh.PR
+	var pr *gh.PR // the open one
+	hasChecks := false
 	if l == lane.Building {
-		if pr, err = e.openPR(ctx, repo, branch); err != nil {
+		last, err := e.GitHub.FindPR(ctx, repo, branch)
+		if err != nil {
 			return err
+		}
+		// A merged pull request's list still counts: a check can have failed.
+		var checks string
+		if checks, last, hasChecks = e.checksContext(last); hasChecks {
+			files["remaining-checks.md"] = checks
+		}
+		if last != nil && last.State == "open" {
+			pr = last
 		}
 	}
 	if pr != nil {
@@ -583,7 +595,7 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 		}
 	}
 	var prompt bytes.Buffer
-	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, Base: base}
+	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, HasChecks: hasChecks, Base: base}
 	if l == lane.Planning {
 		data.Tier, data.TierLost = e.currentTier(comments)
 	}
@@ -876,7 +888,7 @@ func (e *Engine) postResult(ctx context.Context, c gh.Card, run *runner.State, k
 			strings.ToLower(string(run.Lane)), body, run.Lane, e.logsLink(run)))
 	case PostNoChanges:
 		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
-			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", escapeMarkers(body), e.logsLink(run)))
+			"The building run finished without committing anything, so there is no pull request. It said:\n\n%s\n\nDrag the card back to **Building** to try again.\n\n%s", escapeMarkers(body)+prefixed("\n\n", checksNote(c, run)), e.logsLink(run)))
 	case PostRetry:
 		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run failed: %s\n\nRetrying once. %s",
@@ -912,6 +924,8 @@ func (e *Engine) postResult(ctx context.Context, c gh.Card, run *runner.State, k
 		case run.Outcome.Result.Kind == agentrun.Tickets:
 			what = escapeMarkers(splitText(body, number(run.Outcome.Result.Tickets))) +
 				"\n\nThis split can't be approved. For one that can, drag the card back to **Planning**."
+		default:
+			what += prefixed("\n\n", checksNote(c, run))
 		}
 		return e.postOnce(ctx, repo, n, "run", run.ID, fmt.Sprintf(
 			"The %s run finished after the card moved to **%s**, so the card stays where you put it. Its result:\n\n%s\n\n%s",
@@ -1087,12 +1101,25 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 	if err != nil {
 		return err
 	}
+	checks := remainingChecks(run)
 	if pr != nil && pr.State == "open" {
-		lead := "Pushed new commits:"
-		if !run.Outcome.Pushed {
-			lead = "The building run made no new commits, so this pull request is unchanged. It said:"
+		// A poll that failed later on repeats this. Changing the description again
+		// would undo what people did to it since.
+		if done, err := e.openedOrTold(ctx, c, pr, run.ID); done || err != nil {
+			return err
 		}
-		err := e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
+		note, err := e.updateChecks(ctx, c, pr, checks)
+		if err != nil {
+			return err
+		}
+		lead := "Pushed new commits:"
+		switch {
+		case !run.Outcome.Pushed && checks == nil:
+			lead = "The building run made no new commits, so this pull request is unchanged. It said:"
+		case !run.Outcome.Pushed:
+			lead = "The building run made no new commits. It said:"
+		}
+		err = e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+prefixed("\n\n", note)+"\n\n"+e.logsLink(run))
 		if !gh.IsRefused(err) {
 			return err
 		}
@@ -1101,15 +1128,25 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		// for the card's total; see laneIn.
 		e.Log.WarnContext(ctx, "GitHub refused the summary on the pull request, so it goes on the issue", "issue", c.Issue.Number, "pr", pr.Number, "err", err)
 		did := fmt.Sprintf("pushed new commits to #%d", pr.Number)
-		if !run.Outcome.Pushed {
+		switch {
+		case !run.Outcome.Pushed && checks == nil:
 			did = fmt.Sprintf("made no new commits, so #%d is unchanged", pr.Number)
+		case !run.Outcome.Pushed:
+			did = "made no new commits"
 		}
 		return e.postOnce(ctx, repo, c.Issue.Number, "run", run.ID, fmt.Sprintf(
-			"The building run %s. GitHub refused a comment there, so this is what it said:\n\n%s\n\n%s", did, escapeMarkers(summary), e.logsLink(run)))
+			"The building run %s. GitHub refused a comment on #%d, so this is what it said:\n\n%s\n\n%s", did, pr.Number, escapeMarkers(summary)+prefixed("\n\n", note), e.logsLink(run)))
 	}
 	if !run.Outcome.Pushed && (pr != nil || !run.Outcome.Ahead) {
 		// It was open when the lane was decided. The next poll decides again.
 		return fmt.Errorf("the pull request for %s is no longer open", branch)
+	}
+	if checks == nil {
+		// The run was given the last pull request's list and said nothing about it.
+		// Only an empty list says that nothing remains.
+		if s, ok := e.listOn(pr); ok {
+			checks = unticked(s.list)
+		}
 	}
 	base, err := e.GitHub.DefaultBranch(ctx, repo)
 	if err != nil {
@@ -1119,7 +1156,7 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		Title: c.Issue.Title,
 		Head:  branch,
 		Base:  base,
-		Body:  fmt.Sprintf("%s\n\nCloses #%d\n\n%s\n\n%s", summary, c.Issue.Number, e.logsLink(run), marker.MustEncode("run", runMarker{ID: run.ID})),
+		Body:  prText{repo, c.Issue.Number}.create(summary, e.logsLink(run)+"\n\n"+marker.MustEncode("run", runMarker{ID: run.ID}), checks),
 	})
 	return err
 }

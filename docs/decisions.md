@@ -29,10 +29,12 @@ these come from is in issue #1.
   lane with its Job, starts no other run, and each poll tries again. This covers a
   plan, a pull request, the comment that announces a retry, and every card move but
   the one to Done. A write that nothing depends on is logged and passed over: a run's
-  start comment, its numbers and the card's total. The summary of a build whose pull
-  request is open goes on the issue instead when the pull request refuses it, on a
-  locked one for example. If the issue refuses it too, the card waits, because the Job
-  then holds the only copy. No other card or retro waits for the refused one.
+  start comment, its numbers and the card's total. A refused change to a pull request's
+  description, for its list of remaining checks, is passed over too, and the comment
+  about the run says so. The summary of a build whose pull request is open goes on the
+  issue instead when the pull request refuses it, on a locked one for example. If the
+  issue refuses it too, the card waits, because the Job then holds the only copy. No
+  other card or retro waits for the refused one.
   `TestACardWithAWriteThatIsAlwaysRefused` has the list for a card's way from Ready to
   merged, and fails when that gains a write that isn't on it.
   - A retro's own writes aren't covered. One whose pull request or comment is refused
@@ -228,8 +230,9 @@ account.
 - The Job reports back with one `ORTHANC-OUTCOME {json}` line in the push
   step's logs: the agent's result, whether it pushed, and any error. A run
   with no such line has failed.
-- Then the controller posts the result, opens or updates the PR
-  (`Closes #N`), and moves the card.
+- Then the controller posts the result, opens or updates the PR, and moves the card.
+  The PR says `Closes #N`, or `Part of #N` when a check remains (see "An issue stays
+  open while a check remains").
 - Claude Code runs with permission prompts off. The pod is the fence.
 - The image carries the tools to run orthanc's own `make check`: gcc and
   libc6-dev for `go test -race`, golangci-lint, helm, and Node for the docs. It
@@ -536,11 +539,17 @@ tier, and a tier for each ticket of a split, for now.
   later commits may have outdated it. Every line is quoted and any `<!--` is
   escaped, so a heading in it can't pass for a person's comment, nor a copied
   marker for orthanc's. A retro's `pr.md` holds it too.
+- `/context/remaining-checks.md` holds the list of checks to do after the merge, as
+  the branch's newest pull request shows it when the run starts, ticks and edits
+  included. That pull request can be open, merged or closed. The file's first line names
+  it and its state. Only Building gets the file, and only if orthanc opened the pull
+  request. If the list's end marker is gone, all that follows the start is given. A
+  build's `pr.md` leaves the list out and points to the file.
 - Apart from that description and the issues orthanc created, only allowlisted
   authors' text goes into the context, and orthanc's own
   comments never do, even if the App is on the allowlist. The plan, the
   last question and, for Refining and Planning only, the last proposal are the exceptions, and
-  each has its own file. All are found by
+  each has its own file. These are found by
   the marker on a comment orthanc wrote; a copy in anyone else's comment is
   ignored.
 - A build of a ticket that orthanc created from a split gets the ticket's
@@ -853,7 +862,8 @@ would make the board untrustworthy.
   would hide the ticket's text.
 - The description of a pull request that orthanc's App opened counts too, by the
   same check on the author. An agent wrote it, so it reaches a later run only as quoted
-  claims to check (see "Every run starts a fresh session").
+  claims to check (see "Every run starts a fresh session"). Its list of remaining checks
+  is the exception: a build gets that in a file of its own, as work to account for.
 - For an issue, that lets the text in. It doesn't make it an approved plan: only a
   split's record does (see "A split is created only once a person approves it").
 - orthanc takes an issue, a comment, a pull request or a card move as its own only
@@ -863,8 +873,8 @@ would make the board untrustworthy.
   allowlist. GitHub gives the account's type on every read, so orthanc stores
   nothing about it.
 - Edits aren't attributed. Someone with write access can edit an allowlisted
-  person's text, a plan, a ticket or a pull request's description, and orthanc
-  doesn't check who did. Each of them can reach a run that way.
+  person's text, a plan, a ticket or a pull request's description, with its list of
+  remaining checks, and orthanc doesn't check who did. Each of them can reach a run that way.
 
 **Why.** Text is the only way to steer an agent, so text from strangers is
 prompt injection. The rule holds even if a repo becomes public.
@@ -1572,6 +1582,44 @@ block work the person wants. Comments on the tickets aren't given to the run.
 
 **Rules out.** Holding back a blocked ticket, an agent that writes to the tracker, tickets created without
 approval, and a record kept in the tickets' own descriptions.
+
+## An issue stays open while a check remains
+
+- A Building run can list `remainingChecks` in its result: what can only be checked
+  after the merge. Its pull request then starts with the list and says `Part of #N`, so
+  merging it leaves the issue open. With none it says `Closes #N`.
+- **The card stays in `PR Review` after the merge, until a person closes the issue.**
+  That moves it to `Done`, as for any card. Not `Blocked`, which says that a run went
+  wrong or asked something, and orthanc would have to look up the pull request of every
+  card in review on each poll. Not `Done`, where the check would drop out of sight, and
+  where a board's "Auto-close issue" workflow closes the issue.
+- **The retro and the cost total wait for `Done`,** so the retro can learn how the check
+  went. Transcripts aren't deleted by age, so waiting loses nothing.
+- The list in the description, between two markers, is the only record. A later build
+  is given it and its own list replaces it. If that run leaves the field out, an open
+  pull request stays as it is, and a new one takes over the checks of the last one that
+  aren't ticked. Only an empty list says that nothing remains.
+- A list that orthanc can't use becomes one fixed check. It must not fail a finished
+  build, and must not close the issue.
+- GitHub acts on "this does not close #N". When checks remain, orthanc puts the word
+  "issue" before the number wherever a closing word comes before this issue, in the
+  summary and in the checks. Commit messages can close an issue too. orthanc doesn't
+  check those: the prompt tells the agent not to write it.
+- The description is changed before the comment about the run is posted, and not again
+  once that comment is there, so that a repeated step can't undo a person's tick. If
+  GitHub refuses the change, or a person opened the pull request, the comment lists the
+  checks and warns that merging may close the issue. If GitHub refuses that comment too,
+  the one on the issue says the same.
+- `remainingChecks` isn't for work that a person must do before the merge.
+  [#53](https://github.com/petebeegle-lab/orthanc/issues/53) plans a field of its own for
+  that, `needsHuman`, which wouldn't change the `Closes` line.
+
+**Why.** Some "Done when" items need a release or a real cluster. When merging closed
+the issue anyway, the person merging had to notice the open check in the summary and
+track it somewhere else.
+
+**Rules out.** A lane for merged cards, and a reminder about them: a merged card can sit
+in `PR Review` unnoticed.
 
 ## Builds report their test evidence in the summary
 

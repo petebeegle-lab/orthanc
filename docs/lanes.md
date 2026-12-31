@@ -16,9 +16,9 @@ order.
 | `Planning` | an agent | An agent reads the issue and posts a plan comment. For an issue too big for one pull request, it may propose [smaller tickets](#splitting-a-big-issue) instead. |
 | `Plan Review` | you | Read the plan. Approve it by moving the card to `Building`, or comment and move it back to `Planning`. You can change its [build tier](#the-build-tier) first. |
 | `Building` | an agent | An agent builds the change, and orthanc opens a pull request. If the plan is a split, orthanc creates its tickets instead. |
-| `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's description, comments, reviews, inline comments and diff. It treats the description as an earlier run's claims to check, not as feedback, so put what you want changed in a comment or review. |
+| `PR Review` | you | Review the pull request. Its description includes the agent's test evidence. Comment, and move the card back to `Building` for another round: the agent gets the pull request's description, comments, reviews, inline comments and diff. It treats the description as an earlier run's claims to check, not as feedback, so put what you want changed in a comment or review. If the pull request lists [checks to do after the merge](#when-a-check-remains-after-the-merge), the card stays here until you have done them and closed the issue. |
 | `Blocked` | you | A run failed twice, timed out, asked a question, or built nothing, or GitHub [refused](#when-github-refuses-a-ticket) part of a split. Read the comment, then move the card on. Also where you park a card to pause it: nothing launches from here. |
-| `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does. |
+| `Done` | nobody | Finished. orthanc moves a card here when its issue closes, which merging the pull request does, unless it lists [checks that remain](#when-a-check-remains-after-the-merge). |
 
 Only `Refining`, `Planning` and `Building` are agent lanes. A run starts when a card
 enters one of them, whoever moved it there, as long as the person who moved it
@@ -195,6 +195,45 @@ starts. The log says why, and orthanc tries again on each poll.
 
 If a workflow on your board gives new cards a lane other than `Backlog`, orthanc
 leaves them there.
+
+## When a check remains after the merge
+
+Some checks can only be done after the merge, such as one that needs a release. A build
+can list them. Its pull request then starts with the list, and says `Part of #7` in
+place of `Closes #7`, so merging it leaves the issue open. The card stays in `PR Review`,
+and orthanc doesn't remind you of it.
+
+- **To finish,** do the checks, tick them if you like, and close the issue. orthanc moves
+  the card to `Done`. The [retro](#the-retro) and the [cost total](#what-a-card-cost)
+  follow then, not at the merge.
+- **If a check fails,** comment on the issue with what happened and drag the card to
+  `Building` or `Planning`. The next build is given the list, with your ticks and edits,
+  and opens a new pull request.
+- **To skip the checks,** change `Part of` to `Closes` in the description just before you
+  merge. A later build that lists checks changes it back.
+
+Read the list before you merge, and object if a check could be done now.
+
+A later build's list replaces the one in the description, so the agent is told to repeat
+what still remains. If it says nothing about checks, an open pull request keeps its list,
+and a new one takes over the checks you haven't ticked. Edits you make to the list while a
+build is running are lost if that build gives a new list. GitHub keeps the
+description's edit history. If you rename the issue, the next build starts a new branch
+and isn't given the list.
+
+orthanc can't always change the description: GitHub may refuse, or a person may have opened
+the pull request. Its comment there, or on the issue if GitHub refuses that one, then
+lists the checks and asks you to edit the description before you merge.
+
+**Three things close the issue early,** with its checks still open:
+
+- A board's "Auto-close issue" workflow closes an issue when its card moves to `Done`. So
+  don't drag the card there while a check is open.
+- Linking the issue to the pull request in GitHub's sidebar makes the merge close it.
+- So does a commit message that says `Closes #7`. Agents are told not to write one, but
+  orthanc doesn't check.
+
+If that happens, reopen the issue and drag the card back to `PR Review`.
 
 ## Waiting for a slot
 

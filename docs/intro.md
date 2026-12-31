@@ -20,9 +20,12 @@ has no database, so a restart loses nothing.
    as a comment, and the card moves to `Plan Review`.
 3. You read the plan. Comment to ask for changes, then drag the card back to
    `Planning`. When you approve it, drag the card to `Building`.
-4. The agent builds the change on a branch, orthanc opens a pull request that
-   closes the issue, and the card moves to `PR Review`.
-5. You review and merge the pull request, and the card ends in `Done`.
+4. The agent builds the change on a branch, orthanc opens a pull request, and the
+   card moves to `PR Review`.
+5. You review and merge the pull request. That closes the issue, and the card ends in
+   `Done`. If the pull request lists [checks to do after the
+   merge](lanes.md#when-a-check-remains-after-the-merge), the issue stays open until you
+   have done them and closed it.
 
 If an issue is too thin to plan from, drag its card to `Refining` first. An agent
 proposes a fuller description in a comment, and the card goes back to `Backlog`.
