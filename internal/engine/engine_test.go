@@ -1397,6 +1397,18 @@ func TestTheBuildingPromptSaysToCommitAsYouGo(t *testing.T) {
 	}
 }
 
+func TestTheBuildingPromptWarnsAgainstCommittingOnAPipedResult(t *testing.T) {
+	w := newWorld(t)
+	w.at(lane.Building, "petebeegle")
+	w.poll()
+	p := w.runs.launched[0].Prompt
+	for _, want := range []string{"own exit code", "unpiped", "`set -o pipefail`"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("prompt lacks %q:\n%s", want, p)
+		}
+	}
+}
+
 func TestATimeoutWithNoLaneSettingSaysTheDefault(t *testing.T) {
 	w := newWorld(t)
 	w.at(lane.Building, "petebeegle")
