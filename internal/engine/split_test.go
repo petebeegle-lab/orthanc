@@ -20,6 +20,7 @@ type fakeTicket struct {
 	Title, Body, Milestone string
 	Item, Lane             string // the card; Item is "" when there is none
 	Detached, Deleted      bool
+	As                     string // the title it was created with
 	Closed                 string // GitHub's reason, such as COMPLETED; "" while it is open
 }
 
@@ -74,7 +75,7 @@ func (f *fakeGitHub) CreateSubIssue(_ context.Context, p gh.Parent, title, body 
 		return "", 0, fmt.Errorf("created under %+v", p)
 	}
 	n := 200 + len(f.tickets)
-	t := &fakeTicket{Title: title, Body: body, Milestone: p.MilestoneID,
+	t := &fakeTicket{Title: title, As: title, Body: body, Milestone: p.MilestoneID,
 		SubIssue: gh.SubIssue{ID: fmt.Sprintf("ISSUE_%d", n), Number: n, Author: "orthanc-petebeegle-labs", ByBot: true, CreatedAt: time.Now()}}
 	if f.autoLane != nil {
 		t.Item, t.Lane = "CARD_"+t.ID, *f.autoLane

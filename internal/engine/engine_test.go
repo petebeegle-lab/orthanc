@@ -58,17 +58,22 @@ type fakeGitHub struct {
 	faults   *faults
 	moves    []string // lane names, in order
 	moveErr  error
-	comments map[int][]gh.Comment // by issue or PR number
-	refuses  map[int]error        // what a new comment fails with, by issue or PR number
-	nextID   int64
-	prs      map[string]*gh.PR // by head branch
-	created  []gh.NewPR
+	comments map[int][]gh.Comment // of repo, by issue or PR number
+	// elsewhere is the comments of other repositories, by lower-case name.
+	elsewhere map[string]map[int][]gh.Comment
+	refuses   map[int]error // what a new comment fails with, by issue or PR number
+	nextID    int64
+	prs       map[string]*gh.PR // by head branch
+	created   []gh.NewPR
 	// lists is every pull request by head branch, newest first, for FindPRs.
 	lists     map[string][]gh.PR
 	listErr   map[string]error // by head branch
 	createdIn []string         // the repository of each created pull request
 	prErr     error            // returned by CreatePR
 	reads     int              // calls to Comments
+	// commentsErr is what reading the comments of an issue or PR fails with.
+	commentsErr map[int]error
+	pulls       fakePulls // of the context repository; see proposals_test.go
 	// refuse, if set, is asked before a comment is written, and can refuse it.
 	refuse func(body string) error
 
@@ -116,9 +121,28 @@ func (f *fakeGitHub) MoveCard(_ context.Context, _, item, _, option string) erro
 	})
 }
 
-func (f *fakeGitHub) Comments(_ context.Context, _ string, n int) ([]gh.Comment, error) {
+// commentsIn is the comments of a repository. A comment sent to the wrong one must
+// not look right.
+func (f *fakeGitHub) commentsIn(in string) map[int][]gh.Comment {
+	in = strings.ToLower(in)
+	if in == repo {
+		return f.comments
+	}
+	if f.elsewhere == nil {
+		f.elsewhere = map[string]map[int][]gh.Comment{}
+	}
+	if f.elsewhere[in] == nil {
+		f.elsewhere[in] = map[int][]gh.Comment{}
+	}
+	return f.elsewhere[in]
+}
+
+func (f *fakeGitHub) Comments(_ context.Context, repo string, n int) ([]gh.Comment, error) {
 	f.reads++
-	return f.comments[n], nil
+	if err := f.commentsErr[n]; err != nil {
+		return nil, err
+	}
+	return slices.Clone(f.commentsIn(repo)[n]), nil
 }
 
 func (f *fakeGitHub) OpenIssues(context.Context, string) ([]gh.Issue, error) {
@@ -129,7 +153,7 @@ func (f *fakeGitHub) OpenMilestones(context.Context, string) ([]gh.Milestone, er
 	return f.milestones, f.milestonesErr
 }
 
-func (f *fakeGitHub) CreateComment(_ context.Context, _ string, n int, body string) (int64, error) {
+func (f *fakeGitHub) CreateComment(_ context.Context, repo string, n int, body string) (int64, error) {
 	if err := f.refused(body); err != nil {
 		return 0, err
 	}
@@ -138,9 +162,14 @@ func (f *fakeGitHub) CreateComment(_ context.Context, _ string, n int, body stri
 	}
 	err := f.faults.do(func() {
 		f.nextID++
-		f.comments[n] = append(f.comments[n], gh.Comment{ID: f.nextID, Author: self, Body: body, CreatedAt: time.Now()})
+		in := f.commentsIn(repo)
+		in[n] = append(in[n], gh.Comment{ID: f.nextID, Author: self, Body: body, CreatedAt: time.Now()})
+		f.touch(repo, n)
 	})
-	return f.nextID, err
+	if err != nil {
+		return 0, err
+	}
+	return f.nextID, nil
 }
 
 func (f *fakeGitHub) FindPRs(_ context.Context, _, head string) ([]gh.PR, error) {
@@ -154,14 +183,14 @@ func (f *fakeGitHub) refused(body string) error {
 	return f.refuse(body)
 }
 
-func (f *fakeGitHub) UpdateComment(_ context.Context, _ string, id int64, body string) error {
+func (f *fakeGitHub) UpdateComment(_ context.Context, repo string, id int64, body string) error {
 	if err := f.refused(body); err != nil {
 		return err
 	}
-	for n, cs := range f.comments {
+	for n, cs := range f.commentsIn(repo) {
 		for i := range cs {
 			if cs[i].ID == id {
-				return f.faults.do(func() { f.comments[n][i].Body = body })
+				return f.faults.do(func() { cs[i].Body = body; f.touch(repo, n) })
 			}
 		}
 	}
@@ -184,6 +213,7 @@ func (f *fakeGitHub) CreatePR(_ context.Context, repo string, p gh.NewPR) (gh.PR
 		f.createdIn = append(f.createdIn, repo)
 		pr = gh.PR{Number: 40 + len(f.created), State: "open", URL: "https://example/pull"}
 		f.prs[p.Head] = &pr
+		f.pulls.opened(repo, pr, p)
 	})
 	return pr, err
 }

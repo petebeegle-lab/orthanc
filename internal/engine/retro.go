@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,7 +23,8 @@ import (
 
 // A retro looks back over a finished card's runs and opens a pull request on
 // the lab's context repository. See docs/decisions.md, "A retro writes to the
-// lab's context repository". Nothing here moves a card. Saved transcripts show
+// lab's context repository". Merging that creates the issues it proposes: see
+// proposals.go. Nothing here moves a card. Saved transcripts show
 // that a retro is owed, its Job that one is under way, and a marker on the issue
 // that it is done.
 
@@ -153,6 +155,13 @@ func (e *Engine) reportRetro(ctx context.Context, run *runner.State) (string, er
 		return failed("the retro timed out", "The retro timed out after "+e.timeLimit(run)+".")
 	case isFailure(run) || run.Outcome.Result.Kind == agentrun.Question:
 		return failed("the retro failed", "The retro failed.")
+	case !run.Outcome.Pushed && len(run.Outcome.Result.Proposals) > 0:
+		// Without a pull request there is nothing for a person to approve.
+		n, them := len(run.Outcome.Result.Proposals), "proposals, which were"
+		if n == 1 {
+			them = "proposal, which was"
+		}
+		return fmt.Sprintf("The retro committed nothing, so there is no pull request. It made %d %s not created: see its logs.", n, them), nil
 	case !run.Outcome.Pushed:
 		return "The retro found nothing to record.", nil
 	}
@@ -178,7 +187,9 @@ func (e *Engine) retroPR(ctx context.Context, run *runner.State) (gh.PR, error) 
 		return gh.PR{}, err
 	}
 	const cutNote = "\n\n(The rest was cut to fit.)"
-	end := fmt.Sprintf("\n\nA retro on the runs of %s#%d.\n\n%s\n\n%s", run.Repo, run.Issue, e.logsLink(run), marker.MustEncode("run", runMarker{ID: run.ID}))
+	end := prefixed("\n\n", proposalSections(run.Repo, run.Outcome.Result.Proposals))
+	end += fmt.Sprintf("\n\nA retro on the runs of %s#%d.\n\n%s\n\n%s", run.Repo, run.Issue, e.logsLink(run), marker.MustEncode("run", runMarker{ID: run.ID}))
+	// Only the findings are ever cut: a proposal is published word for word.
 	findings := escapeMarkers(strings.TrimSpace(run.Outcome.Result.Body))
 	if room := maxPRBody - len(end); len(findings) > room {
 		findings = strings.ToValidUTF8(fit(findings, room-len(cutNote)), "") + cutNote
@@ -412,11 +423,17 @@ func (e *Engine) retroRun(ctx context.Context, c gh.Card, trs []runner.Transcrip
 			lab = append(lab, runner.LabFile{Path: f.Path, Data: f.Data, Exec: f.Exec, Skill: true})
 		}
 	}
+	others, err := e.GitHub.OpenIssues(ctx, repo)
+	if err != nil {
+		return nil, err
+	}
 	// Checked here and not left to Launch, whose failure stops every retro.
 	room := contextRoom(prompt.String(), files, lab)
 	if room < 0 {
 		return nil, fmt.Errorf("its context is %d bytes over the %d-byte limit", -room, runner.MaxContext)
 	}
+	files["issues.md"] = e.issuesContext(others, n, room/2)
+	room -= len(files["issues.md"])
 	if files["pr.diff"], err = e.prDiff(ctx, repo, &pr, "The rest is not available to this run.", room); err != nil {
 		return nil, err
 	}
@@ -424,7 +441,7 @@ func (e *Engine) retroRun(ctx context.Context, c gh.Card, trs []runner.Transcrip
 		Repo: repo, Issue: n, Lane: lane.Retro, Model: DefaultModels[lane.Retro], Effort: DefaultEfforts[lane.Retro],
 		Deadline: e.deadline(lane.Retro), NoExpiry: true,
 		PushRepo: e.RetroRepo, WriteDir: repoName(repo),
-		Base: base, Branch: fmt.Sprintf("orthanc/retro-%s-%d", repoName(repo), n), Push: true,
+		Base: base, Branch: retroBranch(repoName(repo), strconv.Itoa(n)), Push: true,
 		LabSHA: loaded.SHA, Lab: lab,
 		Prompt: prompt.String(), Context: files, Transcripts: trs,
 	}, nil

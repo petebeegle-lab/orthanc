@@ -509,9 +509,9 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 
 // creation is how the issues of one list are created.
 type creation struct {
-	// begin, if set, is called before the record says that an entry's issue is about
-	// to be created, unless the last one was created just now.
-	begin  func() error
+	// begin, if set, is called before the record says that entry n's issue is about
+	// to be created, unless another was created just before it.
+	begin  func(n int) error
 	create func(i int) (created, error) // the issue of the i-th entry given
 	save   func() error                 // writes the record
 	place  func(*created) error
@@ -533,7 +533,7 @@ func (p *progress) createAll(ns []int, c creation) error {
 		}
 		if p.Creating != n {
 			if c.begin != nil {
-				if err := c.begin(); err != nil {
+				if err := c.begin(n); err != nil {
 					return err
 				}
 			}
