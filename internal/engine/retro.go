@@ -296,6 +296,7 @@ func (e *Engine) prepareRetro(ctx context.Context, board string, c gh.Card, trs 
 	if len(merged) == 0 && !open {
 		return nil, e.countUnmerged(ctx, board, c, trs, len(prs))
 	}
+	delete(e.unmerged[board], key(c.Issue.Repo, c.Issue.Number))
 	if len(merged) == 0 {
 		return nil, nil // it can still merge, however long that takes
 	}
@@ -321,6 +322,10 @@ func (e *Engine) countUnmerged(ctx context.Context, board string, c gh.Card, trs
 	}
 	counts, card := e.unmerged[board], key(c.Issue.Repo, c.Issue.Number)
 	counts[card]++
+	if counts[card] == 1 {
+		e.Log.InfoContext(ctx, "a card in Done has no merged or open pull request; its transcripts are deleted if that stays so",
+			"board", board, "issue", c.Issue.Number, "found", found, "lookups", goneAfter)
+	}
 	if counts[card] < goneAfter {
 		return nil
 	}

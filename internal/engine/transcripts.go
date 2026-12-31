@@ -8,6 +8,7 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/config"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
+	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 )
 
@@ -44,7 +45,13 @@ func (e *Engine) newSaver(ctx context.Context, b config.Board, board gh.Board) *
 	name := fmt.Sprintf("%s#%d", b.Owner, b.Project)
 	onBoard := map[string]bool{}
 	for _, c := range board.Cards {
-		onBoard[key(c.Issue.Repo, c.Issue.Number)] = true
+		k := key(c.Issue.Repo, c.Issue.Number)
+		onBoard[k] = true
+		// Here and not in startRetro, which a poll with no free slot skips. A card
+		// that this read lacks keeps its count: the read may be the wrong answer.
+		if c.Lane != string(lane.Done) {
+			delete(e.unmerged[name], k)
+		}
 	}
 	// Before anything can end the cleanup: a card that was seen is there, however
 	// little else the read is good for.

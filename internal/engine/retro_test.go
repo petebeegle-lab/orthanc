@@ -749,3 +749,149 @@ func TestAnUnmergedCardLosesItsTranscriptsAfter80Lookups(t *testing.T) {
 		})
 	}
 }
+
+func TestWhatStartsTheLookupCountAgain(t *testing.T) {
+	elsewhere := func(w *retroWorld) {
+		w.cards[0].Lane, w.cards[0].Issue.State = string(lane.PRReview), "OPEN"
+		w.poll()
+		w.cards[0].Lane, w.cards[0].Issue.State = string(lane.Done), "CLOSED"
+	}
+	for name, between := range map[string]func(w *retroWorld){
+		"a merged answer": func(w *retroWorld) {
+			w.answer(mergedPR)
+			w.gh.human(7, "petebeegle", strings.Repeat("x", runner.MaxContext)) // so no retro starts
+			w.poll()
+			w.gh.comments[7] = nil
+		},
+		"an open answer": func(w *retroWorld) { w.answer(openPR); w.poll() },
+		"another lane while the slots are full": func(w *retroWorld) {
+			w.runs.occupy("a", runner.Running)
+			w.runs.occupy("b", runner.Running)
+			elsewhere(w)
+			delete(w.runs.states, "a")
+			delete(w.runs.states, "b")
+		},
+		"another lane while the transcripts can't be listed": func(w *retroWorld) {
+			w.saved.listErr = errors.New("api down")
+			elsewhere(w)
+			w.saved.listErr = nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := lookupWorld(t)
+			w.polls(79)
+			between(w)
+			w.wantRetros()
+			w.answer(noPR)
+			w.polls(79)
+			w.wantKept(2, "after 79 more lookups")
+			w.poll()
+			w.wantKept(0, "after 80 more lookups")
+		})
+	}
+}
+
+func TestTheStartOfALookupCountIsLoggedOnce(t *testing.T) {
+	w := lookupWorld(t)
+	w.answer(closedPR)
+	w.polls(5)
+	const line = `msg="a card in Done has no merged or open pull request`
+	if n := strings.Count(w.log.String(), line); n != 1 {
+		t.Fatalf("logged %d times in 5 polls, want once:\n%s", n, w.log)
+	}
+	_, rest, _ := strings.Cut(w.log.String(), line)
+	got, _, _ := strings.Cut(rest, "\n")
+	wantAll(t, got, "issue=7", "found=1", "lookups=80")
+}
+
+func TestWhatLeavesTheLookupCountAsItIs(t *testing.T) {
+	for name, between := range map[string]func(w *retroWorld){
+		"failed lookups": func(w *retroWorld) {
+			w.gh.listErr[branchOf(7)] = errors.New("boom")
+			w.polls(3)
+			delete(w.gh.listErr, branchOf(7))
+		},
+		"polls with no free slot": func(w *retroWorld) {
+			w.runs.occupy("a", runner.Running)
+			w.runs.occupy("b", runner.Running)
+			w.polls(3)
+			delete(w.runs.states, "a")
+			delete(w.runs.states, "b")
+		},
+		"a board read that lacks the card": func(w *retroWorld) {
+			cards := w.cards
+			w.cards = nil
+			w.poll()
+			w.cards = cards
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := lookupWorld(t)
+			w.polls(78)
+			between(w)
+			w.poll()
+			w.wantKept(2, "after 79 lookups")
+			w.poll()
+			w.wantKept(0, "after 80 lookups")
+		})
+	}
+}
+
+func TestARestartStartsTheLookupCountAgain(t *testing.T) {
+	w := lookupWorld(t)
+	w.polls(79)
+	w.engine = nil
+	w.polls(79)
+	w.wantKept(2, "after 79 lookups since the restart")
+	w.poll()
+	w.wantKept(0, "after 80 lookups since the restart")
+}
+
+func TestAFailedDeleteOfAnUnmergedCardIsFinishedOnTheNextPoll(t *testing.T) {
+	w := lookupWorld(t)
+	w.polls(79)
+	w.saved.delErr = errors.New("api down")
+	w.poll()
+	w.wantKept(2, "after the delete failed")
+	if w.saved.deletes == 0 {
+		t.Fatal("no delete was tried at 80 lookups")
+	}
+	w.saved.delErr = nil
+	w.poll()
+	w.wantKept(0, "on the next poll")
+}
+
+func TestEachBoardCountsItsOwnLookups(t *testing.T) {
+	w := lookupWorld(t)
+	other := transcript(repo, 7, "other-board")
+	other.Branch = branchOf(7)
+	w.saved.board2 = []runner.Transcript{other}
+	for range 79 {
+		for w.project = 1; w.project <= 2; w.project++ {
+			w.poll()
+		}
+	}
+	w.wantKept(2, "after 79 lookups for each board")
+	if len(w.saved.board2) != 1 {
+		t.Fatal("board 2's transcript went after 79 lookups")
+	}
+	w.project = 1
+	w.poll()
+	w.wantKept(0, "after board 1's 80th lookup")
+	if len(w.saved.board2) != 1 {
+		t.Fatal("board 1's 80th lookup deleted board 2's transcript")
+	}
+	w.project = 2
+	w.poll()
+	if len(w.saved.board2) != 0 {
+		t.Error("board 2's transcript stayed after its 80th lookup")
+	}
+}
+
+func TestACardThatIsCountedDoesNotBlockTheNext(t *testing.T) {
+	w := lookupWorld(t)
+	w.done(8, 60) // behind card 7, whose count has just begun
+	w.poll()
+	w.wantRetros(8)
+	w.wantKept(4, "in the poll that started card 8's retro")
+}
