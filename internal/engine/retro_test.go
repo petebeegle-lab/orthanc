@@ -522,6 +522,7 @@ func TestARetroAtTheUsageLimitRunsAgainBehindWaitingCards(t *testing.T) {
 func TestWhatARetroRunIsGiven(t *testing.T) {
 	w := newRetroWorld(t)
 	w.edit = func(e *engine.Engine) { e.Repos = badConfig{} }
+	w.gh.lists[branchOf(7)][0].Author, w.gh.lists[branchOf(7)][0].Body = app, "Left out the flag."
 	w.gh.lists[branchOf(7)] = append(w.gh.lists[branchOf(7)], gh.PR{Number: 900, State: "closed", Merged: true, URL: "https://example/pull/900"})
 	w.gh.human(7, "petebeegle", "Use the helper.")
 	w.gh.human(7, "stranger", "ISSUE-INJECTION")
@@ -549,13 +550,14 @@ func TestWhatARetroRunIsGiven(t *testing.T) {
 	}
 	wantAll(t, r.Prompt,
 		"/transcripts/old7-1.jsonl.gz", "/transcripts/old7-2.jsonl.gz", "Planning", "Building", "2026-12-20T10:00:00Z",
-		"orthanc/retros/2026-12-21-7.md", "orthanc#7", agentrun.ResultFile, "/context/issue.md", "/context/plan.md", "/context/pr.md", "/context/pr.diff")
+		"orthanc/retros/2026-12-21-7.md", "orthanc#7", agentrun.ResultFile, "/context/issue.md", "/context/plan.md", "/context/pr.md", "/context/pr.diff",
+		"the merged pull request's description, comments and reviews")
 	if strings.Index(r.Prompt, "old7-1") > strings.Index(r.Prompt, "old7-2") {
 		t.Errorf("the transcripts are not oldest first:\n%s", r.Prompt)
 	}
 	wantAll(t, r.Context["issue.md"], "Please add the thing.", "Use the helper.")
 	wantAll(t, r.Context["plan.md"], "Do it.")
-	wantAll(t, r.Context["pr.md"], "#1007", "Rename it.", "https://example/pull/900")
+	wantAll(t, r.Context["pr.md"], "#1007", "\n> Left out the flag.\n", "Rename it.", "https://example/pull/900")
 	first, _, _ := strings.Cut(r.Context["pr.diff"], "\n")
 	if !strings.Contains(first, "cut") || strings.Contains(first, "git diff") {
 		t.Errorf("the cut diff starts %q", first)

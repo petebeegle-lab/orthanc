@@ -28,8 +28,9 @@ Each rule here has an entry in `docs/decisions.md` that explains why.
   result becomes a comment and the card stays where the human put it.
 - **Only allowlisted authors reach an agent.** Text from anyone else never
   enters an agent's context. Issues that orthanc's App created, from an approved
-  split or a merged retro's proposals, count as allowlisted. Only a split's tickets
-  have an approved plan.
+  split or a merged retro's proposals, count as allowlisted, and so do the
+  descriptions of pull requests that it opened. Only a split's tickets have an
+  approved plan.
 - **Config and prompts come from the default branch** of the target repo,
   never from an agent's branch.
 - **No secret values in the repo.** The chart refers to Secrets by name.
