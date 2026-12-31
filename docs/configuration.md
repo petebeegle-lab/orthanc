@@ -81,6 +81,13 @@ on without a dated retro page that another page links to.
 The built-in prompts say when to use three skills by name, `tdd`,
 `codebase-design` and `diagnosing-bugs`, and work without them.
 
+Every run is shown up to 80,000 characters of a command's output. Longer output is
+replaced by a short preview and the path of a file that holds it. This overrides
+`bashOutputMaxChars` in the repository's own `.claude/settings.json`. A failed
+command's output is cut to about 10,000 characters whatever the limit, so the
+built-in prompts tell the agent to read large files in parts, and to send a long
+check's output to a file.
+
 ## `retro`
 
 | Key | Default | Meaning |

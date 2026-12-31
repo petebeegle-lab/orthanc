@@ -398,6 +398,22 @@ timeouts, and a retry counter held in the controller's memory.
   passed as `claude --effort`. One model keeps the lanes
   alike; medium effort bounds the cost of the subscription. orthanc reads no
   labels, so the order is the repo file, then these defaults.
+- Every run, the retro included, is shown up to 80,000 characters of a command's
+  output. orthanc passes `bashOutputMaxChars` with `claude --settings`, which wins
+  over the repo's own `.claude/settings.json`, so runs behave the same everywhere.
+  Longer output becomes a 2 KB preview and a file path. The default is 30,000, and
+  runs lost turns fetching outputs of 32 to 74 KB again. 80,000 characters are
+  roughly 34,000 tokens. The maximum, 128,000, would make output that nobody
+  needed cost far more.
+- `BASH_MAX_OUTPUT_LENGTH` isn't used: in Claude Code 2.1.353, output over 30,000
+  characters stays a preview whatever its value.
+- A failed command's output is cut to that limit first, and then to about 10,000
+  characters by dropping the middle. The higher limit keeps the real last lines,
+  usually the error, but no setting we found shows more. So each built-in prompt
+  says that output is cut, and to send a long check's output to a file.
+- No test runs the real Claude Code, so an update could rename the setting
+  unnoticed. If output under 80,000 characters comes back as a preview, check it
+  again.
 
 **Why.** Claude Code already honours each repo's `AGENTS.md`, skills and MCP
 configuration. A subscription is a flat cost. An interface for other agents
