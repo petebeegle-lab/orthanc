@@ -84,14 +84,31 @@ Build tier: normal. A retry raised a build to hard.
 
 Costs are Claude Code's estimates at API prices, not money spent on a subscription. Tokens include cache reads and writes.`
 
-// live takes the card from Ready to a merge the way people and Kubernetes would:
-// it is planned, built, fails, is retried, reviewed, rebuilt and merged. It
-// reacts to what it finds, so that a failed write only makes it take longer.
-// It returns how many runs it had to cancel because their Job never started.
+// life counts what happened to a card so far.
+type life struct {
+	plans, builds int // that ended
+	stuck         int // cancelled because their Job never started
+}
+
+// live takes the card from Ready to a merge, and returns how many runs it had to
+// cancel because their Job never started.
 func (w *cardWorld) live() (stuck int) {
 	w.t.Helper()
 	w.at(lane.Ready, "petebeegle")
-	plans, builds := 0, 0
+	var l life
+	w.goOn(&l)
+	if w.card.Lane != string(lane.Done) || l.plans != 1 || l.builds != 3 {
+		w.t.Fatalf("the card is in %q after %d plans and %d builds; log:\n%s", w.card.Lane, l.plans, l.builds, w.log)
+	}
+	return l.stuck
+}
+
+// goOn takes the card as far as it gets in 40 polls, the way people and Kubernetes
+// would: it is planned, built, fails, is retried, reviewed, rebuilt and merged. It
+// reacts to what it finds, so that a failed write only makes it take longer. A card
+// that waits can go on later with the same l.
+func (w *cardWorld) goOn(l *life) {
+	w.t.Helper()
 	for range 40 {
 		w.poll()
 		busy := false
@@ -102,19 +119,19 @@ func (w *cardWorld) live() (stuck int) {
 			case st.Phase == runner.Pending:
 				// A person drags a stuck card out of the lane and back.
 				busy = true
-				stuck++
+				l.stuck++
 				back := st.Lane
 				w.at(lane.Backlog, "petebeegle")
 				w.poll()
 				w.at(back, "petebeegle")
 			case st.Lane == lane.Planning:
 				busy = true
-				plans++
+				l.plans++
 				w.ends(id, 4, outcome(agentrun.Plan, "1. Do it.", false), spent(0.21, 400_000))
 			default:
 				busy = true
-				builds++
-				switch builds {
+				l.builds++
+				switch l.builds {
 				case 1:
 					w.ends(id, 3, nil, nil)
 				case 2:
@@ -127,16 +144,12 @@ func (w *cardWorld) live() (stuck int) {
 		}
 		switch {
 		case busy:
-		case w.card.Lane == string(lane.PlanReview), w.card.Lane == string(lane.PRReview) && builds == 2:
+		case w.card.Lane == string(lane.PlanReview), w.card.Lane == string(lane.PRReview) && l.builds == 2:
 			w.at(lane.Building, "petebeegle")
 		case w.card.Lane == string(lane.PRReview) && w.card.Issue.State == "OPEN":
 			w.merges()
 		}
 	}
-	if w.card.Lane != string(lane.Done) || plans != 1 || builds != 3 {
-		w.t.Fatalf("the card is in %q after %d plans and %d builds; log:\n%s", w.card.Lane, plans, builds, w.log)
-	}
-	return stuck
 }
 
 func TestAMergedCardReportsWhatAllItsRunsCost(t *testing.T) {

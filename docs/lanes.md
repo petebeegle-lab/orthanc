@@ -212,6 +212,8 @@ together:
   unknown, because Claude reports it only at the end.
 - If GitHub refuses to save a run's numbers in its start comment, the run's time and
   usage are unknown. Its result is posted all the same.
+- If GitHub refuses the comment itself, orthanc logs that and doesn't try again until
+  you reopen and close the issue, or the controller restarts.
 - The build tier is the one the plan chose, even if a retry ran at a higher one. It is
   mixed if it changed between builds, and unknown if a build started before orthanc
   recorded tiers. A card that was never built has none.
@@ -248,9 +250,10 @@ The dated page, in `<repo>/retros/`, records every finding, its evidence and whe
 it went. The retro also looks for the same finding in the earlier dated pages of
 every repository. It names the pages that match, and says so if a fix that was merged didn't work.
 
-- It starts when no card is waiting for a slot, and one runs at a time. Expect it
-  minutes or hours after the merge, not at once. It takes a slot for up to 45
-  minutes, so a card that arrives meanwhile may wait.
+- It starts when no card is waiting for a slot, and one runs at a time. A card whose
+  run can't start because GitHub refuses a comment or a move doesn't hold it up.
+  Expect it minutes or hours after the merge, not at once. It takes a slot for up to
+  45 minutes, so a card that arrives meanwhile may wait.
 - Nothing is posted when it starts. When it ends, orthanc comments on the issue: a link to the pull request, or that
   it found nothing to record, failed or timed out. It isn't retried. Its findings
   are only in the pull request, because the issue may be public.
@@ -313,6 +316,20 @@ posted as a comment and the card stays where you put it.
 
 You may drag a card straight into an agent lane. A card in `Building` with no
 plan builds from the issue body alone.
+
+## When GitHub refuses a result
+
+If a build adds to an open pull request and GitHub refuses the comment with its
+summary, for example because the pull request is locked, orthanc posts the summary on
+the issue. The card goes to `PR Review` as usual.
+
+If GitHub refuses a plan, a new pull request, the comment that announces a retry, or a
+move to the next lane, the card stays where it is and orthanc tries again on each poll.
+Only the log says why. Fix the cause within a day, and the card goes on by itself.
+After that, Kubernetes has deleted the run and its result, and orthanc starts another.
+Commits that a build pushed stay on its branch.
+
+A [split](#when-github-refuses-a-ticket) is different: its card goes to `Blocked`.
 
 ## Failed runs and `Blocked`
 

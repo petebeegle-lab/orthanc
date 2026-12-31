@@ -276,8 +276,8 @@ func oneOf(earlier, build string) string {
 const maxCardChecks = 5
 
 // reportCards reports what each closed card on the board cost. The marker on the
-// report keeps it to one. What it remembers only saves reads: cards that need
-// nothing more, and those it has looked at.
+// report keeps it to one. What it remembers is the cards that need nothing more,
+// those whose report GitHub refused, and those it has looked at.
 func (e *Engine) reportCards(ctx context.Context, views []controller.View, busy map[string]runner.State) {
 	if e.cardsSeen == nil {
 		e.cardsSeen = map[string]bool{}
@@ -307,7 +307,12 @@ func (e *Engine) reportCards(ctx context.Context, views []controller.View, busy 
 	})
 	for _, c := range cards[:min(len(cards), maxCardChecks)] {
 		settled, err := e.reportCard(ctx, c)
-		if err != nil {
+		switch {
+		case gh.IsRefused(err):
+			// Trying it on every poll could keep other cards from their reports.
+			settled = true
+			e.Log.ErrorContext(ctx, "GitHub refused to let orthanc report what the card cost; it tries again only once the issue is reopened and closed, or after a restart", "issue", c.Issue.Number, "err", err)
+		case err != nil:
 			e.Log.ErrorContext(ctx, "report what the card cost; will retry", "issue", c.Issue.Number, "err", err)
 		}
 		e.cardsSeen[key(c.Issue.Repo, c.Issue.Number)] = settled

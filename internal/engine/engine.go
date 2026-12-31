@@ -266,7 +266,8 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 	}
 	var queue []candidate
 	// cardOwed is set when a card may still need a run that this poll couldn't
-	// start, or a run has just hit the usage limit. No retro goes ahead of it.
+	// start, or a run has just hit the usage limit. No retro goes ahead of it. A
+	// launch that GitHub refused doesn't count: it may never start.
 	cardOwed := false
 	for _, v := range views {
 		c := v.Card
@@ -358,9 +359,11 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 		case active >= limit:
 			e.Log.InfoContext(ctx, "queued", "issue", q.card.Issue.Number, "position", i+1, "reason", "concurrency limit", "active", active, "limit", limit)
 		default:
-			if e.act(ctx, board, saver, q.card, q.run, q.in, q.actions) {
+			err := e.act(ctx, board, saver, q.card, q.run, q.in, q.actions)
+			switch {
+			case err == nil:
 				active++
-			} else {
+			case !gh.IsRefused(err):
 				cardOwed = true
 			}
 		}
@@ -400,14 +403,14 @@ func startOf(run *runner.State) time.Time {
 	return run.Started
 }
 
-// act runs one card's actions and reports whether they all succeeded.
-func (e *Engine) act(ctx context.Context, board gh.Board, saver *saver, c gh.Card, run *runner.State, in Input, actions []Action) bool {
+// act runs one card's actions. It logs the error that stopped them, and returns it.
+func (e *Engine) act(ctx context.Context, board gh.Board, saver *saver, c gh.Card, run *runner.State, in Input, actions []Action) error {
 	e.Log.InfoContext(ctx, "acting", "issue", c.Issue.Number, "lane", c.Lane, "mover", in.Mover.String(), "actions", fmt.Sprint(actions))
 	if err := e.execute(ctx, board, saver, c, run, actions); err != nil {
 		e.Log.ErrorContext(ctx, "action failed; will retry next poll", "issue", c.Issue.Number, "err", err)
-		return false
+		return err
 	}
-	return true
+	return nil
 }
 
 func key(repo string, n int) string { return fmt.Sprintf("%s#%d", strings.ToLower(repo), n) }
@@ -1078,7 +1081,20 @@ func (e *Engine) postPR(ctx context.Context, c gh.Card, run *runner.State, summa
 		if !run.Outcome.Pushed {
 			lead = "The building run made no new commits, so this pull request is unchanged. It said:"
 		}
-		return e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
+		err := e.postOnce(ctx, repo, pr.Number, "run", run.ID, lead+"\n\n"+summary+"\n\n"+e.logsLink(run))
+		if !gh.IsRefused(err) {
+			return err
+		}
+		// A locked pull request, for example. The commits are there, so the card can
+		// go on, but the summary has to be somewhere. Its first words name the lane
+		// for the card's total; see laneIn.
+		e.Log.WarnContext(ctx, "GitHub refused the summary on the pull request, so it goes on the issue", "issue", c.Issue.Number, "pr", pr.Number, "err", err)
+		did := fmt.Sprintf("pushed new commits to #%d", pr.Number)
+		if !run.Outcome.Pushed {
+			did = fmt.Sprintf("made no new commits, so #%d is unchanged", pr.Number)
+		}
+		return e.postOnce(ctx, repo, c.Issue.Number, "run", run.ID, fmt.Sprintf(
+			"The building run %s. GitHub refused a comment there, so this is what it said:\n\n%s\n\n%s", did, escapeMarkers(summary), e.logsLink(run)))
 	}
 	if !run.Outcome.Pushed && (pr != nil || !run.Outcome.Ahead) {
 		// It was open when the lane was decided. The next poll decides again.
