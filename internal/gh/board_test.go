@@ -2,6 +2,7 @@ package gh_test
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -90,13 +91,13 @@ func TestReadBoardPaginatesAndMapsCards(t *testing.T) {
 	if c1.ItemID != "I1" || c1.Lane != "Ready" || c1.Issue.Number != 10 || c1.Issue.Repo != "petebeegle-lab/orthanc" {
 		t.Errorf("card 1 = %+v", c1)
 	}
-	if c1.Issue.Author != "petebeegle" || c1.Issue.State != "OPEN" || c1.Issue.Body != "Body I1" {
+	if c1.Issue.Author.Login != "petebeegle" || c1.Issue.State != "OPEN" || c1.Issue.Body != "Body I1" {
 		t.Errorf("issue 1 = %+v", c1.Issue)
 	}
-	if c1.Issue.CommentCount != 2 || c1.Issue.LastComment == nil || c1.Issue.LastComment.Author != "stranger" || c1.Issue.LastComment.ID != 77 {
+	if c1.Issue.CommentCount != 2 || c1.Issue.LastComment == nil || c1.Issue.LastComment.Author.Login != "stranger" || c1.Issue.LastComment.ID != 77 {
 		t.Errorf("last comment = %+v (count %d)", c1.Issue.LastComment, c1.Issue.CommentCount)
 	}
-	if c1.LastMove == nil || c1.LastMove.Actor != "petebeegle" || c1.LastMove.From != "Backlog" || c1.LastMove.To != "Ready" {
+	if c1.LastMove == nil || c1.LastMove.Actor.Login != "petebeegle" || c1.LastMove.From != "Backlog" || c1.LastMove.To != "Ready" {
 		t.Fatalf("last move = %+v, want petebeegle's move on this board", c1.LastMove)
 	}
 	if want := time.Date(2026, 12, 19, 9, 0, 0, 0, time.UTC); !c1.LastMove.At.Equal(want) {
@@ -105,6 +106,47 @@ func TestReadBoardPaginatesAndMapsCards(t *testing.T) {
 	c2 := b.Cards[1]
 	if c2.Lane != "" || c2.LastMove != nil {
 		t.Errorf("card 2 lane = %q move = %+v, want no lane and no move", c2.Lane, c2.LastMove)
+	}
+}
+
+func TestReadBoardSaysWhichAccountsAreBots(t *testing.T) {
+	item := func(id, typename string) obj {
+		by := obj{"__typename": typename, "login": "orthanc"}
+		it := issueItem(id, "Ready", 10, arr{
+			obj{"actor": by, "createdAt": "2026-12-19T09:00:00Z", "previousStatus": "Backlog", "status": "Ready", "project": obj{"id": "PVT_1"}},
+		})
+		content := it["content"].(obj)
+		content["author"] = by
+		content["comments"] = obj{"totalCount": 1, "nodes": arr{obj{"databaseId": 77, "createdAt": "2026-12-19T10:00:00Z", "author": by}}}
+		return it
+	}
+	f := newFake(t)
+	f.op("ReadBoard", func(map[string]any) any {
+		return boardPage(arr{item("I1", "Bot"), item("I2", "User")}, false, "")
+	})
+
+	b, err := gh.NewClient(f.srv.Client(), f.srv.URL).ReadBoard(context.Background(), "o", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, bot := range []bool{true, false} {
+		want := gh.Account{Login: "orthanc", Bot: bot}
+		c := b.Cards[i]
+		if c.Issue.Author != want || c.Issue.LastComment.Author != want || c.LastMove.Actor != want {
+			t.Errorf("%s: author %+v, last comment's %+v, mover %+v; want %+v", c.ItemID, c.Issue.Author, c.Issue.LastComment.Author, c.LastMove.Actor, want)
+		}
+	}
+
+	// The fake answers with fields nobody asked for, and GitHub doesn't.
+	query := f.callsTo("ReadBoard")[0].Query
+	accounts := regexp.MustCompile(`\b(?:author|actor)\s*\{[^}]*\}`).FindAllString(query, -1)
+	if len(accounts) != 3 {
+		t.Fatalf("the query selects %q, want the issue's author, the comment's and the move's actor", accounts)
+	}
+	for _, a := range accounts {
+		if !strings.Contains(a, "__typename") {
+			t.Errorf("the query doesn't ask for the account's type in %q", a)
+		}
 	}
 }
 

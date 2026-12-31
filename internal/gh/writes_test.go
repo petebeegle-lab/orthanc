@@ -99,7 +99,7 @@ func TestFindPRsReturnsEveryPullRequestOfABranch(t *testing.T) {
 	want := []gh.PR{
 		{Number: 30, State: "closed", URL: "https://github.com/x/pull/30"},
 		{Number: 21, State: "closed", Merged: true, URL: "https://github.com/x/pull/21",
-			Author: "orthanc[bot]", Body: "Closes #7", CreatedAt: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)},
+			Author: gh.Account{Login: "orthanc[bot]"}, Body: "Closes #7", CreatedAt: time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)},
 	}
 	if err != nil || !slices.Equal(prs, want) {
 		t.Errorf("FindPRs = %+v, %v; want %+v", prs, err, want)

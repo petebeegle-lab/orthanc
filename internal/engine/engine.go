@@ -274,15 +274,14 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 			}
 			run = &st
 		}
-		var actor string
 		var since time.Time
 		if c.LastMove != nil {
-			actor, since = c.LastMove.Actor, c.LastMove.At
+			since = c.LastMove.At
 		}
 		in := Input{
 			Lane:   lane.Lane(c.Lane),
 			Closed: c.Issue.State == "CLOSED",
-			Mover:  MoverOf(actor, c.LastMove != nil, e.Self, e.Trust.Allows),
+			Mover:  MoverOf(c.LastMove, e.Self, e.Trust.Allows),
 			Run:    run,
 			Now:    now,
 		}
@@ -609,7 +608,7 @@ func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
 func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (#%d)\n\n", is.Title, is.Number)
-	if e.Trust.Allows(is.Author) || e.wrote(is) {
+	if e.Trust.Allows(is.Author.Login) || e.wrote(is) {
 		b.WriteString(strings.TrimSpace(is.Body) + "\n")
 	} else {
 		b.WriteString("(The issue's description is left out: its author is not on orthanc's allowlist.)\n")
@@ -623,7 +622,7 @@ func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 			b.WriteString("\n## Comments\n")
 		}
 		shown++
-		fmt.Fprintf(&b, "\n### %s, %s\n\n%s\n", cm.Author, cm.CreatedAt.UTC().Format(time.RFC3339), strings.TrimSpace(cm.Body))
+		fmt.Fprintf(&b, "\n### %s, %s\n\n%s\n", cm.Author.Login, cm.CreatedAt.UTC().Format(time.RFC3339), strings.TrimSpace(cm.Body))
 	}
 	return b.String()
 }
@@ -736,9 +735,9 @@ func (e *Engine) question(comments []gh.Comment, l lane.Lane) (string, bool) {
 	return "", false
 }
 
-func (e *Engine) isSelf(login string) bool {
-	return MoverOf(login, true, e.Self, func(string) bool { return false }) == Self
-}
+// isSelf reports whether a is orthanc's own App. A reader of anything orthanc
+// may have written asks this first: anyone can copy a marker.
+func (e *Engine) isSelf(a gh.Account) bool { return isOrthanc(a, e.Self) }
 
 const (
 	// planHeader labels the plan without being a heading, so it never stacks

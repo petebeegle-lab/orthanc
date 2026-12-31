@@ -2,46 +2,11 @@ package gh_test
 
 import (
 	"context"
-	"net/http"
 	"testing"
 	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 )
-
-func TestReadBoardSaysWhichIssuesABotWrote(t *testing.T) {
-	bot, person := issueItem("I1", "Ready", 10, arr{}), issueItem("I2", "Ready", 11, arr{})
-	bot["content"].(obj)["author"] = obj{"__typename": "Bot", "login": "orthanc"}
-	person["content"].(obj)["author"] = obj{"__typename": "User", "login": "orthanc"}
-	f := newFake(t)
-	f.op("ReadBoard", func(map[string]any) any { return boardPage(arr{bot, person}, false, "") })
-
-	b, err := gh.NewClient(f.srv.Client(), f.srv.URL).ReadBoard(context.Background(), "o", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !b.Cards[0].Issue.ByBot || b.Cards[1].Issue.ByBot {
-		t.Errorf("ByBot = %v, %v; want the bot's issue only", b.Cards[0].Issue.ByBot, b.Cards[1].Issue.ByBot)
-	}
-}
-
-func TestOpenIssuesSaysWhichIssuesABotWrote(t *testing.T) {
-	f := newFake(t)
-	f.route("GET /repos/o/r/issues", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, arr{
-			obj{"number": 1, "state": "open", "user": obj{"login": "orthanc[bot]", "type": "Bot"}},
-			obj{"number": 2, "state": "open", "user": obj{"login": "orthanc", "type": "User"}},
-			obj{"number": 3, "state": "open", "user": nil},
-		})
-	})
-	got, err := gh.NewClient(f.srv.Client(), f.srv.URL).OpenIssues(context.Background(), "o/r")
-	if err != nil || len(got) != 3 {
-		t.Fatalf("OpenIssues = %+v, %v", got, err)
-	}
-	if !got[0].ByBot || got[1].ByBot || got[2].ByBot {
-		t.Errorf("issues = %+v, want only #1 by a bot", got)
-	}
-}
 
 func TestParentIssueReadsEverySubIssue(t *testing.T) {
 	sub := func(n int, typename, login string) obj {
@@ -74,11 +39,11 @@ func TestParentIssueReadsEverySubIssue(t *testing.T) {
 	if p.ID != "I_7" || p.RepoID != "R_1" || p.MilestoneID != "MI_1" || len(p.SubIssues) != 2 {
 		t.Fatalf("parent = %+v", p)
 	}
-	want := gh.SubIssue{ID: "I_orthanc", Number: 8, Author: "orthanc", ByBot: true, CreatedAt: time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)}
+	want := gh.SubIssue{ID: "I_orthanc", Number: 8, Author: gh.Account{Login: "orthanc", Bot: true}, CreatedAt: time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)}
 	if p.SubIssues[0] != want {
 		t.Errorf("sub-issue = %+v, want %+v", p.SubIssues[0], want)
 	}
-	if s := p.SubIssues[1]; s.Number != 9 || s.ByBot {
+	if s := p.SubIssues[1]; s.Number != 9 || s.Author.Bot {
 		t.Errorf("second sub-issue = %+v", s)
 	}
 }

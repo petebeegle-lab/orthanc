@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
 )
@@ -126,7 +127,7 @@ func TestARecordThatOrthancDidNotPostAddsNoTickets(t *testing.T) {
 	record := w.lastComment().Body
 	wantAll(t, record, "<!-- orthanc:split ")
 
-	for _, author := range []string{"stranger", "petebeegle"} {
+	for _, author := range []string{"stranger", "petebeegle", namesake} {
 		copied := newWorld(t)
 		copied.gh.tickets = w.gh.tickets
 		copied.gh.human(7, author, record)
@@ -154,7 +155,7 @@ func TestATicketByAnUntrustedAuthorShowsNoText(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := splitWorld(t)
 			tk := w.gh.tickets[1]
-			tk.Author, tk.ByBot, tk.Title, tk.Body = tc.author, tc.bot, "INJECTED title", "INJECTED body"
+			tk.Author, tk.Title, tk.Body = gh.Account{Login: tc.author, Bot: tc.bot}, "INJECTED title", "INJECTED body"
 			got := w.start(lane.Planning).Context["tickets.md"]
 			wantAll(t, got, "- #201, open")
 			if n := strings.Count(got, "INJECTED"); (n > 0) != tc.shown {

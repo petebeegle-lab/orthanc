@@ -19,8 +19,7 @@ type Parent struct {
 type SubIssue struct {
 	ID        string
 	Number    int
-	Author    string
-	ByBot     bool // GitHub says the author is a bot
+	Author    Account
 	CreatedAt time.Time
 }
 
@@ -80,7 +79,7 @@ func (c *Client) ParentIssue(ctx context.Context, repo string, number int) (Pare
 			p.MilestoneID = is.Milestone.ID
 		}
 		for _, n := range is.SubIssues.Nodes {
-			p.SubIssues = append(p.SubIssues, SubIssue{ID: n.ID, Number: n.Number, Author: loginOf(n.Author), ByBot: n.Author.isBot(), CreatedAt: n.CreatedAt})
+			p.SubIssues = append(p.SubIssues, SubIssue{ID: n.ID, Number: n.Number, Author: accountOf(n.Author), CreatedAt: n.CreatedAt})
 		}
 		if !is.SubIssues.PageInfo.HasNextPage {
 			return p, nil

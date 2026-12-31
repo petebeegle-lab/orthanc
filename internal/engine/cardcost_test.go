@@ -237,7 +237,7 @@ func (w *cardWorld) mergesCreated() {
 	if n == 0 {
 		w.t.Fatalf("no pull request; log:\n%s", w.log)
 	}
-	w.closes(cardBranch, gh.PR{Number: 40 + n, State: "closed", Merged: true, Author: self, Body: w.gh.created[n-1].Body, CreatedAt: t0})
+	w.closes(cardBranch, gh.PR{Number: 40 + n, State: "closed", Merged: true, Author: account(self), Body: w.gh.created[n-1].Body, CreatedAt: t0})
 }
 
 func TestARefusedRecordDoesNotHoldUpAFinishedRun(t *testing.T) {

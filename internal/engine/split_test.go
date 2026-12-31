@@ -34,7 +34,7 @@ func (f *fakeGitHub) Issue(_ context.Context, repo string, n int) (gh.Issue, err
 		if t.Number != n || t.Deleted {
 			continue
 		}
-		is := gh.Issue{Repo: repo, Number: n, Title: t.Title, Body: t.Body, Author: t.Author, ByBot: t.ByBot, State: "OPEN"}
+		is := gh.Issue{Repo: repo, Number: n, Title: t.Title, Body: t.Body, Author: t.Author, State: "OPEN"}
 		if t.Closed != "" {
 			is.State, is.CloseReason = "CLOSED", t.Closed
 		}
@@ -76,7 +76,7 @@ func (f *fakeGitHub) CreateSubIssue(_ context.Context, p gh.Parent, title, body 
 	}
 	n := 200 + len(f.tickets)
 	t := &fakeTicket{Title: title, As: title, Body: body, Milestone: p.MilestoneID,
-		SubIssue: gh.SubIssue{ID: fmt.Sprintf("ISSUE_%d", n), Number: n, Author: "orthanc-petebeegle-labs", ByBot: true, CreatedAt: time.Now()}}
+		SubIssue: gh.SubIssue{ID: fmt.Sprintf("ISSUE_%d", n), Number: n, Author: app, CreatedAt: time.Now()}}
 	if f.autoLane != nil {
 		t.Item, t.Lane = "CARD_"+t.ID, *f.autoLane
 	}
@@ -161,7 +161,7 @@ func (w *world) wantCreated(titles ...string) {
 // openTicket makes ticket t the card the next polls see, as GitHub returns it.
 func (w *world) openTicket(t *fakeTicket) {
 	w.card = gh.Card{ItemID: fmt.Sprintf("I%d", t.Number), Issue: gh.Issue{
-		Repo: repo, Number: t.Number, Title: t.Title, Body: t.Body, Author: t.Author, ByBot: t.ByBot, State: "OPEN"}}
+		Repo: repo, Number: t.Number, Title: t.Title, Body: t.Body, Author: t.Author, State: "OPEN"}}
 }
 
 func (w *world) planComment() *gh.Comment {
@@ -275,7 +275,7 @@ func TestAnIssueThatNoSplitListsHasNoPlan(t *testing.T) {
 	for name, change := range map[string]func(w *world, tk *fakeTicket){
 		"detached":            func(_ *world, tk *fakeTicket) { tk.Detached = true },
 		"the record is gone":  func(w *world, _ *fakeTicket) { w.gh.comments[7] = w.gh.comments[7][:len(w.gh.comments[7])-1] },
-		"a stranger's record": func(w *world, _ *fakeTicket) { w.lastComment().Author = "stranger" },
+		"a stranger's record": func(w *world, _ *fakeTicket) { w.lastComment().Author = account("stranger") },
 		"put under the split by hand": func(_ *world, tk *fakeTicket) {
 			tk.Number = 300
 			tk.Body += "\n<!-- orthanc:ticket {\"n\":1} --> <!-- orthanc:split {\"run\":\"run1\",\"created\":[{\"n\":1,\"issue\":300,\"id\":\"x\"}]} -->"
@@ -314,7 +314,7 @@ func TestABuildWaitsUntilItIsKnownWhetherItHasAPlan(t *testing.T) {
 
 func TestATicketWithNoDescriptionHasNoPlan(t *testing.T) {
 	w := newWorld(t)
-	w.openTicket(&fakeTicket{Title: "Empty", SubIssue: gh.SubIssue{Number: 200, Author: self, ByBot: true}})
+	w.openTicket(&fakeTicket{Title: "Empty", SubIssue: gh.SubIssue{Number: 200, Author: account(self)}})
 	if _, ok := w.start(lane.Building).Context["plan.md"]; ok {
 		t.Error("an empty description was given as the plan")
 	}
@@ -428,10 +428,10 @@ func TestATicketDeletedDuringAnInterruptedSplitIsNotCreatedAgain(t *testing.T) {
 // A person's or another bot's sub-issue isn't the ticket a crash left out.
 func TestAnotherSubIssueIsNotTakenForAnUnrecordedTicket(t *testing.T) {
 	for name, is := range map[string]gh.SubIssue{
-		"a person's":                        {Author: "petebeegle", CreatedAt: time.Now().Add(time.Hour)},
-		"a person's with the App's name":    {Author: "orthanc-petebeegle-labs", CreatedAt: time.Now().Add(time.Hour)},
-		"another bot's":                     {Author: "renovate", ByBot: true, CreatedAt: time.Now().Add(time.Hour)},
-		"orthanc's from before this record": {Author: self, ByBot: true, CreatedAt: time.Now().Add(-time.Hour)},
+		"a person's":                        {Author: account("petebeegle"), CreatedAt: time.Now().Add(time.Hour)},
+		"a person's with the App's name":    {Author: account("orthanc-petebeegle-labs"), CreatedAt: time.Now().Add(time.Hour)},
+		"another bot's":                     {Author: gh.Account{Login: "renovate", Bot: true}, CreatedAt: time.Now().Add(time.Hour)},
+		"orthanc's from before this record": {Author: account(self), CreatedAt: time.Now().Add(-time.Hour)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t)
@@ -556,7 +556,7 @@ func TestOnlyOrthancsOwnIssuesAreTickets(t *testing.T) {
 		"a person's with the App's name": {"orthanc-petebeegle-labs", false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			tk := &fakeTicket{Title: "T", Body: copied, SubIssue: gh.SubIssue{Number: 200, Author: tc.author, ByBot: tc.bot}}
+			tk := &fakeTicket{Title: "T", Body: copied, SubIssue: gh.SubIssue{Number: 200, Author: gh.Account{Login: tc.author, Bot: tc.bot}}}
 			w := newWorld(t)
 			w.openTicket(tk)
 			r := w.start(lane.Building)
@@ -567,7 +567,7 @@ func TestOnlyOrthancsOwnIssuesAreTickets(t *testing.T) {
 			}
 
 			w = newWorld(t)
-			w.gh.issues = []gh.Issue{{Number: 200, Title: "T", Body: copied, Author: tc.author, ByBot: tc.bot}}
+			w.gh.issues = []gh.Issue{{Number: 200, Title: "T", Body: copied, Author: gh.Account{Login: tc.author, Bot: tc.bot}}}
 			if text := w.start(lane.Refining).Context["issues.md"]; strings.Contains(text, "INJECTED") != tc.shown {
 				t.Errorf("issues.md =\n%s\nwant the text shown: %v", text, tc.shown)
 			}
@@ -642,7 +642,7 @@ func TestALateSplitIsReportedAndCannotBeApproved(t *testing.T) {
 func TestATicketsRetroGetsItsDescriptionAsThePlan(t *testing.T) {
 	w := newRetroWorld(t)
 	is := &w.cards[0].Issue
-	is.Author, is.ByBot, is.Body, is.Number = "orthanc-petebeegle-labs", true, "Read it.", 200
+	is.Author, is.Body, is.Number = app, "Read it.", 200
 	for i := range w.saved.kept {
 		w.saved.kept[i].Issue = 200
 	}

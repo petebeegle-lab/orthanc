@@ -62,8 +62,8 @@ func newRetroWorld(t *testing.T) *retroWorld {
 func (w *retroWorld) put(n int, l lane.Lane, minutes int) *gh.Card {
 	w.cards = append(w.cards, gh.Card{
 		ItemID: fmt.Sprintf("I%d", n), Lane: string(l),
-		Issue:    gh.Issue{Repo: repo, Number: n, Title: "Add the thing", Body: "Please add the thing.", Author: "petebeegle", State: "OPEN"},
-		LastMove: &gh.Move{Actor: "petebeegle", To: string(l), At: t0.Add(time.Duration(minutes) * time.Minute)},
+		Issue:    gh.Issue{Repo: repo, Number: n, Title: "Add the thing", Body: "Please add the thing.", Author: account("petebeegle"), State: "OPEN"},
+		LastMove: &gh.Move{Actor: account("petebeegle"), To: string(l), At: t0.Add(time.Duration(minutes) * time.Minute)},
 	})
 	return &w.cards[len(w.cards)-1]
 }
@@ -210,6 +210,7 @@ func TestWhenNoRetroStarts(t *testing.T) {
 		"still open":              {func(w *retroWorld) { w.gh.lists[branchOf(7)] = []gh.PR{{Number: 1, State: "open"}} }, false, 2},
 		"already done":            {func(w *retroWorld) { mark(w, self, "Retro.\n\n"+retroMark) }, false, 0},
 		"a stranger's marker":     {func(w *retroWorld) { mark(w, "stranger", retroMark) }, true, 2},
+		"a namesake's marker":     {func(w *retroWorld) { mark(w, namesake, retroMark) }, true, 2},
 		"the person's own marker": {func(w *retroWorld) { mark(w, "petebeegle", retroMark) }, true, 2},
 		"a plan that quotes a marker": {func(w *retroWorld) {
 			mark(w, self, "Plan: "+retroMark+"\n\n"+marker.MustEncode("plan", map[string]string{"run": "p"}))

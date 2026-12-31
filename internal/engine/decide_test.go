@@ -7,8 +7,10 @@ import (
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
 	"github.com/petebeegle-lab/orthanc/internal/engine"
+	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/runner"
+	"github.com/petebeegle-lab/orthanc/internal/trust"
 )
 
 func running(l lane.Lane) *runner.State {
@@ -217,18 +219,30 @@ func TestDecide(t *testing.T) {
 }
 
 func TestMoverOf(t *testing.T) {
-	allow := func(login string) bool { return login == "petebeegle" }
-	cases := map[string]engine.Mover{
-		"":                             engine.Nobody,
-		"petebeegle":                   engine.Human,
-		"stranger":                     engine.Stranger,
-		"orthanc-petebeegle-labs":      engine.Self, // GraphQL gives bot logins without [bot]
-		"orthanc-petebeegle-labs[bot]": engine.Self,
-	}
-	for actor, want := range cases {
-		if got := engine.MoverOf(actor, actor != "", "orthanc-petebeegle-labs[bot]", allow); got != want {
-			t.Errorf("MoverOf(%q) = %v, want %v", actor, got, want)
-		}
+	const name = "orthanc-petebeegle-labs"
+	bot := func(login string) *gh.Move { return &gh.Move{Actor: gh.Account{Login: login, Bot: true}} }
+	person := func(login string) *gh.Move { return &gh.Move{Actor: gh.Account{Login: login}} }
+	for what, tc := range map[string]struct {
+		move  *gh.Move
+		allow []string
+		want  engine.Mover
+	}{
+		"no move":                           {nil, nil, engine.Nobody},
+		"a deleted user":                    {person(""), nil, engine.Nobody},
+		"an allowlisted person":             {person("petebeegle"), []string{"petebeegle"}, engine.Human},
+		"a stranger":                        {person("stranger"), []string{"petebeegle"}, engine.Stranger},
+		"the App, as GraphQL names it":      {bot(name), nil, engine.Self},
+		"the App, as REST names it":         {bot(name + "[bot]"), nil, engine.Self},
+		"the App, on the allowlist":         {bot(name), []string{name}, engine.Self},
+		"another bot":                       {bot("renovate"), nil, engine.Stranger},
+		"a person with the App's name":      {person(name), []string{"petebeegle"}, engine.Stranger},
+		"an allowlisted one with that name": {person(name), []string{name}, engine.Human},
+	} {
+		t.Run(what, func(t *testing.T) {
+			if got := engine.MoverOf(tc.move, name+"[bot]", trust.New(tc.allow).Allows); got != tc.want {
+				t.Errorf("MoverOf = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

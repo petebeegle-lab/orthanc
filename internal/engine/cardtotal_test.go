@@ -421,6 +421,7 @@ func TestRunsKnownOnlyFromAPullRequestAreCountedInOrder(t *testing.T) {
 		"merged":               {self, true, "building 2/1/1, rebuild 2/1/1"},
 		"closed":               {self, false, "building 2/1/1, rebuild 2/1/1"},
 		"a stranger's markers": {"stranger", true, "building 1/0/0, rebuild 1/0/0"},
+		"a namesake's markers": {namesake, true, "building 1/0/0, rebuild 1/0/0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := newCardWorld(t)
@@ -433,7 +434,7 @@ func TestRunsKnownOnlyFromAPullRequestAreCountedInOrder(t *testing.T) {
 			w.gh.commentAt(41, tc.author, ran("b"), at(25))
 			w.gh.commentAt(41, tc.author, ran("c"), at(35))
 			w.at(lane.Done, "petebeegle")
-			w.closes(cardBranch, gh.PR{Number: 41, State: "closed", Merged: tc.merged, Author: tc.author, Body: ran("a"), CreatedAt: at(10)})
+			w.closes(cardBranch, gh.PR{Number: 41, State: "closed", Merged: tc.merged, Author: account(tc.author), Body: ran("a"), CreatedAt: at(10)})
 			w.poll()
 			if len(w.metrics.cards) != 1 {
 				t.Fatalf("metrics counted %d cards, want 1; log:\n%s", len(w.metrics.cards), w.log)
@@ -470,7 +471,7 @@ func TestSettledCardsAreNotReadAgainAndFiveAreReadPerPoll(t *testing.T) {
 	var views []controller.View
 	for n := 1; n <= 7; n++ {
 		w.gh.commentAt(n, self, marker.MustEncode("launch", map[string]any{"id": "a", "lane": lane.Building, "ended": ended("summary", 1, true, 1)}), t0)
-		views = append(views, controller.View{Card: gh.Card{Lane: string(lane.Done), LastMove: &gh.Move{Actor: "petebeegle", At: t0.Add(time.Duration(n) * time.Minute)},
+		views = append(views, controller.View{Card: gh.Card{Lane: string(lane.Done), LastMove: &gh.Move{Actor: account("petebeegle"), At: t0.Add(time.Duration(n) * time.Minute)},
 			Issue: gh.Issue{Repo: repo, Number: n, Title: "Add the thing", State: "CLOSED", CommentCount: 1}}})
 	}
 	// The five that moved last wait for their pull requests. They must not keep the

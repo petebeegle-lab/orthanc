@@ -22,8 +22,9 @@ type fakeGitHub struct {
 }
 
 type gqlCall struct {
-	Op   string
-	Vars map[string]any
+	Op    string
+	Query string
+	Vars  map[string]any
 }
 
 func newFake(t *testing.T) *fakeGitHub {
@@ -57,7 +58,7 @@ func (f *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.mu.Lock()
-		f.calls = append(f.calls, gqlCall{Op: req.OperationName, Vars: req.Variables})
+		f.calls = append(f.calls, gqlCall{Op: req.OperationName, Query: req.Query, Vars: req.Variables})
 		f.mu.Unlock()
 		h, ok := f.ops[req.OperationName]
 		if !ok {

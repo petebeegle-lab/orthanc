@@ -274,7 +274,7 @@ func TestARefiningQuestionReachesTheNextRunUntilAProposalClosesIt(t *testing.T) 
 }
 
 func other(n int, author, title, body string) gh.Issue {
-	return gh.Issue{Repo: repo, Number: n, Title: title, Body: body, Author: author, State: "OPEN"}
+	return gh.Issue{Repo: repo, Number: n, Title: title, Body: body, Author: account(author), State: "OPEN"}
 }
 
 func TestRefiningGetsTheOtherOpenIssuesAndMilestones(t *testing.T) {
@@ -283,13 +283,13 @@ func TestRefiningGetsTheOtherOpenIssuesAndMilestones(t *testing.T) {
 		other(3, "petebeegle", "The oldest", "Old text."),
 		other(7, "petebeegle", "Add the thing", "Please add the thing."),
 		other(9, "stranger", "BAD title", "BAD body"),
-		other(11, self, "BAD bot title", "BAD bot body"),
+		other(11, namesake, "BAD namesake title", "BAD namesake body"),
 		other(12, "petebeegle", "The newest", "New text."),
 		other(13, "petebeegle", "Bare", ""),
 	}
 	w.gh.milestones = []gh.Milestone{
-		{Title: "v1", Description: "The first release.", Author: "petebeegle"},
-		{Title: "BAD milestone", Description: "BAD description", Author: "stranger"},
+		{Title: "v1", Description: "The first release.", Author: account("petebeegle")},
+		{Title: "BAD milestone", Description: "BAD description", Author: account("stranger")},
 	}
 
 	r := w.start(lane.Refining)
@@ -315,7 +315,7 @@ func TestRefiningSaysSoWhenThereAreNoOtherIssuesOrMilestones(t *testing.T) {
 func TestALongIssueBodyIsCutAndSaysSo(t *testing.T) {
 	w := newWorld(t)
 	w.gh.issues = []gh.Issue{other(3, "petebeegle", "Long", strings.Repeat("é", 8<<10)+"END"), other(4, "petebeegle", "Short", "Short text.")}
-	w.gh.milestones = []gh.Milestone{{Title: "v1", Description: strings.Repeat("m", 9<<10), Author: "petebeegle"}}
+	w.gh.milestones = []gh.Milestone{{Title: "v1", Description: strings.Repeat("m", 9<<10), Author: account("petebeegle")}}
 	r := w.start(lane.Refining)
 	got := r.Context["issues.md"]
 	wantAll(t, got, "Short text.", "was cut to fit")
