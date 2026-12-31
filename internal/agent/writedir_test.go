@@ -65,11 +65,13 @@ func wantRefused(t *testing.T, w *world, reason string) {
 }
 
 func TestFinishPushesChangesARunMayMake(t *testing.T) {
+	t.Parallel()
 	for dir, files := range map[string][]string{
 		"notes":       {"notes/a.md", "notes/deep/b.txt", "notes/skills/c.md", "README.md", "new.md"},
 		"notes/retro": {"notes/retro/a.md"},
 	} {
 		t.Run(dir, func(t *testing.T) {
+			t.Parallel()
 			w := writeDirWorld(t, dir)
 			for _, f := range files {
 				agentCommits(t, w, f, "x\n", "docs: "+f)
@@ -80,6 +82,7 @@ func TestFinishPushesChangesARunMayMake(t *testing.T) {
 }
 
 func TestFinishRefusesPathsARunMayNotChange(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct{ dir, path string }{
 		"another directory":                 {"notes", "cmd/main.go"},
 		"a sibling with the same prefix":    {"notes", "notes-evil/a.md"},
@@ -105,6 +108,7 @@ func TestFinishRefusesPathsARunMayNotChange(t *testing.T) {
 		"a directory inside skills":         {"skills/notes", "skills/notes/a.md"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := writeDirWorld(t, tc.dir)
 			agentCommits(t, w, tc.path, "x\n", "docs: harmless")
 			wantRefused(t, w, `"`+tc.path+`"`)
@@ -113,6 +117,7 @@ func TestFinishRefusesPathsARunMayNotChange(t *testing.T) {
 }
 
 func TestFinishRefusesKindsOfChangeARunMayNotMake(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		seeded []string
 		change func(t *testing.T, w *world, repo string)
@@ -160,6 +165,7 @@ func TestFinishRefusesKindsOfChangeARunMayNotMake(t *testing.T) {
 		}, `"skills/x/SKILL.md"`},
 	} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := writeDirWorld(t, "notes", tc.seeded...)
 			tc.change(t, w, w.cfg.RepoDir)
 			wantRefused(t, w, tc.reason)
@@ -170,6 +176,7 @@ func TestFinishRefusesKindsOfChangeARunMayNotMake(t *testing.T) {
 // A symlink that was already there is not a regular file either, so a run may
 // not turn it into one.
 func TestFinishRefusesToReplaceASymlink(t *testing.T) {
+	t.Parallel()
 	w := newWorld(t)
 	w.cfg.WriteDir = "notes"
 	seed := filepath.Join(t.TempDir(), "seed")
@@ -193,13 +200,16 @@ func TestFinishRefusesToReplaceASymlink(t *testing.T) {
 }
 
 func TestFinishChecksOnlyTheRunsOwnCommits(t *testing.T) {
+	t.Parallel()
 	t.Run("the base gained AGENTS.md during the run", func(t *testing.T) {
+		t.Parallel()
 		w := writeDirWorld(t, "notes")
 		agentCommits(t, w, "notes/a.md", "a\n", "docs: a")
 		baseGains(t, w, "AGENTS.md", "skills/x/SKILL.md")
 		wantPushed(t, w)
 	})
 	t.Run("a person had changed AGENTS.md on the branch", func(t *testing.T) {
+		t.Parallel()
 		w := writeDirWorld(t, "notes")
 		agentCommits(t, w, "AGENTS.md", "a person's\n", "docs: a person's change")
 		git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
@@ -207,6 +217,7 @@ func TestFinishChecksOnlyTheRunsOwnCommits(t *testing.T) {
 		wantPushed(t, w)
 	})
 	t.Run("a rebuild that changes AGENTS.md itself", func(t *testing.T) {
+		t.Parallel()
 		w := writeDirWorld(t, "notes")
 		agentCommits(t, w, "notes/a.md", "a\n", "docs: a")
 		git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
@@ -216,6 +227,7 @@ func TestFinishChecksOnlyTheRunsOwnCommits(t *testing.T) {
 }
 
 func TestFinishChecksWhereATimedOutRunWrote(t *testing.T) {
+	t.Parallel()
 	w := timedOutWorld(t, agentrun.ClaudeStatus{})
 	w.cfg.WriteDir = "notes"
 	agentCommits(t, w, "skills/x/SKILL.md", "x\n", "docs: x")
@@ -225,6 +237,7 @@ func TestFinishChecksWhereATimedOutRunWrote(t *testing.T) {
 
 // The path error names a path, so a credential in one must be caught first.
 func TestFinishDoesNotNameAPathThatHoldsACredential(t *testing.T) {
+	t.Parallel()
 	w := writeDirWorld(t, "notes")
 	w.cfg.Secrets = []string{"sk-ant-oat01-SECRETVALUE"}
 	agentCommits(t, w, "cmd/sk-ant-oat01-SECRETVALUE", "x\n", "docs: harmless")
@@ -238,6 +251,7 @@ func TestFinishDoesNotNameAPathThatHoldsACredential(t *testing.T) {
 }
 
 func TestFinishWithNoWriteDirChecksNoPaths(t *testing.T) {
+	t.Parallel()
 	w := writeDirWorld(t, "")
 	agentCommits(t, w, "AGENTS.md", "x\n", "docs: a")
 	git(t, w.cfg.RepoDir, "checkout", "-q", "-b", "side", "HEAD~1")
@@ -249,6 +263,7 @@ func TestFinishWithNoWriteDirChecksNoPaths(t *testing.T) {
 }
 
 func TestConfigReadsTheWriteDir(t *testing.T) {
+	t.Parallel()
 	config := func(dir string) (agent.Config, error) {
 		env := map[string]string{
 			"ORTHANC_REMOTE": "https://example.com/r.git", "ORTHANC_BASE": "main", "ORTHANC_BRANCH": "orthanc/7",

@@ -31,6 +31,7 @@ func timedOutWorld(t *testing.T, st agentrun.ClaudeStatus) *world {
 }
 
 func TestFinishPushesATimedOutRunsCommitsWithoutAResult(t *testing.T) {
+	t.Parallel()
 	w := timedOutWorld(t, agentrun.ClaudeStatus{Uncommitted: true})
 	agentCommits(t, w, "a.txt", "partial\n", "feat: partial")
 	head := git(t, w.cfg.RepoDir, "rev-parse", "HEAD")
@@ -46,6 +47,7 @@ func TestFinishPushesATimedOutRunsCommitsWithoutAResult(t *testing.T) {
 }
 
 func TestFinishPushesATimedOutRebuildToTheExistingBranch(t *testing.T) {
+	t.Parallel()
 	w := timedOutWorld(t, agentrun.ClaudeStatus{})
 	agentCommits(t, w, "a.txt", "first\n", "feat: first")
 	git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
@@ -61,6 +63,7 @@ func TestFinishPushesATimedOutRebuildToTheExistingBranch(t *testing.T) {
 }
 
 func TestFinishPushesNothingForATimedOutRunWithoutCommits(t *testing.T) {
+	t.Parallel()
 	w := timedOutWorld(t, agentrun.ClaudeStatus{Uncommitted: true})
 
 	out := finishOutcome(t, w, false)
@@ -74,7 +77,9 @@ func TestFinishPushesNothingForATimedOutRunWithoutCommits(t *testing.T) {
 }
 
 func TestFinishStillChecksATimedOutRunsCommits(t *testing.T) {
+	t.Parallel()
 	t.Run("a secret", func(t *testing.T) {
+		t.Parallel()
 		w := timedOutWorld(t, agentrun.ClaudeStatus{Uncommitted: true})
 		w.cfg.Secrets = []string{"sk-ant-oat01-verysecret"}
 		agentCommits(t, w, "a.txt", "sk-ant-oat01-verysecret\n", "feat: oops")
@@ -89,6 +94,7 @@ func TestFinishStillChecksATimedOutRunsCommits(t *testing.T) {
 		}
 	})
 	t.Run("rewritten history", func(t *testing.T) {
+		t.Parallel()
 		w := timedOutWorld(t, agentrun.ClaudeStatus{})
 		agentCommits(t, w, "a.txt", "first\n", "feat: first")
 		git(t, w.cfg.RepoDir, "push", "origin", "HEAD:refs/heads/"+w.cfg.Branch)
@@ -107,6 +113,7 @@ func TestFinishStillChecksATimedOutRunsCommits(t *testing.T) {
 }
 
 func TestFinishIgnoresATimedOutRunsResult(t *testing.T) {
+	t.Parallel()
 	w := timedOutWorld(t, agentrun.ClaudeStatus{})
 	agentCommits(t, w, "a.txt", "partial\n", "feat: partial")
 	writeResult(t, w, agentrun.Summary, "all done")
@@ -117,6 +124,7 @@ func TestFinishIgnoresATimedOutRunsResult(t *testing.T) {
 }
 
 func TestFinishPushesNothingForATimedOutPlanningRun(t *testing.T) {
+	t.Parallel()
 	w := timedOutWorld(t, agentrun.ClaudeStatus{})
 	w.cfg.Push = false
 	agentCommits(t, w, "a.txt", "partial\n", "feat: partial")
@@ -130,6 +138,7 @@ func TestFinishPushesNothingForATimedOutPlanningRun(t *testing.T) {
 }
 
 func TestFinishHoldsARunThatHitBothLimits(t *testing.T) {
+	t.Parallel()
 	for _, save := range []bool{false, true} {
 		w := timedOutWorld(t, agentrun.ClaudeStatus{UsageLimit: true, Uncommitted: true})
 		w.cfg.SaveUnfinished = save
@@ -141,15 +150,10 @@ func TestFinishHoldsARunThatHitBothLimits(t *testing.T) {
 	}
 }
 
-// claudeScript puts a `claude` on PATH that runs body in sh.
-func claudeScript(t *testing.T, body string) {
+// claudeScript makes w's `claude` run body in sh. See shareClaude.
+func claudeScript(t *testing.T, w *world, body string) {
 	t.Helper()
-	dir := t.TempDir()
-	writeFile(t, filepath.Join(dir, "claude"), "#!/bin/sh\n"+body+"\n")
-	if err := os.Chmod(filepath.Join(dir, "claude"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writeFile(t, filepath.Join(w.workspace, "claude.sh"), body+"\n")
 }
 
 // claudeWorld is a prepared workspace whose Claude is stopped after limit.
@@ -176,6 +180,7 @@ func returnsWithin(t *testing.T, limit time.Duration, f func()) {
 }
 
 func TestRunClaudeStopsAtTheTimeLimit(t *testing.T) {
+	t.Parallel()
 	scripts := map[string]string{
 		"exits when asked":                 "exec sleep 30",
 		"ignores being asked":              "trap '' TERM; while :; do sleep 0.1; done",
@@ -184,8 +189,9 @@ func TestRunClaudeStopsAtTheTimeLimit(t *testing.T) {
 	}
 	for name, body := range scripts {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			w := claudeWorld(t, 500*time.Millisecond)
-			claudeScript(t, body)
+			claudeScript(t, w, body)
 			returnsWithin(t, 10*time.Second, func() {
 				if _, err := runClaude(t, w); err != nil {
 					t.Errorf("RunClaude = %v, want nil so that finish runs", err)
@@ -199,9 +205,10 @@ func TestRunClaudeStopsAtTheTimeLimit(t *testing.T) {
 }
 
 func TestRunClaudeDoesNotStartOnceTheTimeHasPassed(t *testing.T) {
+	t.Parallel()
 	w := claudeWorld(t, -time.Minute)
 	started := filepath.Join(t.TempDir(), "started")
-	claudeScript(t, "touch "+started)
+	claudeScript(t, w, "touch "+started)
 
 	if _, err := runClaude(t, w); err != nil {
 		t.Errorf("RunClaude = %v, want nil so that finish runs", err)
@@ -216,13 +223,16 @@ func TestRunClaudeDoesNotStartOnceTheTimeHasPassed(t *testing.T) {
 }
 
 func TestRunClaudeReportsWhatATimeoutLeftUncommitted(t *testing.T) {
+	t.Parallel()
 	for name, body := range map[string]string{
 		"an edited file": "echo more >> README.md; exec sleep 30",
 		"a new file":     "echo new > new.txt; exec sleep 30",
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := claudeWorld(t, time.Second)
-			claudeScript(t, body)
+			t.Parallel()
+			// Claude has to start and change the file in this time.
+			w := claudeWorld(t, 2*time.Second)
+			claudeScript(t, w, body)
 			if _, err := runClaude(t, w); err != nil {
 				t.Fatal(err)
 			}
@@ -234,9 +244,11 @@ func TestRunClaudeReportsWhatATimeoutLeftUncommitted(t *testing.T) {
 }
 
 func TestRunClaudeThatEndsInTimeIsNotATimeout(t *testing.T) {
+	t.Parallel()
 	t.Run("a crash", func(t *testing.T) {
+		t.Parallel()
 		w := claudeWorld(t, time.Hour)
-		claudeScript(t, "echo dirty > new.txt; exit 3")
+		claudeScript(t, w, "echo dirty > new.txt; exit 3")
 		if _, err := runClaude(t, w); err == nil {
 			t.Error("RunClaude = nil for a crash")
 		}
@@ -245,8 +257,9 @@ func TestRunClaudeThatEndsInTimeIsNotATimeout(t *testing.T) {
 		}
 	})
 	t.Run("a success that left a child running", func(t *testing.T) {
+		t.Parallel()
 		w := claudeWorld(t, time.Hour)
-		claudeScript(t, "sleep 30 &\nexit 0")
+		claudeScript(t, w, "sleep 30 &\nexit 0")
 		returnsWithin(t, 10*time.Second, func() {
 			if _, err := runClaude(t, w); err != nil {
 				t.Errorf("RunClaude = %v, want nil: Claude itself succeeded", err)
@@ -259,8 +272,9 @@ func TestRunClaudeThatEndsInTimeIsNotATimeout(t *testing.T) {
 }
 
 func TestRunClaudeStoppedFromOutsideIsNotATimeout(t *testing.T) {
+	t.Parallel()
 	w := claudeWorld(t, time.Hour)
-	claudeScript(t, "exec sleep 30")
+	claudeScript(t, w, "exec sleep 30")
 	w.cfg.StatusFile = filepath.Join(w.workspace, "claude-status.json")
 	prompt := filepath.Join(w.workspace, "prompt.md")
 	writeFile(t, prompt, "do it")
@@ -279,6 +293,7 @@ func TestRunClaudeStoppedFromOutsideIsNotATimeout(t *testing.T) {
 }
 
 func TestConfigReadsTheStopTime(t *testing.T) {
+	t.Parallel()
 	env := map[string]string{
 		"ORTHANC_REMOTE": "https://example.com/r.git", "ORTHANC_BASE": "main", "ORTHANC_BRANCH": "orthanc/7",
 	}

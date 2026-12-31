@@ -11,6 +11,7 @@ import (
 )
 
 func TestRunSetupSkipsAMissingScript(t *testing.T) {
+	t.Parallel()
 	var out, errOut bytes.Buffer
 	if err := agent.RunSetup(t.Context(), filepath.Join(t.TempDir(), "nope.sh"), t.TempDir(), &out, &errOut); err != nil {
 		t.Fatal(err)
@@ -21,6 +22,7 @@ func TestRunSetupSkipsAMissingScript(t *testing.T) {
 }
 
 func TestRunSetupRunsTheScriptInTheRepo(t *testing.T) {
+	t.Parallel()
 	dir, repo := t.TempDir(), t.TempDir()
 	script := filepath.Join(dir, "setup.sh")
 	if err := os.WriteFile(script, []byte("pwd > ran\n"), 0o644); err != nil {
@@ -40,6 +42,7 @@ func TestRunSetupRunsTheScriptInTheRepo(t *testing.T) {
 }
 
 func TestRunSetupReportsAFailureWithItsStderr(t *testing.T) {
+	t.Parallel()
 	script := filepath.Join(t.TempDir(), "setup.sh")
 	if err := os.WriteFile(script, []byte("echo boom >&2\nexit 1\n"), 0o644); err != nil {
 		t.Fatal(err)
