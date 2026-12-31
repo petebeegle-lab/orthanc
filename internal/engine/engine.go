@@ -169,6 +169,9 @@ type Engine struct {
 
 	cardsSeen map[string]bool        // see reportCards
 	retros    map[string]*retroWatch // by board; see createProposed
+	// missing is the transcripts whose card is missing, by board and transcript
+	// name. It only delays a delete; see cleanTranscripts.
+	missing map[string]map[string]absence
 }
 
 // DefaultLimit is how many runs may be active at once when Limit is not set.
@@ -222,9 +225,11 @@ type candidate struct {
 // Observe handles every card on a freshly polled board. Everything but a
 // Launch happens at once. Launches are queued: they start in the order the
 // cards entered their lanes, while fewer than the limit of runs are active.
-// The count comes from the Jobs and the queue from the board, so nothing is
-// kept between polls. A retro starts last, if a slot is left. The issues that
-// merged retros proposed are created after that, and need no slot.
+// The count comes from the Jobs and the queue from the board, so neither is
+// kept between polls. What an Engine does keep only saves work or delays the
+// delete of a transcript, and a restart can lose it. A retro starts last, if a
+// slot is left. The issues that merged retros proposed are created after that,
+// and need no slot.
 func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, views []controller.View) {
 	runs, err := e.Runs.All(ctx)
 	if err != nil {

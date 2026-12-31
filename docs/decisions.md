@@ -573,14 +573,21 @@ steps. A few fixed sentences tell it that without bringing the old session back.
   of at most 8 MiB: a ConfigMap holds 1 MiB, and the controller has 256 MiB of
   memory. A longer log keeps its start, ends at a whole line, and says so in
   `orthanc.dev/transcript-cut`.
-- Each poll lists the board's transcripts and deletes those whose issue has no
-  card on it. Age is never used, because a pull request can stay open for weeks.
+- Each poll lists the board's transcripts. One is deleted once 80 usable reads of
+  the board in a row have had no card for its issue, about an hour at the default
+  `pollInterval`. One read isn't enough: GitHub once returned an empty board, with
+  no error, between two full ones, and every saved transcript was deleted. The
+  controller counts in memory, for each board by itself. A read that shows the card
+  ends its count. The count only delays a delete, so a restart, which starts it
+  again, does no harm. The number is a constant, because nobody needs to tune it.
+- A transcript's age is never used, because a pull request can stay open for weeks.
   GitHub leaves archived cards out of a board's items, so archiving a card
-  deletes its transcripts too. Nothing is deleted while GitHub hides the content
-  of any item, since lost access would look like removed cards. Nor is anything
-  deleted when the items read don't match the board's item count: a card dragged
-  between pages while the board is read can be on neither. The list asks for
-  metadata only, so the logs aren't downloaded.
+  deletes its transcripts too. A read isn't usable, so it deletes nothing and
+  counts for no missing card, while GitHub hides the content of any item, since
+  lost access would look like removed cards. Nor is it when the items read don't
+  match the board's item count: a card dragged between pages while the board is
+  read can be on neither. The list asks for metadata only, so the logs aren't
+  downloaded.
 - A card's transcripts are also deleted once its retro has ended, or when it is in
   Done and none of its pull requests is merged or open.
 - **What is lost.** A run that hits its time limit usually leaves only a record
@@ -604,7 +611,14 @@ would need its address, credentials and a new egress rule, and would tie the
 retro to one logging setup. A finalizer on the Job would close the 24-hour gap,
 but it changes every Job and could leave one stuck.
 
-**Rules out.** Reading transcripts from Loki, and deleting them by age.
+Skipping the cleanup only when a read is empty would miss a read that is just
+short, and would never clean up a board that was really emptied. Asking GitHub
+about each missing card would ask the service that had just answered wrongly.
+Waiting an hour by the clock could delete after two wrong reads with failed ones
+between them.
+
+**Rules out.** Reading transcripts from Loki, deleting them by age, and deleting
+one because a single read lacked its card.
 
 ## A retro writes to the lab's context repository
 
