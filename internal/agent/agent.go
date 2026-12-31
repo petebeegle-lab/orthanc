@@ -554,7 +554,7 @@ func readResult(path string, secrets []string) (agentrun.Result, error) {
 	}
 	decoded := []string{string(r.Kind), r.Body, r.Tier, r.TierReason}
 	for _, t := range r.Tickets {
-		decoded = append(decoded, t.Title, t.Body)
+		decoded = append(decoded, t.Title, t.Body, t.Tier, t.TierReason)
 	}
 	for _, p := range r.Proposals {
 		decoded = append(decoded, p.Repo, p.Title, p.Body)

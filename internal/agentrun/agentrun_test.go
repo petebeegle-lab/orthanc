@@ -211,3 +211,31 @@ func TestAPlansTierIsReadAndABadOneNeverFailsTheResult(t *testing.T) {
 		}
 	}
 }
+
+func TestATicketsTierIsReadAndABadOneNeverFailsTheSplit(t *testing.T) {
+	for in, want := range map[string][2]string{
+		`"tier":"small","tierReason":"The plan names every file."`: {"small", "The plan names every file."},
+		`"tier":"tiny"`:                 {"tiny", ""},
+		`"tier":3,"tierReason":["x"]`:   {"(not text)", ""},
+		`"tier":["x"],"tierReason":3`:   {"(not text)", ""},
+		`"tier":null,"tierReason":null`: {"", ""},
+		`"note":"x"`:                    {"", ""},
+	} {
+		var r agentrun.Result
+		text := `{"kind":"tickets","body":"why","tickets":[{"title":"One","body":"1"},{"title":"Two","body":"2","blockedBy":[1],` + in + `}]}`
+		if err := json.Unmarshal([]byte(text), &r); err != nil {
+			t.Errorf("%s: %v", in, err)
+			continue
+		}
+		// The outcome line carries it from the Job to the controller.
+		out, err := agentrun.ParseOutcome(strings.NewReader(agentrun.Outcome{Result: &r}.Line() + "\n"))
+		if err != nil || r.Validate() != nil || len(out.Result.Tickets) != 2 {
+			t.Errorf("%s: outcome = %+v, %v", in, out, err)
+			continue
+		}
+		one, two := out.Result.Tickets[0], out.Result.Tickets[1]
+		if one.Tier != "" || one.TierReason != "" || two.Tier != want[0] || two.TierReason != want[1] || two.Body != "2" || len(two.BlockedBy) != 1 {
+			t.Errorf("%s: tickets = %+v and %+v, want the second with %q", in, one, two, want)
+		}
+	}
+}
