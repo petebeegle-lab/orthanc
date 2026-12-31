@@ -92,8 +92,11 @@ controller first copies the transcript into a ConfigMap named
   ConfigMap in the namespace, because RBAC can't filter by label.
 - **Size.** Each is at most 900 KiB, and there is no limit on the total. A longer
   transcript keeps its start.
-- **How long they stay.** Until the card's retro has ended, or the card is removed
-  from the board or archived. They also go when a card in Done has no merged pull
+- **How long they stay.** Until the card's retro has ended, or the card has been
+  removed from the board or archived for 80 usable reads in a row, about an hour at
+  the default `pollInterval`. A read isn't usable if it fails, the board changes
+  while it is read, or it holds items the App can't see. The count starts again when
+  the controller restarts. Transcripts also go when a card in Done has no merged pull
   request and none open.
 
 A run that times out usually leaves only a record that its log is missing. The

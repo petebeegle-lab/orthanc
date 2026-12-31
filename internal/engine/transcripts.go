@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"maps"
 
 	"github.com/petebeegle-lab/orthanc/internal/config"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
@@ -32,12 +34,20 @@ type saver struct {
 	saved   []runner.Transcript // what the board had when the poll began
 }
 
-// newSaver starts a poll's saving, and deletes the transcripts whose card has
-// left the board. It returns nil when transcripts are off.
+// newSaver starts a poll's saving, and deletes the transcripts whose card left
+// the board long enough ago. It returns nil when transcripts are off.
 func (e *Engine) newSaver(ctx context.Context, b config.Board, board gh.Board) *saver {
 	if e.Transcripts == nil {
 		return nil
 	}
+	name := fmt.Sprintf("%s#%d", b.Owner, b.Project)
+	onBoard := map[string]bool{}
+	for _, c := range board.Cards {
+		onBoard[key(c.Issue.Repo, c.Issue.Number)] = true
+	}
+	// Before anything can end the cleanup: a card that was seen is there, however
+	// little else the read is good for.
+	maps.DeleteFunc(e.missing[name], func(_ string, a absence) bool { return onBoard[a.card] })
 	s := &saver{store: e.Transcripts, log: e.Log, project: b.Project, done: map[string]bool{}}
 	saved, err := e.Transcripts.List(ctx, b.Owner, b.Project)
 	if err != nil {
@@ -48,12 +58,25 @@ func (e *Engine) newSaver(ctx context.Context, b config.Board, board gh.Board) *
 	for _, t := range saved {
 		s.done[t.Run] = true
 	}
-	e.cleanTranscripts(ctx, board, saved)
+	e.cleanTranscripts(ctx, name, board, saved, onBoard)
 	return s
 }
 
-// cleanTranscripts deletes the transcripts of cards that are not on the board.
-func (e *Engine) cleanTranscripts(ctx context.Context, board gh.Board, saved []runner.Transcript) {
+// goneAfter is how many usable reads of a board in a row must lack a card before
+// its transcripts are deleted: about an hour at the default poll interval. GitHub
+// has returned an empty board between two full ones.
+const goneAfter = 80
+
+// absence is a saved transcript whose card is missing from its board.
+type absence struct {
+	card  string // its key
+	reads int    // usable reads in a row that lacked it
+}
+
+// cleanTranscripts deletes the transcripts of cards that goneAfter usable reads
+// in a row have lacked. The
+// caller has already dropped the counts of the cards onBoard.
+func (e *Engine) cleanTranscripts(ctx context.Context, name string, board gh.Board, saved []runner.Transcript, onBoard map[string]bool) {
 	if board.Unreadable > 0 {
 		e.Log.DebugContext(ctx, "transcripts are not cleaned up: some cards can't be read", "cards", board.Unreadable)
 		return // lost access would look like removed cards
@@ -62,12 +85,31 @@ func (e *Engine) cleanTranscripts(ctx context.Context, board gh.Board, saved []r
 		e.Log.InfoContext(ctx, "transcripts are not cleaned up this poll: the board changed while it was read")
 		return // a card that was missed would look like a removed one
 	}
-	onBoard := map[string]bool{}
-	for _, c := range board.Cards {
-		onBoard[key(c.Issue.Repo, c.Issue.Number)] = true
+	// Counted in full before any delete, because a failed one ends the poll's
+	// deletes. Building the map anew drops the transcripts that are gone.
+	missing := map[string]absence{}
+	first := 0
+	for _, t := range saved {
+		card := key(t.Repo, t.Issue)
+		if onBoard[card] {
+			continue
+		}
+		reads := e.missing[name][t.Name].reads + 1
+		if reads == 1 {
+			first++
+		}
+		missing[t.Name] = absence{card: card, reads: reads}
+	}
+	if e.missing == nil {
+		e.missing = map[string]map[string]absence{}
+	}
+	e.missing[name] = missing
+	if first > 0 {
+		e.Log.InfoContext(ctx, "transcripts' cards are missing from the board; they are deleted if the cards stay away",
+			"board", name, "transcripts", first, "cards", len(board.Cards), "reads", goneAfter)
 	}
 	for _, t := range saved {
-		if onBoard[key(t.Repo, t.Issue)] {
+		if missing[t.Name].reads < goneAfter {
 			continue
 		}
 		if err := e.Transcripts.Delete(ctx, t); err != nil {
