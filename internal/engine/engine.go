@@ -84,7 +84,11 @@ type GitHub interface {
 type Runs interface {
 	Launch(ctx context.Context, r runner.Run) (runner.Run, error)
 	Get(ctx context.Context, id string) (runner.State, error)
+	// Cancel deletes the Job of a run that is still going, or never started.
 	Cancel(ctx context.Context, id string) error
+	// Retire ends a finished run whose result is handled. Its Job stays a while
+	// for its logs, but no other call returns the run again.
+	Retire(ctx context.Context, id string) error
 	All(ctx context.Context) ([]runner.State, error)
 	Hold(ctx context.Context, id string, until time.Time) error
 }
@@ -92,7 +96,7 @@ type Runs interface {
 // Metrics is where the engine reports runs. See docs/decisions.md, "Metrics
 // are in-memory counters".
 type Metrics interface {
-	// RunFinished reports a run that has ended and whose Job was deleted. The
+	// RunFinished reports a run that was retired or cancelled, once. The
 	// outcome is plan, tickets, refinement, summary, question, no_changes, failed,
 	// timed_out, usage_limit or cancelled. The tier is empty if it wasn't a build.
 	// usage is nil when Claude reported none.
@@ -279,7 +283,7 @@ func (e *Engine) Observe(ctx context.Context, b config.Board, board gh.Board, vi
 					cardOwed = true
 					continue
 				}
-				// Not left until the delete: a run can wait to be relaunched for
+				// Not left until the run is retired: it can wait to be relaunched for
 				// longer than Kubernetes keeps its Job.
 				saver.save(ctx, &st)
 			}
@@ -444,12 +448,16 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh
 			}
 		case Hold:
 			err = e.Runs.Hold(ctx, run.ID, e.retryAt(run.Outcome))
-		case CancelRun, DeleteRun:
+		case CancelRun, RetireRun:
 			saver.save(ctx, run) // the log goes with the Job
-			err = e.Runs.Cancel(ctx, run.ID)
+			if a.Kind == CancelRun {
+				err = e.Runs.Cancel(ctx, run.ID)
+			} else {
+				err = e.Runs.Retire(ctx, run.ID)
+			}
 			switch {
 			case errors.Is(err, runner.ErrNoRun):
-				err = nil // already gone, and counted when it went
+				err = nil // already handled or gone, and counted then
 			case err == nil:
 				e.recordFinished(run, a.Kind == CancelRun)
 			}
@@ -1180,7 +1188,7 @@ func formatDuration(d time.Duration) string {
 // template's {job}, {from} and {to} tokens and nothing else: the template is
 // stored already URL-encoded, so the values (a DNS-safe name and epoch
 // milliseconds) need no escaping and no other brace is touched. {to} is a minute
-// from now: the link is written before the Job is deleted, and the line that
+// from now: the link is written before the run is retired, and the line that
 // says how the run finished is logged after.
 func (e *Engine) logsLink(run *runner.State) string {
 	if e.LogsURL == "" {
@@ -1217,8 +1225,8 @@ func logsFrom(start time.Time) string {
 	return strconv.FormatInt(start.Add(-time.Minute).UnixMilli(), 10)
 }
 
-// recordFinished reports a run whose Job has just been deleted. It is called
-// only after the delete succeeded, and a Job is deleted once, so each run is
+// recordFinished reports a run that has just been retired or cancelled. It is
+// called only after that succeeded, and it succeeds once for a run, so each is
 // counted once however many polls its handling took. The line it logs is read by
 // charts/orthanc/dashboards/live.json, and holds nothing the agent wrote.
 func (e *Engine) recordFinished(run *runner.State, cancelled bool) {

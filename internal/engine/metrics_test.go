@@ -76,7 +76,7 @@ func (f *fakeRuns) timed(id, model string, start, end time.Time) {
 	f.states[id].Model, f.states[id].Started, f.states[id].Finished = model, start, end
 }
 
-func TestAPlanRunIsRecordedOnceItsJobIsDeleted(t *testing.T) {
+func TestAPlanRunIsRecordedOnceItIsRetired(t *testing.T) {
 	w, m := metricsWorld(t)
 	w.at(lane.Ready, "petebeegle")
 	w.poll()
@@ -98,19 +98,19 @@ func TestAPlanRunIsRecordedOnceItsJobIsDeleted(t *testing.T) {
 	}
 }
 
-func TestAFailedDeleteRecordsNothingAndTheNextPollRecordsOnce(t *testing.T) {
+func TestAFailedRetireRecordsNothingAndTheNextPollRecordsOnce(t *testing.T) {
 	w, m := metricsWorld(t)
 	w.at(lane.Ready, "petebeegle")
 	w.poll()
 	w.runs.finish("run1", outcome(agentrun.Plan, "1. Do it.", false))
 	w.runs.timed("run1", "m", t0, t0.Add(time.Minute))
 
-	w.runs.cancelErr = errors.New("api down")
+	w.runs.retireErr = errors.New("api down")
 	w.poll()
 	if len(m.finished) != 0 {
-		t.Fatalf("recorded %+v although the Job was not deleted", m.finished)
+		t.Fatalf("recorded %+v although the run was not retired", m.finished)
 	}
-	w.runs.cancelErr = nil
+	w.runs.retireErr = nil
 	w.poll()
 	w.poll()
 	if len(m.finished) != 1 {
@@ -123,7 +123,7 @@ func TestAJobThatIsAlreadyGoneIsNotRecorded(t *testing.T) {
 	w.at(lane.Ready, "petebeegle")
 	w.poll()
 	w.runs.finish("run1", outcome(agentrun.Plan, "1. Do it.", false))
-	w.runs.cancelErr = runner.ErrNoRun
+	w.runs.retireErr = runner.ErrNoRun
 	w.poll()
 	if len(m.finished) != 0 {
 		t.Errorf("finished = %+v", m.finished)

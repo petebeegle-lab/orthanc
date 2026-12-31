@@ -18,7 +18,9 @@ shows how fast runs use up the limit, not money spent.
 
 ## Runs
 
-A run is counted once its result is handled and its Job deleted.
+A run is counted once its result is handled and its Job marked as handled, or, if
+it was cancelled, once its Job is deleted. A handled Job then stays for up to five
+minutes, which changes none of these metrics.
 
 | Metric | Type | Labels |
 |---|---|---|

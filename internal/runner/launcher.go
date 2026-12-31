@@ -48,7 +48,7 @@ func (k KubeLogs) Logs(ctx context.Context, namespace, pod, container string) (i
 	return k.Kube.CoreV1().Pods(namespace).GetLogs(pod, &corev1.PodLogOptions{Container: container}).Stream(ctx)
 }
 
-// Launcher starts, inspects and cancels runs.
+// Launcher starts, inspects, cancels and retires runs.
 type Launcher struct {
 	Kube   kubernetes.Interface
 	Tokens TokenMinter
@@ -169,7 +169,9 @@ func (l *Launcher) Get(ctx context.Context, id string) (State, error) {
 	return st, nil
 }
 
-// Cancel deletes a run's Job. Its pod, Secret and ConfigMap are deleted with it.
+// Cancel deletes a run's Job at once, for a run that is still going or never
+// started; Retire is for one that finished. Its pod, Secret and ConfigMap are
+// deleted with it.
 func (l *Launcher) Cancel(ctx context.Context, id string) error {
 	job, err := l.job(ctx, id)
 	if err != nil {
@@ -178,16 +180,31 @@ func (l *Launcher) Cancel(ctx context.Context, id string) error {
 	return l.Kube.BatchV1().Jobs(l.Opts.Namespace).Delete(ctx, job.Name, metav1.DeleteOptions{PropagationPolicy: ptr(metav1.DeletePropagationBackground)})
 }
 
+// Retire marks a finished run's Job as handled and has Kubernetes delete it
+// KeepHandled after the run ended. Until then a log collector can still read the
+// logs, but the run is gone for every other call, after a restart too.
+func (l *Launcher) Retire(ctx context.Context, id string) error {
+	return l.patch(ctx, id, map[string]any{
+		"metadata": map[string]any{"annotations": map[string]string{AnnotationHandled: "true"}},
+		"spec":     map[string]any{"ttlSecondsAfterFinished": int32(KeepHandled.Seconds())},
+	})
+}
+
 // Hold records on a run's Job that it hit the usage limit and is to be
 // retried at until. The annotation is how a held run survives a restart.
 func (l *Launcher) Hold(ctx context.Context, id string, until time.Time) error {
+	return l.patch(ctx, id, map[string]any{"metadata": map[string]any{
+		"annotations": map[string]string{AnnotationRetryAt: until.UTC().Format(time.RFC3339)},
+	}})
+}
+
+// patch merges change into a run's Job and leaves the rest of it alone.
+func (l *Launcher) patch(ctx context.Context, id string, change map[string]any) error {
 	job, err := l.job(ctx, id)
 	if err != nil {
 		return err
 	}
-	patch, err := json.Marshal(map[string]any{"metadata": map[string]any{
-		"annotations": map[string]string{AnnotationRetryAt: until.UTC().Format(time.RFC3339)},
-	}})
+	patch, err := json.Marshal(change)
 	if err != nil {
 		return err
 	}
@@ -196,7 +213,7 @@ func (l *Launcher) Hold(ctx context.Context, id string, until time.Time) error {
 }
 
 // All lists every run that still has a Job, finished or not, without reading
-// outcomes. The list comes from the cluster, not memory, so it survives a
+// outcomes. A retired run is left out. The list comes from the cluster, not memory, so it survives a
 // controller restart.
 func (l *Launcher) All(ctx context.Context) ([]State, error) {
 	list, err := l.Kube.BatchV1().Jobs(l.Opts.Namespace).List(ctx, metav1.ListOptions{
@@ -207,8 +224,8 @@ func (l *Launcher) All(ctx context.Context) ([]State, error) {
 	}
 	out := make([]State, 0, len(list.Items))
 	for i := range list.Items {
-		if list.Items[i].DeletionTimestamp != nil {
-			continue // already deleted: its run is handled
+		if list.Items[i].DeletionTimestamp != nil || handled(&list.Items[i]) {
+			continue // already deleted or retired: its run is handled
 		}
 		out = append(out, stateOf(&list.Items[i]))
 	}
@@ -230,6 +247,10 @@ func (l *Launcher) Active(ctx context.Context) ([]State, error) {
 	return out, nil
 }
 
+// handled reports whether Retire marked job.
+func handled(job *batchv1.Job) bool { return job.Annotations[AnnotationHandled] != "" }
+
+// job finds a run's Job. One that is retired counts as gone.
 func (l *Launcher) job(ctx context.Context, id string) (*batchv1.Job, error) {
 	list, err := l.Kube.BatchV1().Jobs(l.Opts.Namespace).List(ctx, metav1.ListOptions{
 		LabelSelector: labels.Set{LabelManagedBy: managedBy, LabelRun: id}.String(),
@@ -237,7 +258,7 @@ func (l *Launcher) job(ctx context.Context, id string) (*batchv1.Job, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(list.Items) == 0 {
+	if len(list.Items) == 0 || handled(&list.Items[0]) {
 		return nil, fmt.Errorf("%w: %s", ErrNoRun, id)
 	}
 	return &list.Items[0], nil

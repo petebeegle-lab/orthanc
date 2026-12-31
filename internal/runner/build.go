@@ -35,6 +35,11 @@ const MaxDeadline = 50 * time.Minute
 // short limit gives finish half of it instead.
 const FinishMargin = 3 * time.Minute
 
+// KeepHandled is how long after a run ended Kubernetes keeps its handled Job, so
+// that a log collector can read what finish printed. See docs/decisions.md, "Each
+// run is a Job, and the agent only changes code".
+const KeepHandled = 5 * time.Minute
+
 // StopAfter is how long after its launch a run with the given time limit has
 // Claude stopped.
 func StopAfter(limit time.Duration) time.Duration {
@@ -62,6 +67,9 @@ const (
 	// AnnotationRetryAt is set on a finished Job whose run hit the Claude usage
 	// limit: an RFC 3339 time before which nothing launches.
 	AnnotationRetryAt = "orthanc.dev/retry-at"
+	// AnnotationHandled is set on a finished Job whose result is handled. Its run
+	// is over for orthanc, and the Job stays only for its logs.
+	AnnotationHandled = "orthanc.dev/handled"
 )
 
 // Options are the settings shared by every run, from the Helm values.
@@ -107,8 +115,8 @@ type Run struct {
 	// Anything above MaxDeadline is clamped to it.
 	Deadline time.Duration
 	// NoExpiry keeps the finished Job until something deletes it, instead of for
-	// 24 hours. The caller must delete it (Cancel does), because nothing else
-	// will.
+	// 24 hours. The caller must end it (Cancel and Retire do), because nothing
+	// else will.
 	NoExpiry bool
 	// Launched is when the run was launched; Launch sets it. The claude step's
 	// stop time counts from it, and without it Claude isn't stopped early.

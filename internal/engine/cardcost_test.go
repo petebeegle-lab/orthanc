@@ -216,11 +216,11 @@ func TestAFailedRecordLeavesAFinishedRunForTheNextPoll(t *testing.T) {
 	w.ends(id, 12, outcome(agentrun.Summary, "done", true), spent(0.55, 400))
 	w.gh.faults = &faults{at: 1}
 	w.poll()
-	if len(w.gh.moves) != 0 || len(w.runs.deleted) != 0 || len(w.gh.created) != 0 {
-		t.Fatalf("moves %v, deleted %v, pull requests %v: want nothing done", w.gh.moves, w.runs.deleted, w.gh.created)
+	if len(w.gh.moves) != 0 || len(w.runs.retired) != 0 || len(w.gh.created) != 0 {
+		t.Fatalf("moves %v, retired %v, pull requests %v: want nothing done", w.gh.moves, w.runs.retired, w.gh.created)
 	}
 	w.poll()
-	if w.records()[0].Ended == nil || len(w.runs.deleted) != 1 || len(w.gh.created) != 1 {
+	if w.records()[0].Ended == nil || len(w.runs.retired) != 1 || len(w.gh.created) != 1 {
 		t.Errorf("the next poll didn't finish the job; log:\n%s", w.log)
 	}
 }
@@ -259,8 +259,8 @@ func TestARefusedRecordDoesNotHoldUpAFinishedRun(t *testing.T) {
 				w.refuseRecords(&gh.HTTPError{Method: "PATCH", URL: "u", Status: status, Message: "no"})
 				w.ends(id, 12, outcome(agentrun.Summary, "done", true), spent(0.55, 400))
 				w.poll()
-				if len(w.gh.created) != 1 || w.card.Lane != string(lane.PRReview) || len(w.runs.deleted) != 1 {
-					t.Fatalf("%d pull requests, lane %q, deleted %v: want the run handled; log:\n%s", len(w.gh.created), w.card.Lane, w.runs.deleted, w.log)
+				if len(w.gh.created) != 1 || w.card.Lane != string(lane.PRReview) || len(w.runs.retired) != 1 {
+					t.Fatalf("%d pull requests, lane %q, retired %v: want the run handled; log:\n%s", len(w.gh.created), w.card.Lane, w.runs.retired, w.log)
 				}
 				if !strings.Contains(w.log.String(), "record how the run ended") {
 					t.Errorf("the refusal isn't logged:\n%s", w.log)
@@ -290,12 +290,12 @@ func TestARecordThatMayWorkLaterWaitsForTheNextPoll(t *testing.T) {
 				w.refuseRecords(err)
 				w.ends(id, 12, outcome(agentrun.Summary, "done", true), spent(0.55, 400))
 				w.poll()
-				if len(w.gh.created) != 0 || len(w.gh.moves) != 0 || len(w.runs.deleted) != 0 {
-					t.Fatalf("%d pull requests, moves %v, deleted %v: want nothing done", len(w.gh.created), w.gh.moves, w.runs.deleted)
+				if len(w.gh.created) != 0 || len(w.gh.moves) != 0 || len(w.runs.retired) != 0 {
+					t.Fatalf("%d pull requests, moves %v, retired %v: want nothing done", len(w.gh.created), w.gh.moves, w.runs.retired)
 				}
 				w.gh.refuse = nil
 				w.poll()
-				if rs := w.records(); len(rs) != 1 || rs[0].Ended == nil || len(w.gh.created) != 1 || len(w.runs.deleted) != 1 {
+				if rs := w.records(); len(rs) != 1 || rs[0].Ended == nil || len(w.gh.created) != 1 || len(w.runs.retired) != 1 {
 					t.Errorf("the next poll didn't finish the job; records %+v, log:\n%s", rs, w.log)
 				}
 			})

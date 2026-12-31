@@ -57,7 +57,7 @@ type Input struct {
 	Lane   lane.Lane
 	Closed bool
 	Mover  Mover
-	Run    *runner.State // the issue's run, if it has a Job; nil otherwise
+	Run    *runner.State // the issue's run, if it has one that isn't handled; nil otherwise
 	Now    time.Time     // for a held run's back-off
 	// Retried is true when orthanc already retried this lane since the card's
 	// last move, so a failure now is the second.
@@ -82,7 +82,7 @@ const (
 	Move                            // move the card to Lane
 	Post                            // write a comment or PR; see PostKind
 	CancelRun                       // stop a running Job
-	DeleteRun                       // remove a finished Job once its result is handled
+	RetireRun                       // mark a finished run as handled; its Job stays a while for its logs
 	Hold                            // record that the run hit the usage limit, and when to retry
 	CreateTickets                   // create the issues of an approved split
 )
@@ -129,20 +129,20 @@ func (a Action) String() string {
 	case CreateTickets:
 		return "create tickets"
 	default:
-		return "delete"
+		return "retire"
 	}
 }
 
 // Decide returns the steps for one card, in order. Posts come before moves:
 // if a move fails, the run's Job is still there, so the next poll repeats the
-// post (idempotently) and retries the move. A run's Job is deleted last, once
-// its result is fully handled.
+// post (idempotently) and retries the move. A run is retired last, once its
+// result is fully handled.
 func Decide(in Input) []Action {
 	if in.Closed {
 		var out []Action
 		if in.Run != nil {
 			if in.Run.Done() {
-				out = append(out, Action{Kind: DeleteRun})
+				out = append(out, Action{Kind: RetireRun})
 			} else {
 				out = append(out, Action{Kind: CancelRun})
 			}
@@ -168,27 +168,27 @@ func Decide(in Input) []Action {
 			case in.Lane != r.Lane && r.RetryAt == nil && r.Outcome.Pushed:
 				// The human's move wins, but say where the work is. Once the hold is
 				// recorded, its comment has said so.
-				return []Action{{Kind: Post, Post: PostLateHeld}, {Kind: DeleteRun}}
+				return []Action{{Kind: Post, Post: PostLateHeld}, {Kind: RetireRun}}
 			case in.Lane != r.Lane:
-				return []Action{{Kind: DeleteRun}} // the human's move wins
+				return []Action{{Kind: RetireRun}} // the human's move wins
 			case r.RetryAt == nil:
 				return []Action{{Kind: Post, Post: PostHeld}, {Kind: Hold}}
 			case in.Now.Before(*r.RetryAt):
 				return nil
 			}
-			return []Action{{Kind: DeleteRun}, {Kind: Launch, Lane: r.Lane}}
+			return []Action{{Kind: RetireRun}, {Kind: Launch, Lane: r.Lane}}
 		}
 		if in.Lane != r.Lane {
 			// Moved while the run was finishing: report, don't move.
-			return []Action{{Kind: Post, Post: PostLate}, {Kind: DeleteRun}}
+			return []Action{{Kind: Post, Post: PostLate}, {Kind: RetireRun}}
 		}
 		if isFailure(r) && !r.TimedOut && !in.Retried {
 			// A timeout isn't retried: the retry would get the same limit.
-			// Delete before launching, so a lane never has two Jobs.
-			return []Action{{Kind: Post, Post: PostRetry}, {Kind: DeleteRun}, {Kind: Launch, Lane: r.Lane}}
+			// Retire before launching, so a lane never has two runs.
+			return []Action{{Kind: Post, Post: PostRetry}, {Kind: RetireRun}, {Kind: Launch, Lane: r.Lane}}
 		}
 		post, to := resultOf(r, in.OpenPR, in.NeverPR)
-		return []Action{{Kind: Post, Post: post}, {Kind: Move, Lane: to}, {Kind: DeleteRun}}
+		return []Action{{Kind: Post, Post: post}, {Kind: Move, Lane: to}, {Kind: RetireRun}}
 	}
 
 	switch {

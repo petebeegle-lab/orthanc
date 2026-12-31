@@ -261,9 +261,11 @@ type fakeRuns struct {
 	launched  []runner.Run
 	attempts  int // calls to Launch that got as far as an ID, which is never used twice
 	states    map[string]*runner.State
-	deleted   []string
+	deleted   []string // by Cancel
+	retired   []string // by Retire
 	holds     []time.Time
 	cancelErr error // returned by Cancel, without deleting
+	retireErr error // returned by Retire, without retiring
 }
 
 func newFakeRuns() *fakeRuns { return &fakeRuns{states: map[string]*runner.State{}} }
@@ -299,6 +301,20 @@ func (f *fakeRuns) Cancel(_ context.Context, id string) error {
 	return f.faults.do(func() {
 		delete(f.states, id)
 		f.deleted = append(f.deleted, id)
+	})
+}
+
+// Retire leaves a run out of every later call, as the Launcher does.
+func (f *fakeRuns) Retire(_ context.Context, id string) error {
+	if f.retireErr != nil {
+		return f.retireErr
+	}
+	if _, ok := f.states[id]; !ok {
+		return runner.ErrNoRun
+	}
+	return f.faults.do(func() {
+		delete(f.states, id)
+		f.retired = append(f.retired, id)
 	})
 }
 
@@ -409,8 +425,8 @@ func TestReadyToPlanReview(t *testing.T) {
 	if plan.Author != account(self) || !strings.Contains(plan.Body, "1. Do it.") {
 		t.Errorf("plan comment = %+v", plan)
 	}
-	if len(w.runs.deleted) != 1 {
-		t.Errorf("the finished Job was not deleted")
+	if len(w.runs.retired) != 1 {
+		t.Errorf("the finished run was not retired")
 	}
 }
 
@@ -640,8 +656,8 @@ func TestAFailedMoveIsRetriedWithoutPostingTwice(t *testing.T) {
 	w.gh.moveErr = errors.New("GitHub is down")
 
 	w.poll()
-	if len(w.runs.deleted) != 0 {
-		t.Fatal("the Job was deleted although the card did not move")
+	if len(w.runs.retired) != 0 {
+		t.Fatal("the run was retired although the card did not move")
 	}
 	w.gh.moveErr = nil
 	w.poll()
@@ -655,8 +671,8 @@ func TestAFailedMoveIsRetriedWithoutPostingTwice(t *testing.T) {
 	if failures != 1 {
 		t.Errorf("posted the failure %d times, want once", failures)
 	}
-	if w.card.Lane != string(lane.Blocked) || len(w.runs.deleted) != 1 {
-		t.Errorf("lane = %q, deleted = %v", w.card.Lane, w.runs.deleted)
+	if w.card.Lane != string(lane.Blocked) || len(w.runs.retired) != 1 {
+		t.Errorf("lane = %q, retired = %v", w.card.Lane, w.runs.retired)
 	}
 }
 
@@ -897,8 +913,8 @@ func TestAHoldPausesEveryLaunch(t *testing.T) {
 	if got := fmt.Sprint(launchedIssues(w)); got != "[7 8]" {
 		t.Errorf("after the hold launched %s, want [7 8]", got)
 	}
-	if len(w.runs.deleted) != 1 || w.runs.deleted[0] != "held" {
-		t.Errorf("deleted %v, want the held Job", w.runs.deleted)
+	if len(w.runs.retired) != 1 || w.runs.retired[0] != "held" {
+		t.Errorf("retired %v, want the held run", w.runs.retired)
 	}
 }
 
@@ -937,8 +953,8 @@ func TestAUsageLimitPutsTheRunOnHoldWithoutFailingIt(t *testing.T) {
 			if len(w.runs.holds) != 1 || !w.runs.holds[0].Equal(tc.want) {
 				t.Errorf("holds = %v, want %v", w.runs.holds, tc.want)
 			}
-			if len(w.gh.moves) != 0 || len(w.runs.deleted) != 0 || len(w.runs.launched) != 0 {
-				t.Errorf("moves %v, deleted %v, launched %v: a hold changes none of these", w.gh.moves, w.runs.deleted, w.runs.launched)
+			if len(w.gh.moves) != 0 || len(w.runs.retired) != 0 || len(w.runs.launched) != 0 {
+				t.Errorf("moves %v, retired %v, launched %v: a hold changes none of these", w.gh.moves, w.runs.retired, w.runs.launched)
 			}
 			cs := w.gh.others(7)
 			if len(cs) != 1 || !strings.Contains(cs[0].Body, "usage limit") || !strings.Contains(cs[0].Body, tc.want.Format(time.RFC3339)) || strings.Contains(cs[0].Body, "failed") {
@@ -1010,8 +1026,8 @@ func TestTheFirstFailureIsRetriedInTheSameLane(t *testing.T) {
 	if second.Lane != lane.Building || second.Branch != first.Branch || !second.Push {
 		t.Errorf("retry = %+v, want the same lane and branch as %+v", second, first)
 	}
-	if len(w.runs.deleted) != 1 || w.runs.deleted[0] != "run1" {
-		t.Errorf("deleted = %v, want the failed Job", w.runs.deleted)
+	if len(w.runs.retired) != 1 || w.runs.retired[0] != "run1" {
+		t.Errorf("retired = %v, want the failed run", w.runs.retired)
 	}
 	if len(w.gh.moves) != 0 || w.card.Lane != string(lane.Building) {
 		t.Errorf("the card moved on a first failure: %v", w.gh.moves)
@@ -1042,8 +1058,8 @@ func TestASecondFailureBlocksTheCardWithTheErrorAndLogs(t *testing.T) {
 	if !strings.Contains(last, "out of memory") || !strings.Contains(last, "orthanc-7-run2") {
 		t.Errorf("failure comment lacks the error or the logs:\n%s", last)
 	}
-	if len(w.runs.deleted) != 2 {
-		t.Errorf("deleted = %v", w.runs.deleted)
+	if len(w.runs.retired) != 2 {
+		t.Errorf("retired = %v", w.runs.retired)
 	}
 }
 
@@ -1065,13 +1081,13 @@ func TestTheRetryCountSurvivesARestart(t *testing.T) {
 
 func TestACrashAfterThePostRetriesWithoutPostingTwice(t *testing.T) {
 	w := buildingAfterFirstFailure(t)
-	// The controller posted the retry comment, then died before the delete.
-	w.eng.Runs = &failingDelete{fakeRuns: w.runs, broken: true}
+	// The controller posted the retry comment, then died before it retired the run.
+	w.runs.retireErr = errors.New("API server down")
 	w.poll()
 	if len(w.gh.others(7)) != 1 || len(w.runs.launched) != 1 {
 		t.Fatalf("setup: comments %d, launched %d", len(w.gh.others(7)), len(w.runs.launched))
 	}
-	w.eng.Runs = w.runs
+	w.runs.retireErr = nil
 
 	w.poll()
 
@@ -1081,19 +1097,6 @@ func TestACrashAfterThePostRetriesWithoutPostingTwice(t *testing.T) {
 	if len(w.runs.launched) != 2 || w.card.Lane != string(lane.Building) {
 		t.Errorf("launched %d, lane %q: want a retry and no block", len(w.runs.launched), w.card.Lane)
 	}
-}
-
-// failingDelete fails Cancel while broken is set.
-type failingDelete struct {
-	*fakeRuns
-	broken bool
-}
-
-func (f *failingDelete) Cancel(ctx context.Context, id string) error {
-	if f.broken {
-		return errors.New("API server down")
-	}
-	return f.fakeRuns.Cancel(ctx, id)
 }
 
 func TestARetryBeforeTheCardsLastMoveDoesNotCount(t *testing.T) {

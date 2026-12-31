@@ -88,7 +88,7 @@ func transcriptWorld(t *testing.T) (*world, *fakeTranscripts) {
 	return w, f
 }
 
-func TestEveryRunIsSavedBeforeItsJobIsDeleted(t *testing.T) {
+func TestEveryRunIsSavedBeforeItsJobIsHandledOrDeleted(t *testing.T) {
 	limited := &agentrun.Outcome{UsageLimit: true}
 	for name, tc := range map[string]struct {
 		end func(w *world) // from a running Building run
@@ -122,11 +122,11 @@ func TestEveryRunIsSavedBeforeItsJobIsDeleted(t *testing.T) {
 			}
 			tc.end(w)
 			w.poll()
-			if strings.Join(w.runs.deleted, ",") != "run1" {
-				t.Fatalf("deleted %v, want run1", w.runs.deleted)
+			if gone := slices.Concat(w.runs.retired, w.runs.deleted); !slices.Equal(gone, []string{"run1"}) {
+				t.Fatalf("retired or deleted %v, want run1", gone)
 			}
 			if strings.Join(f.attempts, ",") != "run1" || len(f.lost) != 0 || f.projects[0] != 1 {
-				t.Errorf("saves = %v for boards %v, %v of them after the delete; want run1 once, before it", f.attempts, f.projects, f.lost)
+				t.Errorf("saves = %v for boards %v, %v of them after the run was gone; want run1 once, before it", f.attempts, f.projects, f.lost)
 			}
 		})
 	}
@@ -139,8 +139,8 @@ func TestAFailedSaveDoesNotHoldUpTheCard(t *testing.T) {
 	w.poll()
 	w.runs.finish("run1", outcome(agentrun.Summary, "Done.", true))
 	w.poll()
-	if len(w.gh.created) != 1 || w.card.Lane != string(lane.PRReview) || len(w.runs.deleted) != 1 {
-		t.Errorf("PRs %d, lane %s, deleted %v: the card must go on", len(w.gh.created), w.card.Lane, w.runs.deleted)
+	if len(w.gh.created) != 1 || w.card.Lane != string(lane.PRReview) || len(w.runs.retired) != 1 {
+		t.Errorf("PRs %d, lane %s, retired %v: the card must go on", len(w.gh.created), w.card.Lane, w.runs.retired)
 	}
 	if len(f.attempts) != 1 || !strings.Contains(w.log.String(), "quota") {
 		t.Errorf("tried %d times in one poll, want once and logged:\n%s", len(f.attempts), w.log)
@@ -158,8 +158,8 @@ func TestARunWaitingToRetryIsSavedOnceEvenWithoutTheLabContext(t *testing.T) {
 	f.saveErr = nil
 	w.poll()
 	w.poll()
-	if len(w.runs.deleted) != 0 || len(w.runs.launched) != 1 {
-		t.Fatalf("deleted %v, launched %d: the retry must wait", w.runs.deleted, len(w.runs.launched))
+	if len(w.runs.retired) != 0 || len(w.runs.launched) != 1 {
+		t.Fatalf("retired %v, launched %d: the retry must wait", w.runs.retired, len(w.runs.launched))
 	}
 	if len(f.attempts) != 2 || f.names() != "run1" {
 		t.Errorf("attempts = %v, kept %q; want one failure, one save, then none", f.attempts, f.names())
@@ -192,8 +192,8 @@ func (w *world) done() string {
 	for _, cs := range w.gh.comments {
 		comments += len(cs)
 	}
-	return fmt.Sprintf("moves %d, comments %d, PRs %d, launches %d, deletes %d, holds %d",
-		len(w.gh.moves), comments, len(w.gh.created), len(w.runs.launched), len(w.runs.deleted), len(w.runs.holds))
+	return fmt.Sprintf("moves %d, comments %d, PRs %d, launches %d, cancels %d, retires %d, holds %d",
+		len(w.gh.moves), comments, len(w.gh.created), len(w.runs.launched), len(w.runs.deleted), len(w.runs.retired), len(w.runs.holds))
 }
 
 // leavingWorld has two cards on the board, and transcripts of them and of two
@@ -218,10 +218,10 @@ func TestOneWrongBoardReadChangesNothing(t *testing.T) {
 		end  func(w *world) // from a running Building run
 		next string         // what the poll after the wrong read has done in all
 	}{
-		"running":     {func(*world) {}, "moves 0, comments 1, PRs 0, launches 1, deletes 0, holds 0"},
-		"finished":    {func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "Done.", true)) }, "moves 1, comments 1, PRs 1, launches 1, deletes 1, holds 0"},
-		"failed":      {func(w *world) { w.runs.finish("run1", nil) }, "moves 0, comments 3, PRs 0, launches 2, deletes 1, holds 0"},
-		"usage limit": {func(w *world) { w.runs.finish("run1", limited) }, "moves 0, comments 2, PRs 0, launches 1, deletes 0, holds 1"},
+		"running":     {func(*world) {}, "moves 0, comments 1, PRs 0, launches 1, cancels 0, retires 0, holds 0"},
+		"finished":    {func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "Done.", true)) }, "moves 1, comments 1, PRs 1, launches 1, cancels 0, retires 1, holds 0"},
+		"failed":      {func(w *world) { w.runs.finish("run1", nil) }, "moves 0, comments 3, PRs 0, launches 2, cancels 0, retires 1, holds 0"},
+		"usage limit": {func(w *world) { w.runs.finish("run1", limited) }, "moves 0, comments 2, PRs 0, launches 1, cancels 0, retires 0, holds 1"},
 	} {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, some cards %t", name, short), func(t *testing.T) {

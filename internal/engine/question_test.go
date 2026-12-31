@@ -40,7 +40,7 @@ func (w *world) end(r runner.Run, kind agentrun.Kind, body string, want lane.Lan
 func (w *world) lastID() string {
 	w.t.Helper()
 	for id := range w.runs.states {
-		return id // only one run is ever left: finished ones are deleted
+		return id // only one run is ever left: finished ones are retired
 	}
 	w.t.Fatal("no run")
 	return ""

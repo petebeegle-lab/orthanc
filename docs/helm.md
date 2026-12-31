@@ -74,11 +74,23 @@ a card. There are two ways to get there:
   it, so delete the Job by hand:
 
 ```sh
-kubectl -n orthanc get jobs -l orthanc.dev/lane=retro
+kubectl -n orthanc get jobs -l orthanc.dev/lane=retro \
+  -o custom-columns='NAME:.metadata.name,HANDLED:.metadata.annotations.orthanc\.dev/handled'
 kubectl -n orthanc delete job orthanc-7-abcd1234
 ```
 
-Kubernetes doesn't expire a retro's Job, unlike a card's.
+Leave a Job that says `true` under `HANDLED`. It has the annotation
+`orthanc.dev/handled`, so its retro is over and blocks nothing, and Kubernetes
+deletes it within five minutes of the retro's end. A retro's Job without the
+annotation doesn't expire. A card's does, 24 hours after its run ended.
+
+## Finished Jobs
+
+Once a run's result is handled, its Job and pod stay until five minutes after the run
+ended, so that a log collector can read the last step's output. They have the
+annotation `orthanc.dev/handled`, use no CPU or memory, and take no slot. The run's
+push Secret stays as long; its token expires within an hour of the launch. See
+[Live dashboard](dashboard.md#what-it-needs) for what a collector must do.
 
 ## Keeping transcripts
 
