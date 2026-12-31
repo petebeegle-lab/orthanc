@@ -478,7 +478,7 @@ needs only a different secret.
 - The name and the reason are the agent's text. They are cut to one line and a
   length, and escaped so that they can't hold a marker.
 - The retry of a failed build runs one tier up, and `hard` stays `hard`. Nothing is
-  carried over from the failed Job, which is deleted before the next one starts. At
+  carried over from the failed Job, which is retired before the next one starts. At
   each launch the tier is the plan's, plus a step if orthanc's own `retry` marker for
   Building is newer than the card's last move. So a crash in between loses nothing, a
   relaunch after a usage-limit hold keeps its tier, and a new move starts again from

@@ -192,8 +192,8 @@ func (w *world) done() string {
 	for _, cs := range w.gh.comments {
 		comments += len(cs)
 	}
-	return fmt.Sprintf("moves %d, comments %d, PRs %d, launches %d, deletes %d, holds %d",
-		len(w.gh.moves), comments, len(w.gh.created), len(w.runs.launched), len(w.runs.deleted), len(w.runs.holds))
+	return fmt.Sprintf("moves %d, comments %d, PRs %d, launches %d, cancels %d, retires %d, holds %d",
+		len(w.gh.moves), comments, len(w.gh.created), len(w.runs.launched), len(w.runs.deleted), len(w.runs.retired), len(w.runs.holds))
 }
 
 // leavingWorld has two cards on the board, and transcripts of them and of two
@@ -218,10 +218,10 @@ func TestOneWrongBoardReadChangesNothing(t *testing.T) {
 		end  func(w *world) // from a running Building run
 		next string         // what the poll after the wrong read has done in all
 	}{
-		"running":     {func(*world) {}, "moves 0, comments 1, PRs 0, launches 1, deletes 0, holds 0"},
-		"finished":    {func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "Done.", true)) }, "moves 1, comments 1, PRs 1, launches 1, deletes 1, holds 0"},
-		"failed":      {func(w *world) { w.runs.finish("run1", nil) }, "moves 0, comments 3, PRs 0, launches 2, deletes 1, holds 0"},
-		"usage limit": {func(w *world) { w.runs.finish("run1", limited) }, "moves 0, comments 2, PRs 0, launches 1, deletes 0, holds 1"},
+		"running":     {func(*world) {}, "moves 0, comments 1, PRs 0, launches 1, cancels 0, retires 0, holds 0"},
+		"finished":    {func(w *world) { w.runs.finish("run1", outcome(agentrun.Summary, "Done.", true)) }, "moves 1, comments 1, PRs 1, launches 1, cancels 0, retires 1, holds 0"},
+		"failed":      {func(w *world) { w.runs.finish("run1", nil) }, "moves 0, comments 3, PRs 0, launches 2, cancels 0, retires 1, holds 0"},
+		"usage limit": {func(w *world) { w.runs.finish("run1", limited) }, "moves 0, comments 2, PRs 0, launches 1, cancels 0, retires 0, holds 1"},
 	} {
 		for _, short := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, some cards %t", name, short), func(t *testing.T) {
