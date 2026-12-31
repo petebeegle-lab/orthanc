@@ -172,18 +172,36 @@ request is merged gets one more run, a retro. It looks back over the card's runs
 and opens a pull request on the `labContext` repository with what later runs
 should know. The card stays in `Done`.
 
+Each finding goes to one place, the first that fits:
+
+| Finding | Where it goes |
+| --- | --- |
+| A mistake a machine can catch | A proposed test, check or setting |
+| A habit that at least two cards showed | A proposed change to a prompt or to the repository's `AGENTS.md` |
+| A fact a later run needs | A subject page in `<repo>/`, such as the architecture page |
+| Anything else | The dated page only |
+
+The dated page, in `<repo>/retros/`, records every finding, its evidence and where
+it went. The retro also looks for the same finding in the earlier dated pages of
+every repository. It names the pages that match, and says so if a fix that was merged didn't work.
+
 - It starts when no card is waiting for a slot, and one runs at a time. Expect it
   minutes or hours after the merge, not at once. It takes a slot for up to 45
   minutes, so a card that arrives meanwhile may wait.
 - Nothing is posted when it starts. When it ends, orthanc comments on the issue: a link to the pull request, or that
   it found nothing to record, failed or timed out. It isn't retried. Its findings
   are only in the pull request, because the issue may be public.
-- Read the pull request before you merge it: once merged, it is given to later
-  runs in the repository. When the pages there no longer fit in a run, the
-  [oldest are left out](configuration.md#labcontext), but stay in the `labContext`
-  repository. To keep giving a lesson to every run, move it to a page in `<repo>/`
-  outside `retros/`. The pull request's description suggests any lines for the
-  root `AGENTS.md`, which a retro can't change, for you to add.
+- Read the pull request before you merge it: once merged, its subject pages are
+  given to every later run in the repository. Dated pages are
+  [never given to them](configuration.md#labcontext), and stay in the `labContext`
+  repository for later retros to search.
+- Merge it promptly. The next retro can't see findings in an open pull request, and
+  two open ones can conflict on the same subject page.
+- File the proposals yourself: orthanc doesn't. The pull request's description lists
+  them under **Proposed changes**, each with a title and a body that you can file as an
+  issue.
+- The description also suggests any lines for the root `AGENTS.md`, which a retro
+  can't change, for you to add.
 - A card closed without a merged pull request gets no retro. Nor does one whose
   runs' transcripts weren't saved, such as a card that finished before you turned
   the value on.

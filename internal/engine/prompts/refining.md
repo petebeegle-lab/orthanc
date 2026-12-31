@@ -12,7 +12,7 @@ The issue and the trusted discussion are in /context/issue.md.{{if .HasRefinemen
 
 /context/issues.md lists the repository's other open issues, with their descriptions where they fit. /context/milestones.md lists the open milestones. Both leave out anything by people orthanc doesn't trust, and say how many.
 
-{{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in the proposal. Never quote it, link to it or name its paths.{{if .RetrosLeftOut}} Some older retro pages were left out of it for size: if a page it links to is missing, carry on without it.{{end}}
+{{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in the proposal. Never quote it, link to it or name its paths. Dated retro pages, in `retros/`, are not part of it: if a page links to one, carry on without it.
 
 {{end}}Read the repository's AGENTS.md (or CLAUDE.md), its decision records if it has any (such as docs/decisions.md), and the code the issue touches. Change no files: this run's commits are discarded.
 

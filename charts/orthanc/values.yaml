@@ -83,9 +83,9 @@ logsURL: ""
 liveURL: ""
 
 # The repository (owner/name) whose files every run is given, read-only, from its
-# default branch: the root Markdown files and the run's repo directory under
-# /context/lab, and skills/ as Claude Code user skills. The App must be able to
-# read it. Empty turns this off.
+# default branch: the root Markdown files and the run's repo directory, except
+# its retros/, under /context/lab, and skills/ as Claude Code user skills. The
+# App must be able to read it. Empty turns this off.
 labContext: ""
 
 # The retro on a finished card's runs. When a card is in Done and its pull

@@ -559,6 +559,68 @@ func TestWhatARetroRunIsGiven(t *testing.T) {
 	}
 }
 
+// Each row is a rule the retro must be told. Whether the model follows it, only
+// a real retro shows.
+func TestWhatTheRetroPromptAsksFor(t *testing.T) {
+	w := newRetroWorld(t)
+	w.poll()
+	w.wantRetros(7)
+	prompt := w.runs.launched[0].Prompt
+	for rule, wants := range map[string][]string{
+		"runs aren't given the dated pages":       {"which every later run is given to read, except `retros/`"},
+		"earlier pages are searched":              {"every earlier page in every repository's retros/ directory", "not only orthanc/retros/", "`Problem` line", "by cause, not wording", "Name every page that matches"},
+		"a fix that didn't work":                  {"say that the fix didn't work", "propose something other than the same fix"},
+		"a merged fix may not have reached a run": {"released and deployed", "a merge date alone doesn't prove that it failed"},
+		"a fix that isn't merged":                 {"point to its open issue", "propose it again with the new evidence"},
+		"where prompt fixes are":                  {"built-in prompts, which live in petebeegle-lab/orthanc"},
+		"a proposal names its repository":         {"which repository it is for"},
+		"proposals expose no private repository":  {"names no other repository or its cards unless that repository is public"},
+		"a fix that can't be checked":             {"don't claim that the fix failed"},
+		"one destination each":                    {"exactly one destination: the first row that fits"},
+		"a check":                                 {"| A mistake a machine can catch | A proposed test, check or setting |"},
+		"a habit":                                 {"| A habit that at least two cards showed | A proposed change to a prompt or to petebeegle-lab/orthanc's AGENTS.md, naming the cards |"},
+		"a fact":                                  {"| A fact a later run needs | The subject page it would open anyway |"},
+		"anything else":                           {"| Anything else, including a habit only one card showed | The dated page only |"},
+		"two cards are two issues":                {"two different issues", "two runs of one card count once"},
+		"the table beats the skill":               {"this table wins"},
+		"tighten before adding":                   {"Prefer replacing or tightening text to adding more"},
+		"root pages":                              {"holds in every repository"},
+		"wrong pages are corrected":               {"Correct anything this card showed to be wrong"},
+		"the size limit":                          {"under 12 KB", "split it by subject only if that isn't enough"},
+		"when no page fits":                       {"If no page fits, create orthanc/<subject>.md", "link to it from the closest existing page"},
+		"no links to dated pages":                 {"never links to a dated page", "Remove such links from any subject page you edit"},
+		"the dated page's form":                   {"### <the finding", "- **Problem:**", "- **Evidence:**", "- **Cards:**", "- **Seen before:**", "- **Went to:**"},
+		"a proposal is on the dated page too":     {"including one that only leads to a proposal"},
+		"earlier dated pages stay":                {"Leave earlier dated pages as they are"},
+		"the dated page is short":                 {"well under 6 KB"},
+		"proposals are listed apart":              {"`## Proposed changes`", "filed as an issue as it stands", "orthanc files nothing"},
+		"proposals may be public":                 {"quotes nothing from this repository and doesn't link to it"},
+		"proposals close no issue":                {"owner/repo#n", `"Fixes"`},
+		"nothing worth recording":                 {"commit nothing"},
+	} {
+		t.Run(rule, func(t *testing.T) {
+			for _, want := range wants {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("the prompt lacks %q", want)
+				}
+			}
+		})
+	}
+
+	// The first row that fits wins, so their order is a rule too.
+	at := -1
+	for _, row := range []string{"| A mistake a machine", "| A habit that", "| A fact a later", "| Anything else"} {
+		i := strings.Index(prompt, row)
+		if i <= at {
+			t.Errorf("row %q is missing or out of order", row)
+		}
+		at = i
+	}
+	if strings.Contains(prompt, "newest pages") {
+		t.Error("the prompt still says that runs get the newest retro pages")
+	}
+}
+
 func TestACardThatCannotBePreparedDoesNotBlockTheNext(t *testing.T) {
 	for name, set := range map[string]func(w *retroWorld){
 		"GitHub refuses": func(w *retroWorld) { w.gh.listErr[branchOf(7)] = errors.New("boom") },

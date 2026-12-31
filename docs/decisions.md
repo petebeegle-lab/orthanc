@@ -537,12 +537,26 @@ but it changes every Job and could leave one stuck.
 - **A person merging is the control on what later runs are told.** The allowlist
   can't filter a transcript, which holds web pages and command output, so a retro
   can be misled. Nothing it writes reaches another run until a person merges it.
-- **A merged page isn't given to runs forever.** Once a repository's pages no longer
-  fit, the oldest are left out (see "Runs get the lab's shared context").
 - **GitHub doesn't enforce that.** `main` in a private repository can't be
   protected on the organization's free plan. That only the named branch is pushed
   is a rule in orthanc's code: the push step alone holds the token, and pushes
   that one branch.
+- **Every finding gets one destination**, the first that fits: a proposed test, check
+  or setting for a mistake a machine can catch; a proposed change to a prompt or the
+  repository's `AGENTS.md` for a habit that at least two cards showed; a subject page
+  in `<repo>/` for a fact a later run needs; the dated page only for the rest. The
+  retro prompt holds the table.
+- **It looks for repeats.** It searches the earlier dated pages of every repository for
+  the same cause, because they share the built-in prompts.
+  When a fix was merged and had reached the run, the retro says that it didn't work
+  and proposes something else. When it can't tell, it says that instead.
+- **Dated pages are a record for later retros, not for other runs.** Every finding is
+  on one, in a fixed form, even when it only leads to a proposal. No other run is
+  given them (see "Runs get the lab's shared context").
+- **Nothing is filed.** Proposals are listed in the pull request's description, under
+  "Proposed changes", for a person to file.
+- **The rules for pages are in the prompt, not in code.** Subject pages stay under
+  12 KB each. The person merging checks that, and the 256 KiB budget is the hard stop.
 - **What survives a restart.** Saved transcripts show that a retro is owed, its Job that
   one is under way, and a `retro` marker in orthanc's own comment on the issue that
   it is done. So a restart at any step neither loses a retro nor runs a second one.
@@ -573,6 +587,14 @@ but it changes every Job and could leave one stuck.
 and the next card pays for it again. A pull request gives it to later runs with a
 person in between. Retrying a failed retro would spend a run on something no card
 waits for.
+
+A check comes first because it can't be overlooked, and advice can. A prompt change
+needs two cards, meaning two issues, because every run pays for a longer prompt and
+one card may be a one-off. The first card's finding waits on its dated page, where
+the next retro can find it. The form's `Problem` line describes the kind of mistake
+without the card's names, so that a repeat in other words can be matched. A proposal
+is on the dated page too because a retro without a commit opens no pull request, and
+a later retro can't read the pull request's description.
 
 **Rules out.** A retro that merges its own pull request, edits `AGENTS.md`, or
 starts from anything but a finished card.
@@ -639,10 +661,10 @@ its own instructions in its own pull request.
 - When the `labContext` value names a repository, the controller reads it at
   launch, from its default branch, through the same installation client the
   board uses, and gives the run a read-only copy: the root Markdown files at
-  `/context/lab/`, the target repo's own directory at `/context/lab/<repo>/`,
-  and `skills/` at `~/.claude/skills`. Everything else is left out: other
-  repos' directories, symlinks and submodules. With the value empty, the Job
-  is built as it was.
+  `/context/lab/`, the target repo's own directory, except its `retros/`, at
+  `/context/lab/<repo>/`, and `skills/` at `~/.claude/skills`. Everything else
+  is left out: other repos' directories, symlinks and submodules. With the value
+  empty, the Job is built as it was.
 - The files travel in the run's ConfigMap, under generated keys, and are
   mounted only in the `claude` container. `lab/` is a subdirectory of the one
   `/context` volume, and `skills/` is a second, read-only volume over the same
@@ -653,18 +675,14 @@ its own instructions in its own pull request.
   goes into the pod.
 - The tree is read once per commit, and the 256 KiB budget is applied from the
   tree's sizes before any file is fetched. If the repository can't be read, or
-  the files other than retro pages are over budget, launches in that repo wait,
-  as they do for an invalid repo config, and the next poll tries again. The error
-  is logged once. Logs never carry file contents.
-- **Retro pages are left out when they don't fit.** Everything under
-  `<repo>/retros/` takes the room the other files leave, newest first by the date
-  that starts the file name. Pages with the same date go in path order, and
-  files without a valid date count as oldest. A page that doesn't fit is skipped
-  and the next is tried, so one huge page can't push out the rest. The controller
-  logs a warning with the paths left out, once per repository and commit, and the
-  built-in prompts tell the agent to carry on without a linked page that is
-  missing. The pages stay in the context repository. A lesson that every run must
-  get belongs in `<repo>/` outside `retros/`.
+  the selected files are over budget, launches in that repo wait, as they do for
+  an invalid repo config, and the next poll tries again. The error is logged once.
+  Logs never carry file contents.
+- **Nothing in `<repo>/retros/` is given to these runs**, even when it would fit, and it
+  doesn't count towards the budget. The built-in prompts tell the agent to carry on
+  without a dated page that another page links to. The pages stay in the context
+  repository permanently, where a retro has them in its clone. A lesson that every
+  run must get belongs in `<repo>/` outside `retros/`.
 - The commit the files were read at is the Job's `orthanc.dev/context-sha`
   annotation.
 - When `lab/AGENTS.md` exists, the built-in prompts tell the agent to read it
@@ -679,12 +697,11 @@ start to. Only `claude` gets them because nothing else needs them, and
 repos may be public, so the prompts ask the agent to keep what it learns out
 of anything that lands in them. The budget keeps room under the ConfigMap's
 1 MiB limit for the issue and the diff, and a missing context fails loudly
-instead of starting a run without it unnoticed. Retro pages are the exception
-because each retro can add one and nothing removes them, so in time they alone
-would stop every run in the repository. A retro that pruned old pages would make
-runs depend on a person merging it in time. Giving runs only the pages that
-`AGENTS.md` links to needs a limit too, because each retro can suggest a link. A
-smaller limit just for retros would drop pages while there is still room.
+instead of starting a run without it unnoticed. Dated retro pages are kept out
+because few runs opened them, and they age: many of their findings were fixed, but
+every run was still given the whole page. Each retro can also add one, so in time
+they would fill the budget. The retro moves what lasts to the pages that runs do
+open.
 
 **Rules out.** Fetching the context inside the pod, reading it from an agent's
 branch, and deleting retro pages to make room.
