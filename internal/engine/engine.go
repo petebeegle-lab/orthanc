@@ -69,6 +69,7 @@ type GitHub interface {
 	Issue(ctx context.Context, repo string, number int) (gh.Issue, error)
 	ParentIssue(ctx context.Context, repo string, number int) (gh.Parent, error)
 	CreateSubIssue(ctx context.Context, p gh.Parent, title, body string) (id string, number int, err error)
+	ParentOf(ctx context.Context, repo string, number int) (int, error)
 	AddCard(ctx context.Context, projectID, issueID string) (itemID, lane string, err error)
 	BlockedBy(ctx context.Context, repo string, number int) ([]int, error)
 	AddBlockedBy(ctx context.Context, repo string, number, blocker int) error
@@ -474,11 +475,13 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 	files := map[string]string{"issue.md": e.issueContext(c.Issue, comments)}
 	// Only a build takes a ticket's description for its plan. The other lanes'
 	// prompts say plan.md is an earlier run's.
-	planOf := func() (string, bool) { return e.plan(comments) }
+	plan, hasPlan := e.plan(comments)
 	if l == lane.Building {
-		planOf = func() (string, bool) { return e.planFor(c.Issue, comments) }
+		if plan, hasPlan, err = e.planFor(ctx, c.Issue, comments); err != nil {
+			return err
+		}
 	}
-	if plan, ok := planOf(); ok {
+	if hasPlan {
 		files["plan.md"] = plan
 	}
 	question, hasQuestion := e.question(comments, l)
@@ -521,7 +524,6 @@ func (e *Engine) launch(ctx context.Context, c gh.Card, prior *runner.State, l l
 			return err
 		}
 	}
-	_, hasPlan := files["plan.md"]
 	var prompt bytes.Buffer
 	data := promptData{Repo: repo, RepoName: repoName(repo), Title: c.Issue.Title, Branch: branch, ResultFile: agentrun.ResultFile, Number: n, HasPlan: hasPlan, HasPR: pr != nil, HasQuestion: hasQuestion, HasRefinement: hasRefinement, HasTickets: len(tickets) > 0, Base: base}
 	labLoaded := labOf(ctx, repo).loaded
@@ -593,12 +595,13 @@ func (e *Engine) postLaunch(ctx context.Context, r *runner.Run) error {
 }
 
 // issueContext renders the issue and its trusted comments. Text by anyone off
-// the allowlist, other than a ticket's own (see isTicket), and orthanc's own comments, are left out: its plan, its
-// last question and its last proposal have files of their own.
+// the allowlist is left out, unless orthanc created the issue (see wrote). So are
+// orthanc's own comments: its plan, its last question and its last proposal have
+// files of their own.
 func (e *Engine) issueContext(is gh.Issue, comments []gh.Comment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# %s (#%d)\n\n", is.Title, is.Number)
-	if e.Trust.Allows(is.Author) || e.isTicket(is) {
+	if e.Trust.Allows(is.Author) || e.wrote(is) {
 		b.WriteString(strings.TrimSpace(is.Body) + "\n")
 	} else {
 		b.WriteString("(The issue's description is left out: its author is not on orthanc's allowlist.)\n")

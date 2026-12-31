@@ -458,7 +458,9 @@ func (e *Engine) createTickets(ctx context.Context, board gh.Board, c gh.Card) e
 	if rec == nil {
 		rec = &storedRecord{splitRecord: splitRecord{Run: s.run}}
 	}
-	save := func() error { return e.saveComment(ctx, repo, n, &rec.id, recordComment(rec.splitRecord, len(s.tickets))) }
+	save := func() error {
+		return e.saveComment(ctx, repo, n, &rec.id, recordComment(rec.splitRecord, len(s.tickets)))
+	}
 	if rec.Creating != 0 {
 		if sub, ok := e.unrecorded(parent.SubIssues, rec.at, s.listed); ok {
 			rec.Created = append(rec.Created, created{N: rec.Creating, Issue: sub.Number, ID: sub.ID, By: s.blockers(rec.Creating)})
@@ -714,18 +716,48 @@ func (e *Engine) postUnreadable(ctx context.Context, c gh.Card) error {
 		escapeMarkers(s.problem.Error())))
 }
 
-// isTicket reports whether orthanc created the issue, which it does only for a
-// split that an allowlisted person approved. No edit to the issue changes its
-// author. GitHub must call the author a bot: a person can have a login like the
-// App's name.
-func (e *Engine) isTicket(is gh.Issue) bool { return is.ByBot && e.isSelf(is.Author) }
+// wrote reports whether orthanc created the issue, which it does only for a split
+// that an allowlisted person approved, or a retro's proposal that one merged. So
+// its text may reach a run. That doesn't make it a plan: see planFor. No edit to the
+// issue changes its author. GitHub must call the author a bot: a person can have a
+// login like the App's name.
+func (e *Engine) wrote(is gh.Issue) bool { return is.ByBot && e.isSelf(is.Author) }
 
 // planFor returns the plan to build an issue from: orthanc's plan comment, else a
 // ticket's description, which was approved with the split.
-func (e *Engine) planFor(is gh.Issue, comments []gh.Comment) (string, bool) {
+func (e *Engine) planFor(ctx context.Context, is gh.Issue, comments []gh.Comment) (string, bool, error) {
 	if plan, ok := e.plan(comments); ok {
-		return plan, true
+		return plan, true, nil
 	}
 	body := strings.TrimSpace(is.Body)
-	return body, e.isTicket(is) && body != ""
+	if body == "" || !e.wrote(is) {
+		return "", false, nil
+	}
+	ok, err := e.isTicket(ctx, is)
+	if err != nil {
+		return "", false, fmt.Errorf("look for the split that the issue came from: %w", err)
+	}
+	if !ok {
+		return "", false, nil
+	}
+	return body, true, nil
+}
+
+// isTicket reports whether a split's record on the issue's parent lists it. That
+// record is the only proof that a person approved the description as a plan: nothing
+// on the issue itself is, because an issue from a retro could copy it or lose it.
+func (e *Engine) isTicket(ctx context.Context, is gh.Issue) (bool, error) {
+	parent, err := e.GitHub.ParentOf(ctx, is.Repo, is.Number)
+	if err != nil || parent == 0 {
+		return false, err
+	}
+	comments, err := e.GitHub.Comments(ctx, is.Repo, parent)
+	if err != nil {
+		return false, err
+	}
+	records, err := e.records(comments)
+	if err != nil {
+		return false, err
+	}
+	return listedIn(records)[is.Number], nil
 }

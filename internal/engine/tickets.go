@@ -109,7 +109,7 @@ func (e *Engine) ticketListing(t existing) listing {
 	switch {
 	case t.gone:
 		return listing{line: line}
-	case !e.trusted(t.issue.Author) && !e.isTicket(t.issue):
+	case !e.trusted(t.issue.Author) && !e.wrote(t.issue):
 		return listing{line: line + " (title and description left out: its author isn't on orthanc's allowlist)"}
 	}
 	return issueListing(line, t.issue, strings.TrimSpace(t.issue.Body))

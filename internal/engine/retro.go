@@ -367,7 +367,10 @@ func (e *Engine) retroRun(ctx context.Context, c gh.Card, trs []runner.Transcrip
 		return nil, err
 	}
 	files := map[string]string{"issue.md": e.issueContext(c.Issue, comments)}
-	plan, hasPlan := e.planFor(c.Issue, comments)
+	plan, hasPlan, err := e.planFor(ctx, c.Issue, comments)
+	if err != nil {
+		return nil, err
+	}
 	if hasPlan {
 		files["plan.md"] = plan
 	}
