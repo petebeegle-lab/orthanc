@@ -424,6 +424,11 @@ func (e *Engine) execute(ctx context.Context, board gh.Board, saver *saver, c gh
 			err = e.launch(ctx, c, run, a.Lane)
 		case CreateTickets:
 			err = e.createTickets(ctx, board, c)
+			var refused *splitRefusal
+			if errors.As(err, &refused) {
+				// The actions that follow are for a split that was created.
+				return e.stopSplit(ctx, board, c, refused)
+			}
 		case Hold:
 			err = e.Runs.Hold(ctx, run.ID, e.retryAt(run.Outcome))
 		case CancelRun, DeleteRun:
