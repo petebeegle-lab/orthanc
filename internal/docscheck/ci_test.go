@@ -137,6 +137,21 @@ jobs:
 	}
 }
 
+// Without merge_group, `check` never reports in the merge queue and nothing
+// merges. YAML reads the key `on` as true.
+func TestCIRunsInTheMergeQueue(t *testing.T) {
+	var w struct {
+		On map[string]any `json:"true"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, "../../.github/workflows/ci.yml")), &w); err != nil {
+		t.Fatal(err)
+	}
+	filter, ok := w.On["merge_group"]
+	if !ok || filter != nil {
+		t.Errorf("ci.yml's merge_group trigger = %v (present: %v), want it there with no filter", filter, ok)
+	}
+}
+
 // check is the required status on main, so it has to wait for every other job
 // and run even when one fails: GitHub counts a skipped check as a pass.
 func TestCheckNeedsEveryOtherJob(t *testing.T) {
