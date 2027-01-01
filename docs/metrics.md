@@ -37,6 +37,8 @@ minutes, which changes none of these metrics.
   which Prometheus treats as no label.
 - `outcome` is `plan`, `tickets`, `refinement`, `summary`, `question`,
   `no_changes`, `failed`, `timed_out`, `usage_limit` or `cancelled`.
+  The chart's package holds the same list as `outcomes.json`. If a dashboard of yours
+  sorts outcomes into groups, check it against the file when you upgrade.
 - `kind` is `input`, `output`, `cache_read` or `cache_creation`.
 - The two gauges have one series for each run that hasn't finished. The
   [live dashboard](dashboard.md) reads them.
