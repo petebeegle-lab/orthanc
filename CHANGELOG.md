@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.8.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.7.0...orthanc-v0.8.0) (2027-01-01)
+
+
+### Features
+
+* give each ticket in a split its own build tier ([0046485](https://github.com/petebeegle-lab/orthanc/commit/004648538ee57197dcaa5a341bf8e5b5a9e4c038))
+* give Planning the latest Refining proposal ([caa3cea](https://github.com/petebeegle-lab/orthanc/commit/caa3ceaf31a3b6bb77a5d0bef8d422b4bdef98c3))
+* keep an issue open when a build says that checks remain after the merge ([577ce9c](https://github.com/petebeegle-lab/orthanc/commit/577ce9ce6769ab3cdfa6131abfe419944cbaa4b6))
+* let a build's result list the checks that remain after the merge ([324907c](https://github.com/petebeegle-lab/orthanc/commit/324907c1e98465c853bdc19fe466b74064abccd9))
+* let a handled run's Job stay for five minutes ([e3cd094](https://github.com/petebeegle-lab/orthanc/commit/e3cd0943b487c16adea906c7b0d62b728a1100e7))
+* let the plan choose how much model a build needs ([513d4ed](https://github.com/petebeegle-lab/orthanc/commit/513d4ed1727453e756bd73cd7a2360d359da3ff4))
+* read a build tier for each ticket of a split ([34894c0](https://github.com/petebeegle-lab/orthanc/commit/34894c094fe8d0c22d714e6c3b5df9a4363d6ae7))
+* tell a run how the lane's last run ended ([1ad1bf4](https://github.com/petebeegle-lab/orthanc/commit/1ad1bf4fb534efc638557fc52d24048b0505e0bc))
+* tell runs their time limit and CPUs ([4e92dd8](https://github.com/petebeegle-lab/orthanc/commit/4e92dd802187fd002629317dfe4ae3980d9dcbde))
+
+
+### Bug Fixes
+
+* give a rebuild the pull request's description ([4010ca5](https://github.com/petebeegle-lab/orthanc/commit/4010ca5b45a6ccd9e5473c2ff47d1e7cfcda420e))
+* keep a card's transcripts until 80 lookups in a row find no merged pull request ([5a55f8b](https://github.com/petebeegle-lab/orthanc/commit/5a55f8bb82f56e71c1e45aa888683bf9bbde7d74))
+* keep a finished run's pod until its logs are collected ([934b027](https://github.com/petebeegle-lab/orthanc/commit/934b027909c509e4fe27a7d64f86415622bfde22))
+* keep one refused write from holding up other work ([ddfc1cc](https://github.com/petebeegle-lab/orthanc/commit/ddfc1cc045e37c716a484cbdb73c954acd56d081))
+* keep transcripts until 80 board reads in a row lack their card ([6ca8443](https://github.com/petebeegle-lab/orthanc/commit/6ca84431455918a87faf7455d28c4fe0e9df95a8))
+* start the lookup count again when a card merges, reopens or leaves Done ([66345b1](https://github.com/petebeegle-lab/orthanc/commit/66345b1586d0b2f69de31999d0349520abb3e50d))
+* stop a split and say why when GitHub refuses a step ([cd33822](https://github.com/petebeegle-lab/orthanc/commit/cd33822983da87248af8311d9d035667e8e09e26))
+* tell builds not to commit on a piped test result ([26c4078](https://github.com/petebeegle-lab/orthanc/commit/26c4078664b76f517e922e47103b0d4dd7626aee))
+* tell GraphQL refusals from errors that can pass ([2bc1012](https://github.com/petebeegle-lab/orthanc/commit/2bc1012b9de1666b24f05ca86c82407a9b21bc30))
+* trust only GitHub's bot accounts as orthanc ([ff27a50](https://github.com/petebeegle-lab/orthanc/commit/ff27a504b08b1c18537a133df761cb271ea74462))
+
 ## [0.7.0](https://github.com/petebeegle-lab/orthanc/compare/orthanc-v0.6.0...orthanc-v0.7.0) (2026-12-31)
 
 
