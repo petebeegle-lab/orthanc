@@ -1300,17 +1300,32 @@ func (e *Engine) lengthOf(run *runner.State, cancelled bool) time.Duration {
 // endLabel is outcomeLabel, or cancelled for a run that was stopped.
 func endLabel(run *runner.State, cancelled bool) string {
 	if cancelled {
-		return "cancelled"
+		return outcomeCancelled
 	}
 	return outcomeLabel(run)
 }
 
-// The outcomes of a run that ended without a result to handle.
+// The outcomes of a run, as the metrics and the log name them.
 const (
-	outcomeUsageLimit = "usage_limit" // it hit the Claude usage limit
-	outcomeTimedOut   = "timed_out"
+	outcomePlan       = "plan"
+	outcomeTickets    = "tickets"
+	outcomeRefinement = "refinement"
+	outcomeSummary    = "summary"
+	outcomeQuestion   = "question"
+	outcomeNoChanges  = "no_changes"
+
+	// These ended without a result to handle.
 	outcomeFailed     = "failed"
+	outcomeTimedOut   = "timed_out"
+	outcomeUsageLimit = "usage_limit" // it hit the Claude usage limit
+	outcomeCancelled  = "cancelled"
 )
+
+// Outcomes lists every outcome. charts/orthanc/outcomes.json ships the same list.
+var Outcomes = []string{
+	outcomePlan, outcomeTickets, outcomeRefinement, outcomeSummary, outcomeQuestion, outcomeNoChanges,
+	outcomeFailed, outcomeTimedOut, outcomeUsageLimit, outcomeCancelled,
+}
 
 // outcomeLabel names how a finished run ended, for the metrics and the log.
 func outcomeLabel(r *runner.State) string {
@@ -1323,17 +1338,17 @@ func outcomeLabel(r *runner.State) string {
 	case isFailure(r):
 		return outcomeFailed
 	case o.Result.Kind == agentrun.Question:
-		return "question"
+		return outcomeQuestion
 	case r.Lane == lane.Refining:
-		return "refinement"
+		return outcomeRefinement
 	case o.Result.Kind == agentrun.Tickets:
-		return "tickets"
+		return outcomeTickets
 	case r.Lane == lane.Planning:
-		return "plan"
+		return outcomePlan
 	case o.Pushed:
-		return "summary"
+		return outcomeSummary
 	default:
-		return "no_changes"
+		return outcomeNoChanges
 	}
 }
 

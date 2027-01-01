@@ -1,0 +1,12 @@
+[
+  "plan",
+  "tickets",
+  "refinement",
+  "summary",
+  "question",
+  "no_changes",
+  "failed",
+  "timed_out",
+  "usage_limit",
+  "cancelled"
+]

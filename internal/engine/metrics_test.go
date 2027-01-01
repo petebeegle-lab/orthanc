@@ -2,11 +2,13 @@ package engine_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/petebeegle-lab/orthanc/internal/agentrun"
+	"github.com/petebeegle-lab/orthanc/internal/engine"
 	"github.com/petebeegle-lab/orthanc/internal/gh"
 	"github.com/petebeegle-lab/orthanc/internal/lane"
 	"github.com/petebeegle-lab/orthanc/internal/metrics"
@@ -51,6 +53,9 @@ func (m *fakeMetrics) ExpectCards(model, buildTier string) {
 func (m *fakeMetrics) ActiveRuns(runs []metrics.ActiveRun) { m.active = append(m.active, runs) }
 
 func (m *fakeMetrics) RunFinished(l lane.Lane, outcome, model string, bt tier.Tier, d time.Duration, u *agentrun.Usage) {
+	if !slices.Contains(engine.Outcomes, outcome) {
+		panic("outcome " + outcome + " isn't in engine.Outcomes")
+	}
 	m.finished = append(m.finished, finishedRun{l, outcome, model, bt, d, u})
 }
 
