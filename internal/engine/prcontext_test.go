@@ -234,53 +234,56 @@ func contextSize(r runner.Run) int {
 	return n
 }
 
+// prWorldWithRoom is a prWorld whose run has exactly room bytes of context left
+// for the diff. It measures a launch without a diff, so that the prompt can grow.
+func prWorldWithRoom(t *testing.T, room int) *world {
+	t.Helper()
+	world := func(comment int) *world {
+		w := prWorld(t)
+		w.eng.Lab = &fakeLab{loaded: labcontext.Loaded{SHA: "c1", Files: []labcontext.File{{Path: "lab/AGENTS.md", Data: make([]byte, 256<<10)}}}}
+		w.gh.commentAt(prNumber, "petebeegle", strings.Repeat("c", comment), time.Now())
+		return w
+	}
+	w := world(1)
+	w.gh.diff = ""
+	return world(1 + runner.MaxContext - contextSize(w.launch()) - room)
+}
+
 func TestALargeDiffIsCutToFit(t *testing.T) {
-	const lab = 256 << 10
-	line := "+h\xe9llo w\u00f6rld\n" // one invalid byte, one two-byte rune
-	for name, tc := range map[string]struct {
-		comment int
-		max     int
-	}{
-		"the diff's own limit": {0, 256 << 10},
-		"little room left":     {600 << 10, 44 << 10},
-		"almost no room left":  {runner.MaxContext - lab - 8<<10, 8 << 10},
+	const line = "+h\xe9llo w\u00f6rld\n" // one invalid byte, one two-byte rune
+	const cutLine = "+h\uFFFDllo w\u00f6rld\n"
+	for name, room := range map[string]int{
+		"the diff's own limit": 450 << 10,
+		"little room left":     40 << 10,
+		"almost no room left":  512, // the notice and a few lines
 	} {
 		t.Run(name, func(t *testing.T) {
-			w := prWorld(t)
-			w.eng.Lab = &fakeLab{loaded: labcontext.Loaded{SHA: "c1", Files: []labcontext.File{{Path: "lab/AGENTS.md", Data: make([]byte, lab)}}}}
-			w.gh.commentAt(prNumber, "petebeegle", strings.Repeat("c", tc.comment), time.Now())
+			w := prWorldWithRoom(t, room)
 			w.gh.diff = strings.Repeat(line, 100_000)
 
 			r := w.launch()
 			diff := r.Context["pr.diff"]
-			if len(diff) > tc.max || !utf8.ValidString(diff) {
-				t.Errorf("diff is %d bytes (max %d), valid UTF-8 = %t", len(diff), tc.max, utf8.ValidString(diff))
+			// Cutting to a whole line leaves less than a line unused.
+			if most := min(room, 256<<10); len(diff) > most || len(diff) <= most-len(cutLine) {
+				t.Errorf("diff is %d bytes, want %d or less than a line under it", len(diff), most)
+			}
+			if !utf8.ValidString(diff) {
+				t.Error("the diff is not valid UTF-8")
 			}
 			if size := contextSize(r); size > runner.MaxContext {
 				t.Errorf("context is %d bytes, over %d", size, runner.MaxContext)
 			}
 			first, rest, _ := strings.Cut(diff, "\n")
-			wantAll(t, first, "cut", fullDiff)
-			if rest != "" && !strings.HasSuffix(rest, "+h\uFFFDllo w\u00f6rld\n") {
+			wantAll(t, first, "This diff was cut", fullDiff)
+			if !strings.HasSuffix(rest, cutLine) {
 				t.Errorf("the diff doesn't end on a whole line: %q", rest[max(0, len(rest)-40):])
-			}
-			if name == "the diff's own limit" && len(diff) < 255<<10 {
-				t.Errorf("the diff is only %d bytes", len(diff))
 			}
 		})
 	}
 }
 
 func TestADiffWithNoRoomLeftStillLaunches(t *testing.T) {
-	const left = 20 // fewer bytes than the notice needs
-	w := prWorld(t)
-	w.gh.diff = ""
-	w.gh.commentAt(prNumber, "petebeegle", "c", time.Now())
-	size := contextSize(w.launch())
-
-	w = prWorld(t)
-	w.gh.commentAt(prNumber, "petebeegle", strings.Repeat("c", 1+runner.MaxContext-size-left), time.Now())
-	r := w.launch()
+	r := prWorldWithRoom(t, 20).launch() // fewer bytes than the notice needs
 	if got := contextSize(r); got != runner.MaxContext {
 		t.Errorf("context is %d bytes, want it to fill %d", got, runner.MaxContext)
 	}
