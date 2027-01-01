@@ -137,6 +137,21 @@ jobs:
 	}
 }
 
+// Without merge_group, `check` never reports in the merge queue and nothing
+// merges. YAML reads the key `on` as true.
+func TestCIRunsInTheMergeQueue(t *testing.T) {
+	var w struct {
+		On map[string]any `json:"true"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, "../../.github/workflows/ci.yml")), &w); err != nil {
+		t.Fatal(err)
+	}
+	filter, ok := w.On["merge_group"]
+	if !ok || filter != nil {
+		t.Errorf("ci.yml's merge_group trigger = %v (present: %v), want it there with no filter", filter, ok)
+	}
+}
+
 // check is the required status on main, so it has to wait for every other job
 // and run even when one fails: GitHub counts a skipped check as a pass.
 func TestCheckNeedsEveryOtherJob(t *testing.T) {
@@ -169,6 +184,25 @@ func TestCheckNeedsEveryOtherJob(t *testing.T) {
 	}
 	if check.If != "always()" {
 		t.Errorf("check runs if %q, want always(): a skipped check counts as a pass", check.If)
+	}
+}
+
+// A pull request's runs share a concurrency group, so a new push cancels the
+// run for its previous commit. Every other run, on main or in the merge queue,
+// has no pull request number and must fall back to a group of its own. If two
+// queued runs shared one, the second would cancel the first, and `check` would
+// fail for a pull request with nothing wrong.
+func TestCIRunsWithNoPullRequestNeverCancelEachOther(t *testing.T) {
+	var w struct {
+		Concurrency struct {
+			Group string `json:"group"`
+		} `json:"concurrency"`
+	}
+	if err := yaml.Unmarshal([]byte(readFile(t, "../../.github/workflows/ci.yml")), &w); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := w.Concurrency.Group, "ci-${{ github.event.pull_request.number || github.run_id }}"; got != want {
+		t.Errorf("ci.yml's concurrency group = %q, want %q", got, want)
 	}
 }
 
