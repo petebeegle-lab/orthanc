@@ -70,7 +70,7 @@ func (e *Engine) lastRunNote(comments []gh.Comment, l lane.Lane, branch, base st
 		switch end.Why {
 		case whyPushFailed:
 			how = "finished, but its commits couldn't be pushed"
-			advice = " Never rewrite earlier commits, and leave .github/workflows alone: those are the usual causes."
+			advice = " Never rewrite earlier commits, and leave .github/workflows, .claude/ and .mcp.json alone: those are the usual causes."
 		case whyWrongKind:
 			how = "failed: it returned a kind of result that this lane can't return"
 		case whyNoResult:

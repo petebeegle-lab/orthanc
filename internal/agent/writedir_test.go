@@ -250,7 +250,7 @@ func TestFinishDoesNotNameAPathThatHoldsACredential(t *testing.T) {
 	}
 }
 
-func TestFinishWithNoWriteDirChecksNoPaths(t *testing.T) {
+func TestFinishWithNoWriteDirAllowsOtherPathsAndMerges(t *testing.T) {
 	t.Parallel()
 	w := writeDirWorld(t, "")
 	agentCommits(t, w, "AGENTS.md", "x\n", "docs: a")

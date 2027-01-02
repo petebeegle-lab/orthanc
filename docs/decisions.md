@@ -191,6 +191,39 @@ account.
     scan, because its error names a path and a path could hold a credential.
   - A setting that isn't a clean relative path fails the run instead of turning
     the check off.
+- **Only a person changes `.claude/` or `.mcp.json`.** A push with no such limit,
+  which today means a Building run's, is refused if any new commit adds, changes,
+  moves or deletes a path with a segment named `.claude` or `.mcp.json`, at any
+  depth and in any case. That includes either name as a file, a symlink or a
+  submodule. The error names up to ten of the paths.
+  - The reason is the next run on the same branch. Claude Code obeys the settings,
+    hooks and skills in `.claude/`, and starts the servers named in `.mcp.json`, so
+    that run would act on them before a person has reviewed them. `claude mcp list`
+    calls such a server "Pending approval", but a headless run with
+    `--dangerously-skip-permissions` starts its command all the same. This was
+    checked with Claude Code 2.1.353.
+  - `AGENTS.md`, `CLAUDE.md` and `CLAUDE.local.md` are left out. They hold text and
+    not commands, builds are asked to keep the documentation up to date, and a
+    person reviews them in the pull request.
+  - There is no setting to allow it. When an issue needs such a change, the plan
+    writes it out for a person to make.
+  - Each commit is judged alone, as for the retro, so undoing a change later doesn't
+    help. Undoing one that was already on the branch is refused too: one rule
+    without exceptions is easier to state, and a person can push the revert.
+  - Commits already on the card's branch or on the base branch aren't judged. A
+    merge of the base is fine if it leaves these files as git merges them: the push
+    step repeats the merge with `git merge-tree` and refuses any difference in them.
+    Git's combined diff wouldn't do, because it shows nothing when a merge drops
+    one side's change, as `-s ours` does. A merge of more than two parents is
+    refused if any of these files differs from any parent. Copying or cherry-picking
+    the base's change is refused, because only a merge shows where it came from.
+  - A conflict in these files needs a person. It takes a change of the branch's own
+    there, which a person made.
+  - This isn't a sandbox. A build can still change what the next run executes in
+    other ways: the Makefile, a script that a hook or a server already runs, or the
+    target of a symlink that `.claude/` already holds.
+  - The two names are fixed in the code. If a later Claude Code reads another file
+    that can run commands, add it there.
 - Both credential scans catch accidents, not an agent set on leaking. A
   credential that is split up or encoded another way gets past them. So can
   ordinary shell output: `echo "$TOKEN" | base64` encodes the newline too, which
@@ -288,8 +321,8 @@ account.
     required filter that fails: git then leaves no index to commit from.
   - If the push is refused with that commit on top, the push step tries once more
     from its first parent, with every check again. A stray file that holds a
-    credential, or an edit under `.github/workflows`, must not cost the commits the
-    agent made itself.
+    credential, or an edit under `.github/workflows` or `.claude/`, must not cost the
+    commits the agent made itself.
   - Other runs make no such commit, and push nothing at the usage limit. Planning
     pushes nothing at all. A retro that pushed there could be relaunched, add
     nothing new, and be reported as having found nothing.
@@ -933,7 +966,9 @@ copying or restating them.
   `orthanc_repo_config_valid{repo}` is 0.
 
 **Why.** If config were read from the agent's branch, an agent could rewrite
-its own instructions in its own pull request.
+its own instructions in its own pull request. Claude Code reads `.claude/` and
+`.mcp.json` from the branch itself, so the push step refuses changes to those (see
+"Each run is a Job, and the agent only changes code").
 
 **Rules out.** Per-branch or per-PR config.
 

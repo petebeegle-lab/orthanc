@@ -117,7 +117,7 @@ func TestARetryIsToldHowTheRunFailed(t *testing.T) {
 		"crashed":     {nil, []string{"before it could report back", noPush}},
 		"no result":   {&agentrun.Outcome{Error: "none"}, []string{"without a usable result", noPush}},
 		"wrong kind":  {outcome(agentrun.Refinement, "x", true), []string{"can't return", onThis, continueIt, "`git log origin/main..HEAD`"}},
-		"push failed": {pushFailed, []string{"couldn't be pushed", noPush, "Never rewrite earlier commits", ".github/workflows"}},
+		"push failed": {pushFailed, []string{"couldn't be pushed", noPush, "Never rewrite earlier commits", ".github/workflows, .claude/ and .mcp.json alone"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			eachWay(t, func(t *testing.T, w *cardWorld) {

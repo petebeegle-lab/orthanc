@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"strings"
@@ -28,41 +29,56 @@ func checkWriteDir(ctx context.Context, g gitRunner, repo, oldSHA, newSHA, dir s
 		default:
 			return fmt.Errorf("refusing to push: commit %s is a merge, which this run may not make", short(shas[0]))
 		}
-		// Without renames, a move is a delete and an add, so both paths show.
-		diff, err := g.run(ctx, repo, "diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none", shas[1], shas[0])
+		changes, err := diffTree(ctx, g, repo, shas[1], shas[0])
 		if err != nil {
 			return err
 		}
-		if err := checkChanges(diff, dir); err != nil {
+		if err := checkChanges(changes, dir); err != nil {
 			return fmt.Errorf("refusing to push: commit %s %w", short(shas[0]), err)
 		}
 	}
 	return nil
 }
 
-// checkChanges checks the output of git diff-tree -z --raw: for each change,
-// ":<old mode> <new mode> <old sha> <new sha> <status>", NUL, the path, NUL.
-func checkChanges(diff, dir string) error {
-	if diff == "" {
-		return nil
-	}
-	fields := strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00")
-	if len(fields)%2 != 0 {
-		return fmt.Errorf("has a diff that can't be read")
-	}
-	for i := 0; i < len(fields); i += 2 {
-		info, path := strings.Fields(strings.TrimPrefix(fields[i], ":")), fields[i+1]
-		if len(info) != 5 {
-			return fmt.Errorf("has a diff that can't be read")
-		}
-		if err := checkPath(path, dir); err != nil {
+func checkChanges(changes []change, dir string) error {
+	for _, c := range changes {
+		if err := checkPath(c.path, dir); err != nil {
 			return err
 		}
-		if !regularOrAbsent(info[0]) || !regularOrAbsent(info[1]) {
-			return fmt.Errorf("changes %q, which is a symlink or a submodule, not a regular file", path)
+		if !regularOrAbsent(c.oldMode) || !regularOrAbsent(c.newMode) {
+			return fmt.Errorf("changes %q, which is a symlink or a submodule, not a regular file", c.path)
 		}
 	}
 	return nil
+}
+
+// change is one path that differs between two trees. A mode is "000000" where
+// the path is absent.
+type change struct{ path, oldMode, newMode string }
+
+// diffTree returns what git diff-tree shows for args: two trees or commits, or
+// --root and a commit.
+func diffTree(ctx context.Context, g gitRunner, repo string, args ...string) ([]change, error) {
+	// Without renames, a move is a delete and an add, so both paths show.
+	diff, err := g.run(ctx, repo, append([]string{"diff-tree", "-r", "-z", "--raw", "--no-renames", "--ignore-submodules=none"}, args...)...)
+	if err != nil || diff == "" {
+		return nil, err
+	}
+	// For each change: ":<old mode> <new mode> <old sha> <new sha> <status>", NUL,
+	// the path, NUL.
+	fields := strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00")
+	if len(fields)%2 != 0 {
+		return nil, errors.New("git diff-tree's output can't be read")
+	}
+	var changes []change
+	for i := 0; i < len(fields); i += 2 {
+		info := strings.Fields(strings.TrimPrefix(fields[i], ":"))
+		if len(info) != 5 {
+			return nil, errors.New("git diff-tree's output can't be read")
+		}
+		changes = append(changes, change{path: fields[i+1], oldMode: info[0], newMode: info[1]})
+	}
+	return changes, nil
 }
 
 func regularOrAbsent(mode string) bool {
