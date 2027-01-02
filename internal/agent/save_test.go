@@ -378,6 +378,8 @@ func TestARefusedExtraCommitDoesNotCostTheRunsOwn(t *testing.T) {
 		"it holds a credential":                      {agentWork, "echo " + saveSecret + " > dump.txt", "contain a secret", "feat: mine"},
 		"it holds a credential, and is alone":        {"", "echo " + saveSecret + " > dump.txt", "contain a secret", ""},
 		"it holds a credential, and is partial":      {agentWork, nestedEmpty + "; echo " + saveSecret + " > dump.txt", "contain a secret", "feat: mine"},
+		"it changes .claude":                         {agentWork, "mkdir .claude; echo x > .claude/a.md", `".claude/a.md"`, "feat: mine"},
+		"it changes .mcp.json":                       {agentWork, "echo x > .mcp.json", `".mcp.json"`, "feat: mine"},
 		"the remote refuses it":                      {agentWork, "echo x > forbidden.txt", "forbidden.txt is not allowed", "feat: mine"},
 		"the remote refuses it, and it ends a merge": {agentWork, "git checkout -qb other HEAD~1; echo o > o.txt; git add o.txt; git commit -qm 'feat: other'; git checkout -q -; git rev-parse other > .git/MERGE_HEAD; echo x > forbidden.txt", "forbidden.txt is not allowed", "feat: mine"},
 	} {

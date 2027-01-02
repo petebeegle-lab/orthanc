@@ -451,6 +451,14 @@ func (p *pusher) get(ctx context.Context, from, ref, as string) (string, error) 
 	return p.g.run(ctx, p.repo, "rev-parse", as)
 }
 
+// base returns the tip of the remote's base branch.
+func (p *pusher) base(ctx context.Context) (string, error) {
+	if !p.exists {
+		return p.oldSHA, nil // fetch took it from there
+	}
+	return p.get(ctx, p.cfg.Remote, "refs/heads/"+p.cfg.Base, "refs/orthanc/base")
+}
+
 // pushAll pushes the clone's HEAD and records in o what was pushed. saved is the
 // commit the claude step made of a stopped run's changes, or "". If that is on
 // top and the push is refused, it tries again without it: a stray file must not
@@ -480,7 +488,7 @@ func (p *pusher) ahead(ctx context.Context) (bool, error) {
 	if !p.exists {
 		return false, nil
 	}
-	base, err := p.get(ctx, p.cfg.Remote, "refs/heads/"+p.cfg.Base, "refs/orthanc/base")
+	base, err := p.base(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -508,9 +516,17 @@ func (p *pusher) push(ctx context.Context, newSHA string) (string, error) {
 	if err := scanForSecrets(ctx, g, repo, oldSHA, newSHA, append(slices.Clone(cfg.Secrets), p.token)); err != nil {
 		return "", err
 	}
-	// After the scan, because its error names a path, which could hold a secret.
+	// After the scan, because these errors name paths, which could hold a secret.
 	if cfg.WriteDir != "" {
 		if err := checkWriteDir(ctx, g, repo, oldSHA, newSHA, cfg.WriteDir); err != nil {
+			return "", err
+		}
+	} else {
+		base, err := p.base(ctx)
+		if err != nil {
+			return "", err
+		}
+		if err := checkClaudeFiles(ctx, g, repo, oldSHA, base, newSHA); err != nil {
 			return "", err
 		}
 	}
