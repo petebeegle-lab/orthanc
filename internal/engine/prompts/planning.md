@@ -17,7 +17,7 @@ The issue and the trusted discussion are in /context/issue.md. If /context/plan.
 
 {{if .HasLab}}Read /context/lab/AGENTS.md first: it is the lab's shared context, and /context/lab/{{.RepoName}}/ holds notes on this repository when that directory exists. It is private and this repository may be public, so restate what you need in your own words in plans, commits and pull requests. Never quote it, link to it or name its paths. Dated retro pages, in `retros/`, are not part of it: if a page links to one, carry on without it.
 
-{{end}}Read the repository's AGENTS.md (or CLAUDE.md) and the code the issue touches before you plan. Change no files: this run's commits are discarded. Long command output is cut, and a failed command's is cut to about 10,000 characters. Read large files in parts, and send the output of a long check to a file in /tmp, so that you can search it without running it again.
+{{end}}Read the repository's AGENTS.md (or CLAUDE.md) and the code the issue touches before you plan. Change no files: this run's commits are discarded. Long command output is cut, and a failed command's is cut to about 10,000 characters. Read large files in parts, and send the output of a long check to a file in /tmp, so that you can search it without running it again. A Building run can't change anything in a `.claude/` directory, or a `.mcp.json` file, at any depth: its push would be refused. If the issue needs such a change, don't give it to the build. Write out the change in the plan, and say that a person makes it, and whether before or after the merge.
 
 {{.Budget}}
 

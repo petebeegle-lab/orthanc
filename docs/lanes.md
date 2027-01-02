@@ -410,6 +410,13 @@ words. If the next run needs to know more, say it in a comment.
 A run also fails if its result contains one of the run's own credentials: the
 Claude token or the push token. orthanc drops the result and pushes nothing.
 
+A `Building` run fails, and pushes nothing, if any of its commits changes something
+in a `.claude/` directory or a `.mcp.json` file, at any depth, even if a later commit
+undoes it. Claude Code would act on those files in the next run on the branch, before
+anyone has reviewed them. The comment names the paths. Changes to these files are left
+to a person: when an issue needs one, the plan says what to change, and you commit it
+yourself. Runs may merge such changes from the default branch.
+
 A run that times out isn't retried, because another run would get the same time
 limit. orthanc moves the card to `Blocked` and says so in a comment. The card is
 probably too big for one run, so split it into smaller cards. Or comment with
